@@ -212,6 +212,25 @@ type EpisodeStatusEvent struct {
 	CreatedAt  time.Time          `json:"createdAt"`
 }
 
+type File struct {
+	ID                  uuid.UUID          `json:"id"`
+	OrgID               uuid.UUID          `json:"orgId"`
+	EpisodeID           uuid.UUID          `json:"episodeId"`
+	StorageKey          string             `json:"storageKey"`
+	Name                string             `json:"name"`
+	ContentType         string             `json:"contentType"`
+	Size                int64              `json:"size"`
+	Visibility          string             `json:"visibility"`
+	UploadedByUser      uuid.NullUUID      `json:"uploadedByUser"`
+	UploadedByPatient   uuid.NullUUID      `json:"uploadedByPatient"`
+	CreatedAt           time.Time          `json:"createdAt"`
+	VisibilityChangedAt pgtype.Timestamptz `json:"visibilityChangedAt"`
+	VisibilityChangedBy uuid.NullUUID      `json:"visibilityChangedBy"`
+	RemovedAt           pgtype.Timestamptz `json:"removedAt"`
+	RemovedBy           uuid.NullUUID      `json:"removedBy"`
+	RemovedReason       *string            `json:"removedReason"`
+}
+
 type FormOutput struct {
 	ID               int64           `json:"id"`
 	EpisodeFormID    uuid.UUID       `json:"episodeFormId"`

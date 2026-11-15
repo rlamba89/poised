@@ -138,6 +138,8 @@ func TestConfig(t *testing.T) {
 		"SECONDS_PER_QUESTION": "20",
 		// The observations' display units (S46): only the stored ones until conversions are built.
 		"GLUCOSE_UNIT": "mmol/L", "TEMPERATURE_UNIT": "°C",
+		// The files bucket (S50): strict refuses the local store. Nothing here touches it.
+		"STORAGE": "s3", "FILES_BUCKET": "poised-ca-test-files",
 	}
 	// Strict (AWS) has Cognito and no dev login (S12).
 	c, fx := apitest.NewWith(t, apitest.Options{Env: country, Cognito: true})

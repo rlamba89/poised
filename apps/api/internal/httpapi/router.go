@@ -16,9 +16,10 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/invite"
 	"github.com/rlamba89/poised/apps/api/internal/jobs"
 	"github.com/rlamba89/poised/apps/api/internal/messaging"
+	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
 
-// Deps is what the routers need. Later plans add S3; tests pass fakes.
+// Deps is what the routers need; tests pass fakes.
 type Deps struct {
 	Pool    *pgxpool.Pool
 	Config  config.Config  // the token secret, DEV_LOGIN, MESSAGING and the per-country values
@@ -32,6 +33,10 @@ type Deps struct {
 	// Evaluator is the evaluate service (S41, D-1): an HQ's results when it's sent, and the publish
 	// checks. Locally npm run evaluate (make dev starts it); evaluate.Recorder in tests.
 	Evaluator evaluate.Evaluator
+	// Storage keeps the episodes' files (S50): a local folder (make dev), the S3 bucket on AWS
+	// (S53), storage.Recorder in tests. A local store's dev-only upload and download routes are
+	// served too.
+	Storage storage.Storage
 }
 
 type server struct {
@@ -44,6 +49,7 @@ type server struct {
 	sms     messaging.SMS
 	email   messaging.Email
 	eval    evaluate.Evaluator
+	storage storage.Storage
 	inviter invite.Sender    // the patient's invites and Resend (S14); reminders use it too (S16)
 	jobs    jobs.Runner      // the scheduled jobs, for the QA "run jobs as of" route (S16)
 	idToken cognito.Verifier // checks the ID token at the Cognito sign-in (S12), when there's a pool
@@ -59,13 +65,16 @@ func newServer(d Deps) *server {
 	if d.Evaluator == nil {
 		panic("httpapi: Deps.Evaluator is not set") // a missing one would leave every sent HQ unchecked
 	}
+	if d.Storage == nil {
+		panic("httpapi: Deps.Storage is not set") // a missing one would lose every file
+	}
 	if d.Clock == nil {
 		d.Clock = clock.Real{}
 	}
 	inviter := invite.Sender{Pool: d.Pool, SMS: d.SMS, Email: d.Email, Clock: d.Clock,
 		AppURL: d.Config.Country.AppURL, PhoneCountry: d.Config.Country.PhoneCountry}
 	s := &server{pool: d.Pool, q: db.New(d.Pool), secret: []byte(d.Config.TokenSecret), cfg: d.Config,
-		cognito: d.Cognito, clock: d.Clock, sms: d.SMS, email: d.Email, eval: d.Evaluator, inviter: inviter,
+		cognito: d.Cognito, clock: d.Clock, sms: d.SMS, email: d.Email, eval: d.Evaluator, storage: d.Storage, inviter: inviter,
 		jobs: jobs.Runner{Pool: d.Pool, Inviter: inviter, DefaultZone: d.Config.Country.TimeZone}}
 	if pool := d.Config.Cognito; pool.Enabled() {
 		keys := d.CognitoKeys
@@ -106,6 +115,11 @@ func mount(s *server, groups ...func(*server, *http.ServeMux)) http.Handler {
 		mux.HandleFunc("GET /api/qa/jobs", qa(s.qaJobs))
 		mux.HandleFunc("POST /api/qa/jobs/run", qa(s.qaRunJobs))
 		mux.HandleFunc("PUT /api/qa/jobs/clock", qa(s.qaSetJobsClock))
+	}
+	// The local store's upload and download (S50; STORAGE=local, never on AWS): what S3's presigned
+	// POST and GET are there. Each request carries its own signature, so no sign-in.
+	if local, ok := s.storage.(*storage.Local); ok { // only the local store; config refuses it on AWS
+		local.Routes(mux)
 	}
 	for _, add := range groups {
 		add(s, mux)
@@ -262,6 +276,15 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/information", hosp(s.audited("information.list", s.listEpisodeInfo)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/information", hosp(s.audited("information.add", s.addEpisodeInfo)))
 	mux.HandleFunc("DELETE /api/o/{oid}/h/{hid}/episodes/{eid}/information/{cid}", hosp(s.audited("information.remove", s.removeEpisodeInfo)))
+	// Files (S50, FIL-01): any clinician at the hospital uploads one, hospital only or shared with
+	// the patient, shares or unshares it, or marks it removed with a reason; the browser uploads to
+	// and downloads from storage itself (files.go).
+	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/files", hosp(s.audited("file.list", s.listFiles)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/files/upload-url", hosp(s.audited("file.upload_url", s.fileUploadURL)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/files", hosp(s.audited("file.upload", s.recordFile)))
+	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/files/{fid}/download", hosp(s.audited("file.download", s.downloadFile)))
+	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/files/{fid}/visibility", hosp(s.audited("file.visibility", s.changeFileVisibility)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/files/{fid}/remove", hosp(s.audited("file.remove", s.removeFile)))
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/hq", hosp(s.audited("answers.view", s.episodeHQ)))
 	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/answers/{cid}", hosp(s.audited("answers.save", s.saveClinicianAnswers)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/complete-review", hosp(s.audited("review.complete", s.completeReview)))

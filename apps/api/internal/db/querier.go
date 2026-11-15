@@ -35,6 +35,7 @@ type Querier interface {
 	AddEpisodeEvent(ctx context.Context, arg AddEpisodeEventParams) error
 	// A clinician's item, last in the list; 0 rows if the episode already has it.
 	AddEpisodeInfo(ctx context.Context, arg AddEpisodeInfoParams) (int64, error)
+	AddFile(ctx context.Context, arg AddFileParams) (uuid.UUID, error)
 	// What the evaluate service gave for a sent form (S41): its result and version, or the error.
 	AddFormOutput(ctx context.Context, arg AddFormOutputParams) error
 	AddHit(ctx context.Context, arg AddHitParams) error
@@ -174,6 +175,8 @@ type Querier interface {
 	// Sign-in links (S15) only: an invite's tries are its episode's (FailInviteDob).
 	// Counts a wrong date of birth, locking the link at max_attempts. No row: it was already locked.
 	FailLinkDob(ctx context.Context, arg FailLinkDobParams) (int32, error)
+	// Whether an upload is already recorded: a second record of it is refused before its object is checked.
+	FileKeyTaken(ctx context.Context, arg FileKeyTakenParams) (bool, error)
 	// A record joining an account fills in a contact the account doesn't have yet (never replaces
 	// one), unless another account of the same person's details (date of birth, first name) uses it.
 	FillAccountContacts(ctx context.Context, arg FillAccountContactsParams) error
@@ -217,6 +220,7 @@ type Querier interface {
 	// dates of birth locked the episode (any of its live links locked: they lock together). No row:
 	// no invite has been sent.
 	GetEpisodeInvite(ctx context.Context, episodeID uuid.NullUUID) (GetEpisodeInviteRow, error)
+	GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error)
 	// What the follow-up decides on: the episode's state, whether the patient has started (saved
 	// any answers on the HQ form, or staff for them, or answered a pre-filled set's card; a
 	// pre-filled set untouched doesn't count, S25), and the hospital's zone and settings.
@@ -330,6 +334,11 @@ type Querier interface {
 	// Archived episodes (S22, EPI-04) are left out unless include_archived, or the status asked for
 	// is archived; no worklist has them (in_worklist).
 	ListEpisodes(ctx context.Context, arg ListEpisodesParams) ([]ListEpisodesRow, error)
+	// An episode's files (plan C8, session S50; migration 00039). The handlers have checked the episode
+	// is the caller's hospital's (GetEpisode); every query names the trust too.
+	// Newest first, removed ones too (staff see them struck through), with who added each, who last
+	// changed who can see it, and who removed it.
+	ListFiles(ctx context.Context, arg ListFilesParams) ([]ListFilesRow, error)
 	// The person's home (PX-08): every episode of every record joined to their account, in every
 	// trust, newest first, with the hospital's name. Suspended trusts and hospitals are left out
 	// (ORG-03). org, hospital and patient ids are for the audit log, never sent.
@@ -542,6 +551,8 @@ type Querier interface {
 	// Removes an item from the episode's list and returns its title, for the General notes; no row if
 	// the episode hasn't it.
 	RemoveEpisodeInfo(ctx context.Context, arg RemoveEpisodeInfoParams) (string, error)
+	// No row: it's already removed.
+	RemoveFile(ctx context.Context, arg RemoveFileParams) (int64, error)
 	// No row: it's already open.
 	ReopenTask(ctx context.Context, arg ReopenTaskParams) (int64, error)
 	// A rule requires the anaesthetist's ASA grade before Ready for admission (S43). No row: a rule
@@ -637,6 +648,8 @@ type Querier interface {
 	// auto-triaged status, not yet Checked, leaves Checked to send it (triageChecked sends it only while
 	// the episode is at that status). The status history and the General notes keep what happened.
 	SetEpisodeStatus(ctx context.Context, arg SetEpisodeStatusParams) error
+	// No row: it's removed, or already so.
+	SetFileVisibility(ctx context.Context, arg SetFileVisibilityParams) (int64, error)
 	SetHospitalSettings(ctx context.Context, arg SetHospitalSettingsParams) error
 	SetHospitalStatus(ctx context.Context, arg SetHospitalStatusParams) error
 	SetOrgSettings(ctx context.Context, arg SetOrgSettingsParams) error

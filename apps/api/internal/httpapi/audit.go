@@ -67,6 +67,12 @@ var auditActions = map[string]string{
 	"information.list":    "Opened an episode's Information", // S36
 	"information.add":     "Added Information to an episode",
 	"information.remove":  "Removed Information from an episode",
+	"file.list":           "Opened an episode's files", // S50
+	"file.upload_url":     "Started uploading a file",
+	"file.upload":         "Added a file",
+	"file.download":       "Downloaded a file",
+	"file.visibility":     "Shared or stopped sharing a file",
+	"file.remove":         "Removed a file",
 	"answers.view":        "Opened the answers",
 	"answers.save":        "Saved the clinician's answers",
 	"review.complete":     "Completed the HQ review",

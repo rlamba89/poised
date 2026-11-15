@@ -15,6 +15,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/httpapi"
 	"github.com/rlamba89/poised/apps/api/internal/messaging"
 	"github.com/rlamba89/poised/apps/api/internal/serve"
+	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
 
 // event is an API Gateway HTTP API (payload v2) request, as API Gateway sends it to the
@@ -130,7 +131,7 @@ func TestLambdaServesTheRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture := messaging.Capture{} // never used: no route here sends anything
-	h := httpapi.NewPatientRouter(httpapi.Deps{Config: cfg, Cognito: cognito.Local{}, SMS: capture, Email: capture, Evaluator: &evaluate.Recorder{}})
+	h := httpapi.NewPatientRouter(httpapi.Deps{Config: cfg, Cognito: cognito.Local{}, SMS: capture, Email: capture, Evaluator: &evaluate.Recorder{}, Storage: &storage.Recorder{}})
 	r := invoke(t, h, 0, event("GET", "/api/config", "198.51.100.7", ""))
 	if r.StatusCode != 200 || !strings.Contains(r.Body, `"locale"`) {
 		t.Errorf("status %d: %s", r.StatusCode, r.Body)

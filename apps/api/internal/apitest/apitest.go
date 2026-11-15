@@ -46,6 +46,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
 	"github.com/rlamba89/poised/apps/api/internal/httpapi"
 	"github.com/rlamba89/poised/apps/api/internal/messaging"
+	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
 
 const (
@@ -179,9 +180,12 @@ type Client struct {
 	// Evaluator is the server's evaluate service (S41): what it was sent; make it fail with
 	// Evaluator.Fail, or answer with Evaluator.Reply and Evaluator.SetProblems.
 	Evaluator *evaluate.Recorder
-	base      string
-	http      *http.Client
-	cfg       config.Config
+	// Storage is the server's file storage (S50): a test plays the browser's upload with Storage.Put,
+	// and reads what was signed and deleted.
+	Storage *storage.Recorder
+	base    string
+	http    *http.Client
+	cfg     config.Config
 }
 
 // New gives the test its own database, copied from the migrated template, and a real
@@ -206,6 +210,9 @@ type Options struct {
 	// makes with Client.IDToken, and no dev login. Sign in with Client.Cognito.Code and
 	// POST /api/auth/callback, or skip the sign-in with Client.SignedIn.
 	Cognito bool
+	// LocalFiles keeps files in a local store (STORAGE=local, as make dev does) in the test's own
+	// folder, with its upload and download routes, instead of the recording fake (Client.Storage is nil).
+	LocalFiles bool
 }
 
 // The made-up user pool's settings and signing key, for Options.Cognito.
@@ -264,8 +271,12 @@ func NewWith(t *testing.T, opts Options) (*Client, *Fixtures) {
 	if err != nil {
 		t.Fatalf("apitest: connect to %s: %v", name, err)
 	}
-	clk, cog, ev := &clock.Fake{}, &cognito.Recorder{}, &evaluate.Recorder{}
-	deps := httpapi.Deps{Pool: pool, Config: cfg, Cognito: cog, Clock: clk, Evaluator: ev,
+	clk, cog, ev, store := &clock.Fake{}, &cognito.Recorder{}, &evaluate.Recorder{}, &storage.Recorder{}
+	var files storage.Storage = store
+	if opts.LocalFiles {
+		files, store = &storage.Local{Dir: t.TempDir(), Secret: []byte("apitest-files"), Prefix: storage.LocalPrefix}, nil
+	}
+	deps := httpapi.Deps{Pool: pool, Config: cfg, Cognito: cog, Clock: clk, Evaluator: ev, Storage: files,
 		CognitoKeys: cognito.StaticKeys{cognitoKid: &cognitoKey().PublicKey}}
 	var msgs *messaging.Recorder
 	if opts.Capture {
@@ -283,7 +294,7 @@ func NewWith(t *testing.T, opts Options) (*Client, *Fixtures) {
 			t.Errorf("apitest: drop %s: %v", name, err)
 		}
 	})
-	return &Client{DB: pool, Clock: clk, Cognito: cog, Messages: msgs, Evaluator: ev, base: srv.URL, http: srv.Client(), cfg: cfg}, &Fixtures{db: pool}
+	return &Client{DB: pool, Clock: clk, Cognito: cog, Messages: msgs, Evaluator: ev, Storage: store, base: srv.URL, http: srv.Client(), cfg: cfg}, &Fixtures{db: pool}
 }
 
 // IDToken is an ID token from the made-up user pool (Options.Cognito) for sub and email, valid
@@ -386,7 +397,7 @@ func (c *Client) WithCookie(t *testing.T, name, value, path string) *Client {
 }
 
 func (c *Client) withJar(jar http.CookieJar) *Client {
-	return &Client{DB: c.DB, Clock: c.Clock, Cognito: c.Cognito, Messages: c.Messages, Evaluator: c.Evaluator, base: c.base,
+	return &Client{DB: c.DB, Clock: c.Clock, Cognito: c.Cognito, Messages: c.Messages, Evaluator: c.Evaluator, Storage: c.Storage, base: c.base,
 		http: &http.Client{Transport: c.http.Transport, Jar: jar}, cfg: c.cfg}
 }
 
@@ -418,6 +429,25 @@ func (c *Client) DoContext(ctx context.Context, method, path string, body any) *
 	if rd != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return &Resp{Body: []byte("no response: " + err.Error())}
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		return &Resp{Code: res.StatusCode, Body: []byte("apitest: read body: " + err.Error())}
+	}
+	return &Resp{Code: res.StatusCode, Body: b, headers: res.Header}
+}
+
+// DoRaw sends a body as it is, with its Content-Type: a browser's multipart upload, for example.
+func (c *Client) DoRaw(method, path, contentType string, body io.Reader) *Resp {
+	req, err := http.NewRequest(method, c.base+path, body)
+	if err != nil {
+		return &Resp{Body: []byte("apitest: " + err.Error())}
+	}
+	req.Header.Set("Content-Type", contentType)
 	res, err := c.http.Do(req)
 	if err != nil {
 		return &Resp{Body: []byte("no response: " + err.Error())}
