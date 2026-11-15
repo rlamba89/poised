@@ -41,6 +41,8 @@ type Querier interface {
 	AddHit(ctx context.Context, arg AddHitParams) error
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	AddObservation(ctx context.Context, arg AddObservationParams) (uuid.UUID, error)
+	// The patient's own upload (S51, FIL-02): always shared (the hospital sees it), by their record.
+	AddPatientFile(ctx context.Context, arg AddPatientFileParams) (uuid.UUID, error)
 	// Makes the user a superadmin (A-21); nothing changes if they already are.
 	AddPlatformAdmin(ctx context.Context, userID uuid.UUID) error
 	// An episode's flags from the HQ's rules (plan C6, session S43; migration 00034). The handlers have
@@ -77,6 +79,10 @@ type Querier interface {
 	// The hospitals' auto-archives go first (S22 test report 1, F-2): they decide on the activity
 	// there has been, before a reminder due in the same run would make an idle episode look active.
 	ClaimDueJob(ctx context.Context, arg ClaimDueJobParams) (ClaimDueJobRow, error)
+	// S51 (FIL-01): claims the episode's "file shared" message, unless one was claimed since `since`
+	// (several files shared within a few minutes send one message). One statement, so of two shares at
+	// once only one claims it (the second waits for the row, then finds it claimed). 0 rows: claimed recently.
+	ClaimFileMessage(ctx context.Context, arg ClaimFileMessageParams) (int64, error)
 	// No row: it's already cleared. The caller holds LockEpisodeStatus.
 	ClearEpisodeFlag(ctx context.Context, arg ClearEpisodeFlagParams) (int64, error)
 	// The items copied from the episode's procedure, before its new procedure's are copied.
@@ -241,6 +247,8 @@ type Querier interface {
 	// Whose the list is: NULL for the trust's, else the hospital whose own it is.
 	GetOptionListOwner(ctx context.Context, arg GetOptionListOwnerParams) (uuid.NullUUID, error)
 	GetOrgForAdmin(ctx context.Context, id uuid.UUID) (GetOrgForAdminRow, error)
+	// One file the patient may download: shared with them and not removed (else no row: 404).
+	GetPatientFile(ctx context.Context, arg GetPatientFileParams) (GetPatientFileRow, error)
 	// One of the trust's procedures, as stored, for a change.
 	GetProcedure(ctx context.Context, arg GetProcedureParams) (GetProcedureRow, error)
 	// MESSAGING=capture only: how far ahead of real time the jobs timer runs, and its last run.
@@ -372,6 +380,9 @@ type Querier interface {
 	ListOrgsForAdmin(ctx context.Context) ([]ListOrgsForAdminRow, error)
 	// A patient's episodes at this hospital only, newest first: never another hospital's.
 	ListPatientEpisodesHere(ctx context.Context, arg ListPatientEpisodesHereParams) ([]ListPatientEpisodesHereRow, error)
+	// The patient's view of an episode's files (S51, FIL-02): only those shared with them and not
+	// removed, newest first; shared_at is when it was shared (added as shared, or shared later).
+	ListPatientFiles(ctx context.Context, arg ListPatientFilesParams) ([]ListPatientFilesRow, error)
 	// The content library (S33): Preopsis's items (org_id NULL) and each trust's own.
 	// Preopsis's items, retired ones included (last), for the platform admin's page.
 	ListPlatformContent(ctx context.Context) ([]ListPlatformContentRow, error)
@@ -548,6 +559,10 @@ type Querier interface {
 	// pressed is kept. by: staff on the patient's behalf, NULL for the patient. No row: the form was
 	// sent, the set wasn't pre-filled, or a button was already recorded.
 	RecordPrefillChoice(ctx context.Context, arg RecordPrefillChoiceParams) (int64, error)
+	// The claimed message didn't go (the switches off, no contact, the sends failed): the claim is
+	// dropped, so the next share tries again. (A claim is made only when the one before it was older
+	// than the window, so nothing is lost.)
+	ReleaseFileMessage(ctx context.Context, arg ReleaseFileMessageParams) error
 	// Removes an item from the episode's list and returns its title, for the General notes; no row if
 	// the episode hasn't it.
 	RemoveEpisodeInfo(ctx context.Context, arg RemoveEpisodeInfoParams) (string, error)
@@ -648,7 +663,7 @@ type Querier interface {
 	// auto-triaged status, not yet Checked, leaves Checked to send it (triageChecked sends it only while
 	// the episode is at that status). The status history and the General notes keep what happened.
 	SetEpisodeStatus(ctx context.Context, arg SetEpisodeStatusParams) error
-	// No row: it's removed, or already so.
+	// No row: it's removed, or already so. A patient's own upload stays shared (S51).
 	SetFileVisibility(ctx context.Context, arg SetFileVisibilityParams) (int64, error)
 	SetHospitalSettings(ctx context.Context, arg SetHospitalSettingsParams) error
 	SetHospitalStatus(ctx context.Context, arg SetHospitalStatusParams) error

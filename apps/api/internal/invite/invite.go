@@ -186,7 +186,7 @@ func (k Kind) name() string {
 }
 
 // record notes one message on the episode (S17), with its ID, which AWS's delivery events name
-// (internal/delivery), or as not sent. kind is "invite", "reminder" or "status" (S21, with the
+// (internal/delivery), or as not sent. kind is "invite", "reminder", "file" (S51) or "status" (S21, with the
 // status it was sent for). The message is already sent, so a failure here is only logged: it
 // costs the message's place in the undelivered list, not the message.
 func (s Sender) record(ctx context.Context, q *db.Queries, episodeID uuid.UUID, kind string, status *string, channel, id string, sendErr error, now time.Time) {
@@ -243,6 +243,39 @@ func messages(d db.GetInviteDetailsRow, link string, kind Kind) (texts, error) {
 // on is false when both switches are off: then nothing was tried, and there's nothing to note.
 // It returns an error only when something other than a message failed (the database).
 func (s Sender) SendStatus(ctx context.Context, episodeID uuid.UUID, stem, status string) (res Result, on bool, err error) {
+	return s.sendNotice(ctx, episodeID, notice{
+		switches: "statusMessages." + stem, templates: "templates." + stem, kind: "status", status: &status,
+		subject: func(hospital string) string {
+			if status != "ready_for_admission" {
+				// Neutral, as the body is (S27): Cancel is allowed from any status, long after the HQ was sent.
+				return hospital + ": your pre-operative assessment was cancelled"
+			}
+			return hospital + ": ready for your operation"
+		},
+	})
+}
+
+// SendFileShared tells the patient the hospital has shared a document with them (S51, FIL-01),
+// never which: fileMessages.sharedSms / Email (on by default) with templates.fileSharedSms /
+// Email, whose {{link}} is the sign-in page. on and the error are as SendStatus's.
+func (s Sender) SendFileShared(ctx context.Context, episodeID uuid.UUID) (res Result, on bool, err error) {
+	return s.sendNotice(ctx, episodeID, notice{
+		switches: "fileMessages.shared", templates: "templates.fileShared", kind: "file",
+		subject: func(hospital string) string { return hospital + ": a document has been shared with you" },
+	})
+}
+
+// notice is a message to the patient about their episode that carries no new link: a status
+// message (S21) or the "file shared" message (S51).
+type notice struct {
+	switches  string // the setting keys of its switches, without "Sms" / "Email"
+	templates string // and of its templates
+	kind      string // as episode_messages records it
+	status    *string
+	subject   func(hospital string) string
+}
+
+func (s Sender) sendNotice(ctx context.Context, episodeID uuid.UUID, n notice) (res Result, on bool, err error) {
 	q := db.New(s.Pool)
 	d, err := q.GetInviteDetails(ctx, episodeID)
 	if err != nil {
@@ -253,10 +286,10 @@ func (s Sender) SendStatus(ctx context.Context, episodeID uuid.UUID, stem, statu
 		return Result{}, false, err
 	}
 	var smsOn, emailOn bool
-	if err := settings.Get(v, "statusMessages."+stem+"Sms", &smsOn); err != nil {
+	if err := settings.Get(v, n.switches+"Sms", &smsOn); err != nil {
 		return Result{}, false, err
 	}
-	if err := settings.Get(v, "statusMessages."+stem+"Email", &emailOn); err != nil {
+	if err := settings.Get(v, n.switches+"Email", &emailOn); err != nil {
 		return Result{}, false, err
 	}
 	if !smsOn && !emailOn {
@@ -270,6 +303,10 @@ func (s Sender) SendStatus(ctx context.Context, episodeID uuid.UUID, stem, statu
 	switch noMobile, noEmail := smsOn && d.Mobile == "", emailOn && d.Email == ""; {
 	case noMobile && noEmail:
 		res.Problems = append(res.Problems, "The patient has no mobile or email.")
+	case n.kind == "file" && (useSMS || useEmail):
+		// The file message goes "to whichever contacts the patient has" (S51 answers 1), both
+		// switches on by default: one contact is enough, so the other's absence isn't a problem.
+		// A status message's switches are each the hospital's own choice, so it is.
 	case noMobile:
 		res.Problems = append(res.Problems, "The patient has no mobile.")
 	case noEmail:
@@ -282,37 +319,32 @@ func (s Sender) SendStatus(ctx context.Context, episodeID uuid.UUID, stem, statu
 	vars := map[string]string{"firstName": d.FirstName, "hospital": d.HospitalName, "link": s.AppURL + "/signin"}
 	now := s.now()
 	if useSMS {
-		body, err := settings.Fill(v, "templates."+stem+"Sms", vars)
+		body, err := settings.Fill(v, n.templates+"Sms", vars)
 		if err != nil {
 			return Result{}, true, err
 		}
 		id, err := s.SMS.SendSMS(ctx, d.Mobile, body)
 		if err != nil {
-			log.Printf("status message for episode %s: text message: %v", episodeID, err)
+			log.Printf("%s message for episode %s: text message: %v", n.kind, episodeID, err)
 			res.Problems = append(res.Problems, "The text message couldn't be sent.")
 		} else {
 			res.SentBy = append(res.SentBy, "text message")
 		}
-		s.record(ctx, q, d.ID, "status", &status, "sms", id, err, now)
+		s.record(ctx, q, d.ID, n.kind, n.status, "sms", id, err, now)
 	}
 	if useEmail {
-		body, err := settings.Fill(v, "templates."+stem+"Email", vars)
+		body, err := settings.Fill(v, n.templates+"Email", vars)
 		if err != nil {
 			return Result{}, true, err
 		}
-		subject := d.HospitalName + ": ready for your operation"
-		if status != "ready_for_admission" {
-			// Neutral, as the body is (S27): Cancel is allowed from any status, long after the HQ was sent.
-			subject = d.HospitalName + ": your pre-operative assessment was cancelled"
-		}
-		id, err := s.Email.SendEmail(ctx, d.Email, subject, body)
+		id, err := s.Email.SendEmail(ctx, d.Email, n.subject(d.HospitalName), body)
 		if err != nil {
-			log.Printf("status message for episode %s: email: %v", episodeID, err)
+			log.Printf("%s message for episode %s: email: %v", n.kind, episodeID, err)
 			res.Problems = append(res.Problems, "The email couldn't be sent.")
 		} else {
 			res.SentBy = append(res.SentBy, "email")
 		}
-		s.record(ctx, q, d.ID, "status", &status, "email", id, err, now)
+		s.record(ctx, q, d.ID, n.kind, n.status, "email", id, err, now)
 	}
 	res.Sent = len(res.SentBy) > 0
 	return res, true, nil

@@ -67,8 +67,8 @@ func filesOn(v settings.Values) (bool, error) {
 }
 
 // filesFeature answers 403 itself, and returns false, when files are off at the hospital.
-func (s *server) filesFeature(w http.ResponseWriter, r *http.Request) bool {
-	v, err := s.hospitalSettings(r.Context(), orgID(r), hospitalID(r))
+func (s *server) filesFeature(w http.ResponseWriter, r *http.Request, org, hospital uuid.UUID) bool {
+	v, err := s.hospitalSettings(r.Context(), org, hospital)
 	if err != nil {
 		serverError(w, "settings", err)
 		return false
@@ -87,7 +87,7 @@ func (s *server) filesFeature(w http.ResponseWriter, r *http.Request) bool {
 // fileEpisode is loadEpisode with the files check.
 func (s *server) fileEpisode(w http.ResponseWriter, r *http.Request) (db.GetEpisodeRow, bool) {
 	e, ok := s.loadEpisode(w, r)
-	if !ok || !s.filesFeature(w, r) {
+	if !ok || !s.filesFeature(w, r, orgID(r), hospitalID(r)) {
 		return e, false
 	}
 	return e, true
@@ -129,6 +129,11 @@ func (s *server) fileUploadURL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.signFileUpload(w, r, orgID(r), e.ID, e.Status)
+}
+
+// signFileUpload answers an upload form for a file on the episode (staff's or the patient's).
+func (s *server) signFileUpload(w http.ResponseWriter, r *http.Request, org, episodeID uuid.UUID, status string) {
 	var in fileIn
 	if !readJSON(w, r, 4<<10, &in) {
 		return
@@ -138,11 +143,11 @@ func (s *server) fileUploadURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if msg := readOnly(e.Status); msg != "" {
+	if msg := readOnly(status); msg != "" {
 		writeError(w, http.StatusConflict, msg)
 		return
 	}
-	key := files.StagingKey(orgID(r), e.ID, uuid.New()) // moved to its final key once recorded
+	key := files.StagingKey(org, episodeID, uuid.New()) // moved to its final key once recorded
 	form, err := s.storage.SignUpload(r.Context(), storage.Upload{Key: key, ContentType: in.ContentType, MaxSize: files.MaxSize, Expires: uploadExpires})
 	if err != nil {
 		serverError(w, "sign upload", err)
@@ -160,11 +165,32 @@ func (s *server) recordFile(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, 4<<10, &in) {
 		return
 	}
+	user := currentUser(r).ID
+	id, ok := s.keepUpload(w, r, upload{org: orgID(r), episode: e.ID, status: e.Status, user: user}, in)
+	if !ok {
+		return
+	}
+	if in.Visibility == visibilityShared {
+		s.fileSharedMessage(r, e.ID, user) // FIL-01 (S51): after the commit; a failure is only noted
+	}
+	writeJSON(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
+}
+
+// upload is whose upload is being recorded, on which episode: staff's (user), or the patient's own
+// (patient, their record; always shared, S51).
+type upload struct {
+	org, episode  uuid.UUID
+	status        string
+	user, patient uuid.UUID
+}
+
+// keepUpload records an upload (staff's or the patient's), answering any refusal itself.
+func (s *server) keepUpload(w http.ResponseWriter, r *http.Request, up upload, in fileIn) (uuid.UUID, bool) {
 	// in.Key is the form's staging key; the file is kept at its final key, which no form writes to.
-	final, keyOK := files.FinalKeyOf(in.Key, orgID(r), e.ID)
+	final, keyOK := files.FinalKeyOf(in.Key, up.org, up.episode)
 	if !keyOK {
 		writeError(w, http.StatusBadRequest, "The upload could not be found. Try again.")
-		return
+		return uuid.Nil, false
 	}
 	// From here, a refusal deletes the upload (S50 verification 1, finding 2): a file is in storage
 	// only with its row. kept: it was recorded; moved: it's at its final key.
@@ -183,27 +209,37 @@ func (s *server) recordFile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+	byPatient := up.patient != uuid.Nil
+	if byPatient {
+		in.Visibility = visibilityShared // FIL-02: the hospital always sees a patient's upload
+	}
 	name, msg := files.CheckUpload(in.Name, in.ContentType, in.Size)
 	if msg == "" && in.Visibility != visibilityHospital && in.Visibility != visibilityShared {
 		msg = "Choose who can see the file."
 	}
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
-		return
+		return uuid.Nil, false
 	}
-	if msg := readOnly(e.Status); msg != "" {
+	if msg := readOnly(up.status); msg != "" {
 		writeError(w, http.StatusConflict, msg)
-		return
+		return uuid.Nil, false
 	}
-	if !s.checkUploaded(w, r, in, final) {
-		return
+	if !s.checkUploaded(w, r, in, up.org, final) {
+		return uuid.Nil, false
 	}
 	var id uuid.UUID
-	user := currentUser(r).ID
-	kept = s.lockedEpisode(w, r, e.ID, "record file", func(q *db.Queries) (bool, error) {
+	kept = s.lockedEpisode(w, r, up.episode, "record file", func(q *db.Queries) (bool, error) {
 		var err error
-		id, err = q.AddFile(r.Context(), db.AddFileParams{OrgID: orgID(r), EpisodeID: e.ID, StorageKey: final, Name: name,
-			ContentType: in.ContentType, Size: in.Size, Visibility: in.Visibility, UserID: uuid.NullUUID{UUID: user, Valid: true}})
+		note := "File added (" + visibilityText(in.Visibility) + "): " + name
+		if byPatient {
+			id, err = q.AddPatientFile(r.Context(), db.AddPatientFileParams{OrgID: up.org, EpisodeID: up.episode, StorageKey: final, Name: name,
+				ContentType: in.ContentType, Size: in.Size, PatientID: uuid.NullUUID{UUID: up.patient, Valid: true}})
+			note = "File added by the patient: " + name
+		} else {
+			id, err = q.AddFile(r.Context(), db.AddFileParams{OrgID: up.org, EpisodeID: up.episode, StorageKey: final, Name: name,
+				ContentType: in.ContentType, Size: in.Size, Visibility: in.Visibility, UserID: uuid.NullUUID{UUID: up.user, Valid: true}})
+		}
 		if errors.Is(err, pgx.ErrNoRows) { // ON CONFLICT: already recorded
 			writeError(w, http.StatusConflict, fileAddedMsg)
 			return false, nil
@@ -211,7 +247,9 @@ func (s *server) recordFile(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return false, err
 		}
-		if err := fileNote(r, q, e.ID, "File added ("+visibilityText(in.Visibility)+"): "+name); err != nil {
+		// By the staff member; the patient's line has no one (the notes show it as the patient's).
+		if err := q.AddEpisodeEvent(r.Context(), db.AddEpisodeEventParams{EpisodeID: up.episode, Kind: "event", Text: note,
+			UserID: uuid.NullUUID{UUID: up.user, Valid: up.user != uuid.Nil}}); err != nil {
 			return false, err
 		}
 		// Last, so a refusal above leaves the upload where it was (and the deferred delete takes it).
@@ -231,9 +269,7 @@ func (s *server) recordFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return true, nil
 	})
-	if kept {
-		writeJSON(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
-	}
+	return id, kept
 }
 
 const fileAddedMsg = "This file has already been added."
@@ -241,9 +277,9 @@ const fileAddedMsg = "This file has already been added."
 // checkUploaded checks the upload at its staging key (S50 answers 3, the second check): not already
 // recorded, there, with the size and type the client gave, and its first bytes the type's. A refusal
 // is answered here (400; 409 when recorded already); recordFile then deletes the upload.
-func (s *server) checkUploaded(w http.ResponseWriter, r *http.Request, in fileIn, final string) bool {
+func (s *server) checkUploaded(w http.ResponseWriter, r *http.Request, in fileIn, org uuid.UUID, final string) bool {
 	ctx := r.Context()
-	if taken, err := s.q.FileKeyTaken(ctx, db.FileKeyTakenParams{StorageKey: final, OrgID: orgID(r)}); err != nil {
+	if taken, err := s.q.FileKeyTaken(ctx, db.FileKeyTakenParams{StorageKey: final, OrgID: org}); err != nil {
 		serverError(w, "file key", err)
 		return false
 	} else if taken {
@@ -336,6 +372,10 @@ func (s *server) changeFileVisibility(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Choose who can see the file.")
 		return
 	}
+	if f.UploadedByPatient { // S51: the patient added it, so it's theirs to see
+		writeError(w, http.StatusConflict, "This is the patient's own file, so it stays shared with them. Remove it if it shouldn't be kept.")
+		return
+	}
 	already := "This file is already " + visibilityText(in.Visibility) + "."
 	if f.Visibility == in.Visibility {
 		writeError(w, http.StatusConflict, already)
@@ -357,6 +397,9 @@ func (s *server) changeFileVisibility(w http.ResponseWriter, r *http.Request) {
 		return true, fileNote(r, q, e.ID, note)
 	}) {
 		return
+	}
+	if in.Visibility == visibilityShared {
+		s.fileSharedMessage(r, e.ID, currentUser(r).ID) // FIL-01 (S51)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -48,6 +48,62 @@ func (q *Queries) AddFile(ctx context.Context, arg AddFileParams) (uuid.UUID, er
 	return id, err
 }
 
+const addPatientFile = `-- name: AddPatientFile :one
+INSERT INTO files (org_id, episode_id, storage_key, name, content_type, size, visibility, uploaded_by_patient)
+VALUES ($1, $2, $3, $4, $5,
+        $6, 'shared', $7)
+ON CONFLICT (storage_key) DO NOTHING
+RETURNING id
+`
+
+type AddPatientFileParams struct {
+	OrgID       uuid.UUID     `json:"orgId"`
+	EpisodeID   uuid.UUID     `json:"episodeId"`
+	StorageKey  string        `json:"storageKey"`
+	Name        string        `json:"name"`
+	ContentType string        `json:"contentType"`
+	Size        int64         `json:"size"`
+	PatientID   uuid.NullUUID `json:"patientId"`
+}
+
+// The patient's own upload (S51, FIL-02): always shared (the hospital sees it), by their record.
+func (q *Queries) AddPatientFile(ctx context.Context, arg AddPatientFileParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, addPatientFile,
+		arg.OrgID,
+		arg.EpisodeID,
+		arg.StorageKey,
+		arg.Name,
+		arg.ContentType,
+		arg.Size,
+		arg.PatientID,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const claimFileMessage = `-- name: ClaimFileMessage :execrows
+UPDATE episodes SET file_message_at = $1::timestamptz
+WHERE id = $2 AND (file_message_at IS NULL OR file_message_at < $3::timestamptz)
+`
+
+type ClaimFileMessageParams struct {
+	Now       time.Time `json:"now"`
+	EpisodeID uuid.UUID `json:"episodeId"`
+	Since     time.Time `json:"since"`
+}
+
+// S51 (FIL-01): claims the episode's "file shared" message, unless one was claimed since `since`
+// (several files shared within a few minutes send one message). One statement, so of two shares at
+// once only one claims it (the second waits for the row, then finds it claimed). 0 rows: claimed recently.
+func (q *Queries) ClaimFileMessage(ctx context.Context, arg ClaimFileMessageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimFileMessage, arg.Now, arg.EpisodeID, arg.Since)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const fileKeyTaken = `-- name: FileKeyTaken :one
 SELECT EXISTS (SELECT 1 FROM files WHERE storage_key = $1 AND org_id = $2)::boolean
 `
@@ -66,7 +122,7 @@ func (q *Queries) FileKeyTaken(ctx context.Context, arg FileKeyTakenParams) (boo
 }
 
 const getFile = `-- name: GetFile :one
-SELECT id, storage_key, name, visibility, removed_at
+SELECT id, storage_key, name, visibility, removed_at, (uploaded_by_patient IS NOT NULL)::boolean AS uploaded_by_patient
 FROM files WHERE id = $1 AND episode_id = $2 AND org_id = $3
 `
 
@@ -77,11 +133,12 @@ type GetFileParams struct {
 }
 
 type GetFileRow struct {
-	ID         uuid.UUID          `json:"id"`
-	StorageKey string             `json:"storageKey"`
-	Name       string             `json:"name"`
-	Visibility string             `json:"visibility"`
-	RemovedAt  pgtype.Timestamptz `json:"removedAt"`
+	ID                uuid.UUID          `json:"id"`
+	StorageKey        string             `json:"storageKey"`
+	Name              string             `json:"name"`
+	Visibility        string             `json:"visibility"`
+	RemovedAt         pgtype.Timestamptz `json:"removedAt"`
+	UploadedByPatient bool               `json:"uploadedByPatient"`
 }
 
 func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error) {
@@ -93,7 +150,34 @@ func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, e
 		&i.Name,
 		&i.Visibility,
 		&i.RemovedAt,
+		&i.UploadedByPatient,
 	)
+	return i, err
+}
+
+const getPatientFile = `-- name: GetPatientFile :one
+SELECT id, storage_key, name FROM files
+WHERE id = $1 AND episode_id = $2 AND org_id = $3
+  AND visibility = 'shared' AND removed_at IS NULL
+`
+
+type GetPatientFileParams struct {
+	ID        uuid.UUID `json:"id"`
+	EpisodeID uuid.UUID `json:"episodeId"`
+	OrgID     uuid.UUID `json:"orgId"`
+}
+
+type GetPatientFileRow struct {
+	ID         uuid.UUID `json:"id"`
+	StorageKey string    `json:"storageKey"`
+	Name       string    `json:"name"`
+}
+
+// One file the patient may download: shared with them and not removed (else no row: 404).
+func (q *Queries) GetPatientFile(ctx context.Context, arg GetPatientFileParams) (GetPatientFileRow, error) {
+	row := q.db.QueryRow(ctx, getPatientFile, arg.ID, arg.EpisodeID, arg.OrgID)
+	var i GetPatientFileRow
+	err := row.Scan(&i.ID, &i.StorageKey, &i.Name)
 	return i, err
 }
 
@@ -170,6 +254,75 @@ func (q *Queries) ListFiles(ctx context.Context, arg ListFilesParams) ([]ListFil
 	return items, nil
 }
 
+const listPatientFiles = `-- name: ListPatientFiles :many
+SELECT f.id, f.name, f.content_type, f.size, coalesce(f.visibility_changed_at, f.created_at)::timestamptz AS shared_at,
+       (f.uploaded_by_patient IS NOT NULL)::boolean AS uploaded_by_patient
+FROM files f
+WHERE f.episode_id = $1 AND f.org_id = $2 AND f.visibility = 'shared' AND f.removed_at IS NULL
+ORDER BY shared_at DESC, f.id
+`
+
+type ListPatientFilesParams struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	OrgID     uuid.UUID `json:"orgId"`
+}
+
+type ListPatientFilesRow struct {
+	ID                uuid.UUID `json:"id"`
+	Name              string    `json:"name"`
+	ContentType       string    `json:"contentType"`
+	Size              int64     `json:"size"`
+	SharedAt          time.Time `json:"sharedAt"`
+	UploadedByPatient bool      `json:"uploadedByPatient"`
+}
+
+// The patient's view of an episode's files (S51, FIL-02): only those shared with them and not
+// removed, newest first; shared_at is when it was shared (added as shared, or shared later).
+func (q *Queries) ListPatientFiles(ctx context.Context, arg ListPatientFilesParams) ([]ListPatientFilesRow, error) {
+	rows, err := q.db.Query(ctx, listPatientFiles, arg.EpisodeID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPatientFilesRow{}
+	for rows.Next() {
+		var i ListPatientFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ContentType,
+			&i.Size,
+			&i.SharedAt,
+			&i.UploadedByPatient,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const releaseFileMessage = `-- name: ReleaseFileMessage :exec
+UPDATE episodes SET file_message_at = NULL
+WHERE id = $1 AND file_message_at = $2::timestamptz
+`
+
+type ReleaseFileMessageParams struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	Claimed   time.Time `json:"claimed"`
+}
+
+// The claimed message didn't go (the switches off, no contact, the sends failed): the claim is
+// dropped, so the next share tries again. (A claim is made only when the one before it was older
+// than the window, so nothing is lost.)
+func (q *Queries) ReleaseFileMessage(ctx context.Context, arg ReleaseFileMessageParams) error {
+	_, err := q.db.Exec(ctx, releaseFileMessage, arg.EpisodeID, arg.Claimed)
+	return err
+}
+
 const removeFile = `-- name: RemoveFile :execrows
 UPDATE files SET removed_at = now(), removed_by = $1, removed_reason = $2::text
 WHERE id = $3 AND episode_id = $4 AND org_id = $5 AND removed_at IS NULL
@@ -201,7 +354,7 @@ func (q *Queries) RemoveFile(ctx context.Context, arg RemoveFileParams) (int64, 
 const setFileVisibility = `-- name: SetFileVisibility :execrows
 UPDATE files SET visibility = $1, visibility_changed_at = now(), visibility_changed_by = $2
 WHERE id = $3 AND episode_id = $4 AND org_id = $5
-  AND removed_at IS NULL AND visibility <> $1
+  AND removed_at IS NULL AND visibility <> $1 AND uploaded_by_patient IS NULL
 `
 
 type SetFileVisibilityParams struct {
@@ -212,7 +365,7 @@ type SetFileVisibilityParams struct {
 	OrgID      uuid.UUID     `json:"orgId"`
 }
 
-// No row: it's removed, or already so.
+// No row: it's removed, or already so. A patient's own upload stays shared (S51).
 func (q *Queries) SetFileVisibility(ctx context.Context, arg SetFileVisibilityParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setFileVisibility,
 		arg.Visibility,

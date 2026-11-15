@@ -102,12 +102,15 @@ func Parse(message string) (f Failure, failed bool, err error) {
 	return f, true, nil
 }
 
-// Note is the General notes entry for a failure: kind is the message's ("invite", "reminder" or
-// "status"), and status, for a status message (S21), the status it was sent for.
+// Note is the General notes entry for a failure: kind is the message's ("invite", "reminder",
+// "status" or "file"), and status, for a status message (S21), the status it was sent for.
 func Note(kind, status, channel, reason string) string {
 	what, contact := "email", "email address"
 	if channel == "sms" {
 		what, contact = "text message", "mobile number"
+	}
+	if kind == "file" { // S51
+		return fmt.Sprintf("The \"file shared\" %s wasn't delivered: %s. Check the patient's %s, and tell them another way.", what, reason, contact)
 	}
 	if kind == "status" {
 		return fmt.Sprintf("The %s %s wasn't delivered: %s. Check the patient's %s, and tell them another way.",

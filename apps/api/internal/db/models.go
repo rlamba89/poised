@@ -120,6 +120,7 @@ type Episode struct {
 	TriageCheckedAt           pgtype.Timestamptz `json:"triageCheckedAt"`
 	AnaesthetistAsaRequiredBy *string            `json:"anaesthetistAsaRequiredBy"`
 	RuleSuggestions           json.RawMessage    `json:"ruleSuggestions"`
+	FileMessageAt             pgtype.Timestamptz `json:"fileMessageAt"`
 }
 
 type EpisodeAnswer struct {

@@ -95,7 +95,11 @@ var auditActions = map[string]string{
 	"link.prefill_still_correct":   "Patient confirmed pre-filled answers",
 	"link.prefill_start_fresh":     "Patient started a Question Set fresh",
 	"link.information":             "Patient opened their Information", // S36
-	"home.view":                    "Patient opened their home",        // S15: a row per hospital it listed
+	"link.files":                   "Patient opened their files",       // S51
+	"link.file_upload_url":         "Patient started uploading a file",
+	"link.file_upload":             "Patient added a file",
+	"link.file_download":           "Patient downloaded a file",
+	"home.view":                    "Patient opened their home", // S15: a row per hospital it listed
 	"account.join":                 "Patient's record joined their sign-in account",
 	"contact.update":               "Patient changed their contact details",
 	"account.close":                "Patient closed their account", // S22: a row per trust whose records it unlinked

@@ -23,14 +23,14 @@ ON CONFLICT (storage_key) DO NOTHING
 RETURNING id;
 
 -- name: GetFile :one
-SELECT id, storage_key, name, visibility, removed_at
+SELECT id, storage_key, name, visibility, removed_at, (uploaded_by_patient IS NOT NULL)::boolean AS uploaded_by_patient
 FROM files WHERE id = sqlc.arg(id) AND episode_id = sqlc.arg(episode_id) AND org_id = sqlc.arg(org_id);
 
 -- name: SetFileVisibility :execrows
--- No row: it's removed, or already so.
+-- No row: it's removed, or already so. A patient's own upload stays shared (S51).
 UPDATE files SET visibility = sqlc.arg(visibility), visibility_changed_at = now(), visibility_changed_by = sqlc.arg(user_id)
 WHERE id = sqlc.arg(id) AND episode_id = sqlc.arg(episode_id) AND org_id = sqlc.arg(org_id)
-  AND removed_at IS NULL AND visibility <> sqlc.arg(visibility);
+  AND removed_at IS NULL AND visibility <> sqlc.arg(visibility) AND uploaded_by_patient IS NULL;
 
 -- name: RemoveFile :execrows
 -- No row: it's already removed.
@@ -40,3 +40,40 @@ WHERE id = sqlc.arg(id) AND episode_id = sqlc.arg(episode_id) AND org_id = sqlc.
 -- name: FileKeyTaken :one
 -- Whether an upload is already recorded: a second record of it is refused before its object is checked.
 SELECT EXISTS (SELECT 1 FROM files WHERE storage_key = sqlc.arg(storage_key) AND org_id = sqlc.arg(org_id))::boolean;
+
+-- name: ClaimFileMessage :execrows
+-- S51 (FIL-01): claims the episode's "file shared" message, unless one was claimed since `since`
+-- (several files shared within a few minutes send one message). One statement, so of two shares at
+-- once only one claims it (the second waits for the row, then finds it claimed). 0 rows: claimed recently.
+UPDATE episodes SET file_message_at = sqlc.arg(now)::timestamptz
+WHERE id = sqlc.arg(episode_id) AND (file_message_at IS NULL OR file_message_at < sqlc.arg(since)::timestamptz);
+
+-- name: ReleaseFileMessage :exec
+-- The claimed message didn't go (the switches off, no contact, the sends failed): the claim is
+-- dropped, so the next share tries again. (A claim is made only when the one before it was older
+-- than the window, so nothing is lost.)
+UPDATE episodes SET file_message_at = NULL
+WHERE id = sqlc.arg(episode_id) AND file_message_at = sqlc.arg(claimed)::timestamptz;
+
+-- name: ListPatientFiles :many
+-- The patient's view of an episode's files (S51, FIL-02): only those shared with them and not
+-- removed, newest first; shared_at is when it was shared (added as shared, or shared later).
+SELECT f.id, f.name, f.content_type, f.size, coalesce(f.visibility_changed_at, f.created_at)::timestamptz AS shared_at,
+       (f.uploaded_by_patient IS NOT NULL)::boolean AS uploaded_by_patient
+FROM files f
+WHERE f.episode_id = sqlc.arg(episode_id) AND f.org_id = sqlc.arg(org_id) AND f.visibility = 'shared' AND f.removed_at IS NULL
+ORDER BY shared_at DESC, f.id;
+
+-- name: GetPatientFile :one
+-- One file the patient may download: shared with them and not removed (else no row: 404).
+SELECT id, storage_key, name FROM files
+WHERE id = sqlc.arg(id) AND episode_id = sqlc.arg(episode_id) AND org_id = sqlc.arg(org_id)
+  AND visibility = 'shared' AND removed_at IS NULL;
+
+-- name: AddPatientFile :one
+-- The patient's own upload (S51, FIL-02): always shared (the hospital sees it), by their record.
+INSERT INTO files (org_id, episode_id, storage_key, name, content_type, size, visibility, uploaded_by_patient)
+VALUES (sqlc.arg(org_id), sqlc.arg(episode_id), sqlc.arg(storage_key), sqlc.arg(name), sqlc.arg(content_type),
+        sqlc.arg(size), 'shared', sqlc.arg(patient_id))
+ON CONFLICT (storage_key) DO NOTHING
+RETURNING id;

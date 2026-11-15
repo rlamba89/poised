@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,7 +40,9 @@ func TestEveryKeyHasAValidDefault(t *testing.T) {
 		// S21: the worklist's days, and each status message's switch and template (answers 3, 4).
 		"worklists.soonDays", "statusMessages.readyForAdmissionSms", "statusMessages.readyForAdmissionEmail",
 		"statusMessages.cancelledSms", "statusMessages.cancelledEmail", "templates.readyForAdmissionSms",
-		"templates.readyForAdmissionEmail", "templates.cancelledSms", "templates.cancelledEmail"} {
+		"templates.readyForAdmissionEmail", "templates.cancelledSms", "templates.cancelledEmail",
+		// S51: the "file shared" message's switches and templates.
+		"fileMessages.sharedSms", "fileMessages.sharedEmail", "templates.fileSharedSms", "templates.fileSharedEmail"} {
 		if d, ok := Lookup(k); !ok || d.Level != Hospital {
 			t.Errorf("%s should be a setting a hospital can override", k)
 		}
@@ -212,6 +215,46 @@ func TestStatusMessagesAreOffByDefault(t *testing.T) {
 	}
 	if d, _ := Lookup("worklists.soonDays"); string(d.Default) != "14" {
 		t.Errorf("worklists.soonDays defaults to %s, want 14 (S21 answers 3)", d.Default)
+	}
+}
+
+// The "file shared" message (S51 answers 1, FIL-01): on for every hospital by default, by text and
+// by email, each template beside its switch and right after the status messages. The link (the
+// sign-in page) is required, and the file can't be named: no placeholder says what it is.
+func TestFileSharedMessage(t *testing.T) {
+	status, _ := Lookup("templates.cancelledEmail")
+	vars := map[string]string{"firstName": "Sam", "hospital": "Hospital A1", "link": "https://app.example/signin"}
+	for _, ch := range []string{"Sms", "Email"} {
+		sw, ok := Lookup("fileMessages.shared" + ch)
+		if !ok || sw.Kind != Bool || string(sw.Default) != "true" || sw.Level != Hospital || sw.OptIn {
+			t.Errorf("fileMessages.shared%s = %+v, want a hospital switch, on by default", ch, sw)
+		}
+		tmpl, ok := Lookup("templates.fileShared" + ch)
+		if !ok || tmpl.Kind != Template || tmpl.LinkOptional || tmpl.Group != sw.Group || sw.Group == status.Group {
+			t.Errorf("templates.fileShared%s = %+v, want a template needing {{link}}, beside its switch, in its own group", ch, tmpl)
+		}
+		got, err := Fill(Platform(), "templates.fileShared"+ch, vars)
+		if err != nil || !strings.Contains(got, "Hello Sam") || !strings.Contains(got, "Hospital A1 has shared a document with you") ||
+			!strings.Contains(got, "https://app.example/signin") {
+			t.Errorf("templates.fileShared%s filled = %q, %v", ch, got, err)
+		}
+		if _, msg := Validate("templates.fileShared"+ch, raw(`"{{hospital}} has shared {{fileName}}: {{link}}"`)); msg == "" {
+			t.Errorf("templates.fileShared%s took a placeholder for the file's name", ch)
+		}
+		// Without {{link}}: refused, saying why in this message's terms (S51 test report 1, note 1).
+		if _, msg := Validate("templates.fileShared"+ch, raw(`"{{hospital}} has shared a document."`)); !strings.HasSuffix(msg,
+			"the message must include {{link}}, so the patient can sign in to see the document.") {
+			t.Errorf("templates.fileShared%s without {{link}}: %q", ch, msg)
+		}
+	}
+	// An invite's wording is unchanged.
+	if _, msg := Validate("templates.inviteSms", raw(`"Hello {{firstName}}"`)); !strings.HasSuffix(msg, "so the patient can open their questionnaire.") {
+		t.Errorf("templates.inviteSms without {{link}}: %q", msg)
+	}
+	// Right after the status messages, so the Settings page shows them side by side.
+	i := slices.IndexFunc(Defs, func(d Def) bool { return d.Key == "templates.cancelledEmail" })
+	if i < 0 || i+1 >= len(Defs) || Defs[i+1].Key != "fileMessages.sharedSms" {
+		t.Error("the file message's settings should follow the status messages'")
 	}
 }
 

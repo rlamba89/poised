@@ -312,6 +312,11 @@ func (s *server) patientRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/p/episodes/{eid}/prefill/{cid}", session(s.audited("link.prefill", s.patientPrefillChoice)))
 	// The episode's Information (S36, INF-04): its videos and leaflets, and the hospital's phone and email.
 	mux.HandleFunc("GET /api/p/episodes/{eid}/information", session(s.audited("link.information", s.patientInfo)))
+	// The episode's files (S51, FIL-02): those shared with the patient and their own uploads.
+	mux.HandleFunc("GET /api/p/episodes/{eid}/files", session(s.audited("link.files", s.patientFiles)))
+	mux.HandleFunc("POST /api/p/episodes/{eid}/files/upload-url", session(s.audited("link.file_upload_url", s.patientFileUploadURL)))
+	mux.HandleFunc("POST /api/p/episodes/{eid}/files", session(s.audited("link.file_upload", s.patientRecordFile)))
+	mux.HandleFunc("GET /api/p/episodes/{eid}/files/{fid}/download", session(s.audited("link.file_download", s.patientDownloadFile)))
 
 	// Accounts across trusts (S15): a returning patient's sign-in link (by mobile or email, then
 	// Continue and their date of birth, as an invite), their home, and changing a contact. The

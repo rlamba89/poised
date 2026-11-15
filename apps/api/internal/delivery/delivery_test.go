@@ -73,6 +73,9 @@ func TestNote(t *testing.T) {
 			"The Ready for admission text message wasn't delivered: the phone couldn't be reached. Check the patient's mobile number, and tell them another way."},
 		{"status", "cancelled", "email", "it bounced",
 			"The Cancelled email wasn't delivered: it bounced. Check the patient's email address, and tell them another way."},
+		// S51: the "file shared" message.
+		{"file", "", "email", "it bounced",
+			"The \"file shared\" email wasn't delivered: it bounced. Check the patient's email address, and tell them another way."},
 	}
 	for _, c := range cases {
 		if got := delivery.Note(c.kind, c.status, c.channel, c.reason); got != c.want {

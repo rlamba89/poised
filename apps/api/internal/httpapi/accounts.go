@@ -417,6 +417,9 @@ type homeEpisode struct {
 	CreatedAt         time.Time `json:"createdAt"`
 	State             string    `json:"state"` // to_do, in_progress, sent, cancelled (S20) or closed (S22: archived unsent)
 	Sent              bool      `json:"sent"`  // the patient sent it (S28: a cancelled one they'd sent says so)
+	// The card shows its Files (S51): the hospital has files, and the episode is open (not cancelled
+	// or archived, even once sent: patientFileEpisode refuses then).
+	FilesOn bool `json:"filesOn"`
 }
 
 // patientHome is GET /api/p/home: every episode of every trust's record of the person, newest
@@ -436,6 +439,7 @@ func (s *server) patientHome(w http.ResponseWriter, r *http.Request) {
 	}
 	episodes := []homeEpisode{}
 	firstName := ""
+	filesAt := map[uuid.UUID]bool{} // by hospital: one settings read each
 	for _, e := range rows {
 		auditOf(r).also("home.view", e.OrgID, e.HospitalID).touched(e.PatientID, e.ID)
 		firstName = greeting(firstName, e.FirstName)
@@ -451,8 +455,20 @@ func (s *server) patientHome(w http.ResponseWriter, r *http.Request) {
 		case e.Started:
 			state = "in_progress"
 		}
+		on, seen := filesAt[e.HospitalID]
+		if !seen {
+			v, err := s.hospitalSettings(ctx, e.OrgID, e.HospitalID)
+			if err == nil {
+				on, err = filesOn(v)
+			}
+			if err != nil {
+				serverError(w, "settings", err)
+				return
+			}
+			filesAt[e.HospitalID] = on
+		}
 		episodes = append(episodes, homeEpisode{ID: e.ID, PatientName: strings.TrimSpace(e.FirstName) + " " + strings.TrimSpace(e.LastName), Hospital: e.HospitalName, QuestionnaireName: e.QuestionnaireName,
-			Procedure: e.Procedure, CreatedAt: e.CreatedAt, State: state, Sent: e.PatientSubmittedAt.Valid})
+			Procedure: e.Procedure, CreatedAt: e.CreatedAt, State: state, Sent: e.PatientSubmittedAt.Valid, FilesOn: on && readOnly(e.Status) == ""})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"firstName": firstName,

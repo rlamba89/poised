@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -25,6 +26,10 @@ import (
 // MaxSize is A-15's 25 MB, counted as a Mac's Finder counts (25,000,000 bytes), so a file the
 // patient's or clinician's computer says is over 25 MB is refused.
 const MaxSize int64 = 25_000_000
+
+// MessageWindow: files shared with the patient within this long of the last "file shared" message
+// send no other (S51 answers 1: several files shared at once send one message).
+const MessageWindow = 15 * time.Minute
 
 // MaxName is the longest name kept, in characters.
 const MaxName = 200

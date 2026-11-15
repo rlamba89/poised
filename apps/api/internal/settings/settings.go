@@ -28,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/rlamba89/poised/apps/api/internal/files"
 	"github.com/rlamba89/poised/apps/api/internal/observation"
 )
 
@@ -80,6 +81,9 @@ type Def struct {
 	// LinkOptional: a template that needn't hold {{link}} (a status message, S21 answers 4). An
 	// invite's and a reminder's must: the link is the point of them.
 	LinkOptional bool `json:"-"`
+	// LinkFor finishes "the message must include {{link}}, so the patient can …" for a template
+	// that needs it ("" : "open their questionnaire", an invite's and a reminder's).
+	LinkFor string `json:"-"`
 	// Measures are what an obsRanges setting covers, for its editor (labels, units, decimals).
 	Measures []observation.Measure `json:"measures,omitempty"`
 }
@@ -95,8 +99,15 @@ const (
 	gTemplates = "Patient messages"
 	gWorklists = "Worklists"
 	gStatus    = "Messages when the status changes"
+	gFiles     = "Message when a file is shared"
 	gObs       = "Observations"
 )
+
+// fileLinkFor is why the file message needs {{link}} (S51 test report 1).
+const fileLinkFor = "sign in to see the document"
+
+// fileMessageHelp is the file message's switches' help (S51).
+var fileMessageHelp = fmt.Sprintf("Several files shared within %d minutes send one message. It never names the file.", int(files.MessageWindow.Minutes()))
 
 const (
 	templateHelp       = "Use {{firstName}}, {{hospital}} and {{link}}. {{link}} is required."
@@ -186,6 +197,22 @@ var Defs = []Def{
 	{Key: "templates.cancelledEmail", Label: "Cancelled email", Group: gStatus, Level: Hospital, Kind: Template,
 		Help: statusTemplateHelp, LinkOptional: true, Max: 5000,
 		Default: j("Hello {{firstName}},\n\n{{hospital}} has cancelled your pre-operative assessment. Please contact the hospital if you have any questions.")},
+
+	// S51 (FIL-01, answers 1): a message to the patient when staff share a file with them, on for
+	// every hospital by default. It never says which file: no placeholder names it, and {{link}}
+	// (the patient's sign-in page) is required, as that's where they see it.
+	{Key: "fileMessages.sharedSms", Label: "Text the patient when a file is shared with them", Group: gFiles,
+		Level: Hospital, Kind: Bool, Default: j(true),
+		Help: fileMessageHelp},
+	{Key: "templates.fileSharedSms", Label: "File shared text message", Group: gFiles, Level: Hospital, Kind: Template,
+		Help: templateHelp + " It opens the patient's sign-in page.", Max: 600, LinkFor: fileLinkFor,
+		Default: j("Hello {{firstName}}, {{hospital}} has shared a document with you. Sign in to see it: {{link}}")},
+	{Key: "fileMessages.sharedEmail", Label: "Email the patient when a file is shared with them", Group: gFiles,
+		Level: Hospital, Kind: Bool, Default: j(true),
+		Help: fileMessageHelp},
+	{Key: "templates.fileSharedEmail", Label: "File shared email", Group: gFiles, Level: Hospital, Kind: Template,
+		Help: templateHelp + " It opens the patient's sign-in page.", Max: 5000, LinkFor: fileLinkFor,
+		Default: j("Hello {{firstName}},\n\n{{hospital}} has shared a document with you. To see it, sign in here:\n{{link}}\n\nIf you have any questions, please contact the hospital.")},
 }
 
 func j(v any) json.RawMessage {
@@ -337,7 +364,11 @@ func Validate(key string, raw json.RawMessage) (json.RawMessage, string) {
 			hasLink = hasLink || m[1] == "link"
 		}
 		if !hasLink && !d.LinkOptional {
-			return nil, d.Label + ": the message must include {{link}}, so the patient can open their questionnaire."
+			why := d.LinkFor
+			if why == "" {
+				why = "open their questionnaire"
+			}
+			return nil, d.Label + ": the message must include {{link}}, so the patient can " + why + "."
 		}
 	}
 	return j(s), ""
