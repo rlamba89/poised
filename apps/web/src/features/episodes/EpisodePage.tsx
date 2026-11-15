@@ -24,6 +24,7 @@ import { SuggestedAsaLine } from "./SuggestedAsa";
 import { TasksPanel } from "./TasksPanel";
 import { ObservationsPanel, useObservations } from "./ObservationsPanel";
 import { AssessmentsPanel } from "./AssessmentsPanel";
+import { FilesPanel, useFiles } from "./FilesPanel";
 import { inputsState, useAssessments } from "./assessments";
 import type { AnaesthetistGrade } from "./asaGrades";
 import { patientName, STATUS_LABELS, type Episode, type EpisodeEvent, type EpisodeFlag, type EpisodeInvite } from "./types";
@@ -51,6 +52,8 @@ export type EpisodeDetail = {
   observationsOn: boolean;
   /** S47: whether the hospital has assessments; off, the card never calls their routes. */
   assessmentsOn: boolean;
+  /** S50: whether the hospital has files; off, the card never calls their routes. */
+  filesOn: boolean;
 };
 
 /** Loads an episode and its events; `reload` refetches both. */
@@ -79,6 +82,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
   const hq = useEpisodeHQ(base, episodeId);
   const obs = useObservations(path, data?.observationsOn);
   const assessments = useAssessments(path, data?.assessmentsOn);
+  const files = useFiles(path, data?.filesOn);
   if (!data) return error ? <Alert color="red">{error}</Alert> : <Center h="40vh"><Loader /></Center>;
   const e = data.episode;
   const cancelled = e.status === "cancelled";
@@ -185,6 +189,8 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
 
       <AssessmentsPanel path={path} episode={e} assessments={assessments} hq={hq.hq}
         readings={obs.view && obs.view !== "off" ? obs.view.readings : undefined} inputs={inputsState(hq, obs)} />
+
+      <FilesPanel path={path} episode={e} files={files} onChanged={reload} />
 
       <EpisodeInformation path={path} episode={e} onChanged={reload} />
 

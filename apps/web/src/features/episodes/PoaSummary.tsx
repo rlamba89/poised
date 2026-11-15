@@ -24,6 +24,7 @@ import { SuggestedAsaBlock } from "./SuggestedAsa";
 import { useEpisode } from "./EpisodePage";
 import { GeneralNotes } from "./GeneralNotes";
 import { useObservations } from "./ObservationsPanel";
+import { FilesList, useFiles } from "./FilesPanel";
 import { hospitalBmiRow } from "./observations";
 import { poaLines, useAssessments } from "./assessments";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
@@ -45,6 +46,8 @@ export default function PoaSummary({ base, episodeId }: { base: string; episodeI
   const obs = useObservations(path, data?.observationsOn);
   // Each assessment's score and band as confirmed (S47), beside the hospital BMI; read once here too.
   const assessments = useAssessments(path, data?.assessmentsOn);
+  // The episode's files (S50, FIL-05): read once here too.
+  const files = useFiles(path, data?.filesOn);
   // Worked out once per load, not on every render: one survey per confirmed assessment (S47 verification 2).
   const assessmentLines = useMemo(
     () => (data ? poaLines(assessments.view, data.episode, assessments.error) : []),
@@ -97,7 +100,7 @@ export default function PoaSummary({ base, episodeId }: { base: string; episodeI
             </Tabs.List>
           </Tabs>
           <Summary key={tab} tab={tab} episode={e} events={data.events} grades={data.anaesthetistAsaGrades} hq={hq} path={path} onChanged={reload}
-            episodeId={episodeId} hospitalBmi={hospitalBmiRow(obs.view, obs.error)} assessments={assessmentLines} />
+            episodeId={episodeId} hospitalBmi={hospitalBmiRow(obs.view, obs.error)} assessments={assessmentLines} files={files} />
         </Stack>
       </Card>
     </Stack>
@@ -109,9 +112,11 @@ type SummaryProps = {
   hospitalBmi: string | null;
   /** S47: each assessment's "5 (High risk)", or "Not confirmed". */
   assessments: { name: string; text: string }[];
+  /** S50: the episode's files (FIL-05). */
+  files: ReturnType<typeof useFiles>;
 };
 
-function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episodeId, hospitalBmi, assessments }: SummaryProps) {
+function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episodeId, hospitalBmi, assessments, files }: SummaryProps) {
   const vars = useMemo(() => hqPatient(e), [e]);
   const validated = tab === "validated";
   const sets = useMemo(() => {
@@ -171,7 +176,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
         </Stack>
       </SimpleGrid>
 
-      <Accordion multiple defaultValue={["notes", ...sets.map((s) => s.id), "asa"]} chevronPosition="right" variant="default">
+      <Accordion multiple defaultValue={["notes", ...sets.map((s) => s.id), "asa", "files"]} chevronPosition="right" variant="default">
         <Accordion.Item value="notes">
           <Accordion.Control><Title order={4} c="blue.9">General notes</Title></Accordion.Control>
           <Accordion.Panel>
@@ -203,6 +208,15 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
             </Stack>
           </Accordion.Panel>
         </Accordion.Item>
+
+        {files.view !== "off" && (
+          <Accordion.Item value="files" data-testid="poa-files-section">
+            <Accordion.Control><Title order={4} c="blue.9">Files</Title></Accordion.Control>
+            <Accordion.Panel>
+              <FilesList files={files} />
+            </Accordion.Panel>
+          </Accordion.Item>
+        )}
       </Accordion>
       {sets.length === 0 && <Text c="dimmed">No answers produce anything for the summary yet.</Text>}
     </Stack>
