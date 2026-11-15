@@ -1,4 +1,4 @@
-"""J13: files on an episode (plan C8, session S50; FIL-01, FIL-03, FIL-05). S51 adds the patient's side.
+"""J13: files on an episode (plan C8, sessions S50 and S51; FIL-01, FIL-02, FIL-03, FIL-05).
 
   - Cara adds files on the episode page: a .exe and a 26 MB PDF are refused in plain words before
     anything is sent; a text file renamed .pdf is sent, and Go refuses it (its first bytes aren't a
@@ -9,13 +9,23 @@
   - She shares the PDF, then stops sharing it, and removes the PNG with a reason: it stays, struck
     through, with who and why, and can't be downloaded. Each change has a General notes line.
   - A reload keeps it all, and the POA Summary lists both files.
+
+The patient's side (S51), the second test:
+  - Cara adds one file hospital only and one shared: the patient is texted and emailed once (captured),
+    and the message doesn't name the file.
+  - The patient, on a phone (iPhone 13, WebKit), opens Files on their home: only the shared one is
+    there, and Download saves it. A .exe and a 26 MB file are refused in plain words before anything
+    is sent; a photo from the camera is sent, and listed as theirs.
+  - Cara sees the photo marked "Uploaded by the patient" on the episode (it can't be unshared) and on
+    the POA Summary. She stops sharing the leaflet: after a reload the patient sees only their photo.
 """
 
+import secrets
 from pathlib import Path
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import BrowserContext, Page, expect
 
-from support import sign_in, unique
+from support import captured, invite_path, sign_in, unique
 
 # A tiny made-up PDF and PNG: real signatures, no real content.
 PDF = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"
@@ -23,6 +33,8 @@ PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
     "1f15c4890000000d49444154789c63000100000500010d0a2db40000000049454e44ae426082"
 )
+# A made-up camera photo: a JPEG's first bytes, no real picture.
+JPG = bytes.fromhex("ffd8ffe000104a46494600010100000100010000") + b"made-up camera photo"
 
 
 def write(folder: Path, name: str, data: bytes) -> str:
@@ -139,3 +151,95 @@ def test_a_clinician_adds_shares_downloads_and_removes_files(page: Page, as_user
     expect(listed).to_have_count(2)
     expect(listed.filter(has_text="ECG.pdf")).to_contain_text("Hospital only · ")
     expect(listed.filter(has_text="Wound photo.png")).to_contain_text("Removed by Cara Clinician")
+
+
+def open_home(patient: Page, email: str, dob: str) -> None:
+    """The patient opens their invite on the phone: Continue, their date of birth, then their home."""
+    year, month, day = dob.split("-")
+    patient.goto(invite_path(email))
+    patient.get_by_role("button", name="Continue").click()
+    patient.get_by_label("Day").fill(str(int(day)))
+    patient.get_by_label("Month").fill(str(int(month)))
+    patient.get_by_label("Year").fill(year)
+    patient.get_by_role("button", name="Continue").click()
+    patient.get_by_role("link", name="Your questionnaires").click()
+
+
+def test_the_patient_sees_shared_files_and_sends_a_photo(page: Page, phone: BrowserContext, as_user, tmp_path: Path):
+    hq = as_user("Alex Author").published_hq("workflow-hq.json", f"E2E J13 patient {unique()}")
+    mobile = f"07700 9{secrets.randbelow(10**5):05d}"
+    episode = as_user("Cara Clinician").episode(hq, f"J13p {unique()}", mobile=mobile)
+    sms_to = "+44" + mobile.replace(" ", "")[1:]
+
+    # Cara adds a letter hospital only, and a leaflet shared with the patient.
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes/{episode['id']}")
+    upload(page, write(tmp_path, "Referral letter.pdf", PDF), "Hospital only")
+    expect(entry(page, "Referral letter.pdf")).to_contain_text("Hospital only")
+    upload(page, write(tmp_path, "Fasting leaflet.pdf", PDF), "Shared with the patient")
+    expect(entry(page, "Fasting leaflet.pdf")).to_contain_text("Shared with the patient")
+    expect(page.get_by_text('"File shared" message sent by text message and email.', exact=True)).to_be_visible()
+
+    # One text and one email, after the invite's; neither names the file.
+    for to in [episode["email"], sms_to]:
+        shared = [m for m in captured(to) if "has shared a document with you" in m["body"]]
+        assert len(shared) == 1, f"{to}: {captured(to)}"
+        assert "/signin" in shared[0]["body"]
+        assert "Fasting" not in shared[0]["body"] + (shared[0].get("subject") or "")
+        assert "Referral" not in shared[0]["body"]
+
+    # The patient, on their phone: only the shared file.
+    patient = phone.new_page()
+    open_home(patient, episode["email"], episode["dob"])
+    card = patient.get_by_test_id("home-episode").filter(has_text=hq["name"])
+    card.get_by_role("button", name="Files").click()
+    files = card.get_by_test_id("home-files-list")
+    listed = files.get_by_test_id("patient-file")
+    expect(listed).to_have_count(1)
+    expect(listed.first).to_contain_text("Fasting leaflet.pdf")
+    expect(listed.first).to_contain_text("From Hospital A1")
+    expect(files.get_by_text("Referral letter.pdf")).to_have_count(0)
+
+    # Download saves it, with its own bytes.
+    with patient.expect_download() as download:
+        files.get_by_role("button", name="Download Fasting leaflet.pdf").click()
+    assert download.value.suggested_filename == "Fasting leaflet.pdf"
+    assert Path(download.value.path()).read_bytes() == PDF
+
+    # Refused before anything is sent, in plain words.
+    add = files.get_by_test_id("patient-file-add")
+    add.get_by_test_id("patient-file-choose").set_input_files(write(tmp_path, "setup.exe", b"MZ made-up program"))
+    expect(add.get_by_test_id("patient-file-error")).to_have_text(
+        "setup.exe can't be sent: only PDF, JPG, PNG, HEIC, DOC or DOCX files can be added.")
+    add.get_by_test_id("patient-file-choose").set_input_files(write(tmp_path, "Big scan.pdf", b"%PDF-" + bytes(26_000_000)))
+    expect(add.get_by_test_id("patient-file-error")).to_contain_text("Big scan.pdf can't be sent: the file is larger than 25 MB")
+
+    # A photo from the camera: chosen, then sent; it's listed as theirs.
+    add.get_by_test_id("patient-file-photo").set_input_files(write(tmp_path, "IMG_2041.jpg", JPG))
+    chosen = add.get_by_test_id("patient-file-chosen")
+    expect(chosen).to_contain_text("IMG_2041.jpg")
+    expect(chosen).to_contain_text("you can't remove it yourself")
+    chosen.get_by_role("button", name="Send to the hospital").click()
+    expect(add.get_by_test_id("patient-file-sent")).to_have_text("IMG_2041.jpg has been sent to Hospital A1.")
+    expect(listed).to_have_count(2)
+    expect(listed.first).to_contain_text("IMG_2041.jpg")
+    expect(listed.first).to_contain_text("You added this")
+    assert patient.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "the home scrolls sideways"
+
+    # Cara sees it marked as the patient's, on the episode (no Stop sharing) and on the POA Summary.
+    page.reload()
+    photo = entry(page, "IMG_2041.jpg")
+    expect(photo).to_contain_text("Uploaded by the patient")
+    expect(page.get_by_role("button", name="Stop sharing IMG_2041.jpg")).to_have_count(0)
+    expect(page.get_by_text("File added by the patient: IMG_2041.jpg", exact=True)).to_be_visible()
+    page.get_by_role("link", name="POA Summary").click()
+    expect(page.get_by_test_id("poa-file").filter(has_text="IMG_2041.jpg")).to_contain_text("Uploaded by the patient on")
+    page.go_back()
+
+    # She stops sharing the leaflet: after a reload the patient sees only their photo.
+    page.get_by_role("button", name="Stop sharing Fasting leaflet.pdf").click()
+    expect(entry(page, "Fasting leaflet.pdf")).to_contain_text("Hospital only")
+    patient.reload()
+    card.get_by_role("button", name="Files").click()
+    expect(listed).to_have_count(1)
+    expect(listed.first).to_contain_text("IMG_2041.jpg")
