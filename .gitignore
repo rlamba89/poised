@@ -19,3 +19,6 @@ docs/sessions/run-state.md
 
 # Python bytecode
 __pycache__/
+
+# The local file store (S50, STORAGE=local): uploaded files on this computer
+apps/api/local-files/

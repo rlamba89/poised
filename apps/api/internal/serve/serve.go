@@ -1,17 +1,19 @@
 // Package serve starts one of the API's servers: config, database pool, router, listen.
 // cmd/api (every route, for local dev), cmd/staff-api and cmd/patient-api all use it.
 //
-// The servers keep no state in memory and never touch local disk, so the same router runs on
-// AWS Lambda (D-4): when AWS_LAMBDA_FUNCTION_NAME is set, Main hands it to the Lambda adapter
+// The servers keep no state in memory and never touch local disk (but for the local file store,
+// STORAGE=local, which config refuses on AWS), so the same router runs on AWS Lambda (D-4): when AWS_LAMBDA_FUNCTION_NAME is set, Main hands it to the Lambda adapter
 // (lambda.go) instead of listening, after fetching its secrets from AWS (config.Resolve).
 package serve
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
@@ -28,6 +30,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/httpapi"
 	"github.com/rlamba89/poised/apps/api/internal/jobs"
 	"github.com/rlamba89/poised/apps/api/internal/messaging"
+	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
 
 // Setup is what every entry point needs (the API's servers and cmd/jobs): the config, fetched
@@ -71,7 +74,41 @@ func Setup(ctx context.Context, name string) httpapi.Deps {
 	if err != nil {
 		log.Fatalf("%s: evaluate: %v", name, err)
 	}
-	return httpapi.Deps{Pool: pool, Config: cfg, Cognito: userPool, SMS: sms, Email: email, Evaluator: evaluator}
+	store, err := Storage(ctx, cfg)
+	if err != nil {
+		log.Fatalf("%s: storage: %v", name, err)
+	}
+	return httpapi.Deps{Pool: pool, Config: cfg, Cognito: userPool, SMS: sms, Email: email, Evaluator: evaluator, Storage: store}
+}
+
+// Storage is where the files are kept, as STORAGE says (S50): the bucket FILES_BUCKET names, in the
+// function's own region and role; or, locally, the folder FILES_DIR, its links signed with a key
+// made from TOKEN_SECRET.
+func Storage(ctx context.Context, cfg config.Config) (storage.Storage, error) {
+	if cfg.Storage == config.StorageS3 {
+		awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return storage.NewS3(awsCfg, cfg.FilesBucket), nil
+	}
+	dir, err := filepath.Abs(cfg.FilesDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	key := sha256.Sum256([]byte("preopsis local file store\n" + cfg.TokenSecret))
+	return &storage.Local{Dir: dir, Secret: key[:], Prefix: storage.LocalPrefix}, nil
+}
+
+// storageMode describes STORAGE for the start-up log.
+func storageMode(cfg config.Config) string {
+	if cfg.Storage == config.StorageS3 {
+		return "bucket " + cfg.FilesBucket
+	}
+	return "local folder " + cfg.FilesDir
 }
 
 // Evaluator is the evaluate service as the config says: the evaluate Lambda on AWS
@@ -150,8 +187,8 @@ func Main(name string, router func(httpapi.Deps) http.Handler, jobsTimer bool) {
 		devLogin += ", Cognito sign-in on"
 	}
 	if isLambda {
-		log.Printf("%s on Lambda (dev login %s, messaging %s, locale %s, time zone %s, forwarded hops %d, evaluate %s)",
-			name, devLogin, messagingMode(cfg), cfg.Country.Locale, cfg.Country.TimeZone, cfg.ForwardedHops, evaluateMode(cfg))
+		log.Printf("%s on Lambda (dev login %s, messaging %s, locale %s, time zone %s, forwarded hops %d, evaluate %s, files %s)",
+			name, devLogin, messagingMode(cfg), cfg.Country.Locale, cfg.Country.TimeZone, cfg.ForwardedHops, evaluateMode(cfg), storageMode(cfg))
 		lambda.Start(Lambda(handler, cfg.ForwardedHops))
 		return
 	}
@@ -161,7 +198,7 @@ func Main(name string, router func(httpapi.Deps) http.Handler, jobsTimer bool) {
 		// Testers' clock offset applies only where messages are captured (local and QA).
 		go httpapi.NewJobsRunner(deps).Every(context.Background(), jobs.TimerInterval, cfg.Messaging == config.MessagingCapture)
 	}
-	log.Printf("%s listening on %s (dev login %s, messaging %s, jobs timer %s, locale %s, time zone %s)",
-		name, cfg.Addr, devLogin, messagingMode(cfg), timer, cfg.Country.Locale, cfg.Country.TimeZone)
+	log.Printf("%s listening on %s (dev login %s, messaging %s, jobs timer %s, locale %s, time zone %s, files %s)",
+		name, cfg.Addr, devLogin, messagingMode(cfg), timer, cfg.Country.Locale, cfg.Country.TimeZone, storageMode(cfg))
 	log.Fatal(srv.ListenAndServe())
 }

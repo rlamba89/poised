@@ -65,7 +65,15 @@ type Config struct {
 	// EVALUATE_FUNCTION (S45, D-4): on AWS the evaluate Lambda's name (or ARN), which the API
 	// invokes instead of calling EVALUATE_URL. CONFIG_STRICT needs one of the two; only one may be set.
 	EvaluateFunction string
-	Country          Country
+	// STORAGE (S50): where the episodes' files are kept (internal/storage):
+	//   - "local" (the default outside CONFIG_STRICT): a folder on this computer, FILES_DIR, for
+	//     building and testing locally only (S50 answers 1). CONFIG_STRICT refuses it;
+	//   - "s3": the country deployment's bucket, FILES_BUCKET (A-20: its name comes from config,
+	//     never from code). Hosted environments always use it (S53).
+	Storage     string
+	FilesBucket string // FILES_BUCKET: with STORAGE=s3
+	FilesDir    string // FILES_DIR: with STORAGE=local (default local-files, under the API's folder)
+	Country     Country
 	// Cognito is the staff user pool (S12): staff sign in through its managed login. Required on
 	// AWS (CONFIG_STRICT); locally it's usually unset and the dev login stands in.
 	Cognito Cognito
@@ -110,6 +118,19 @@ const DefaultEvaluateURL = "http://127.0.0.1:8090"
 // maxForwardedHops is a sanity limit: on QA the browser's address is third from the right
 // (Amplify's rewrite adds two, API Gateway one; infra/api_stack.py).
 const maxForwardedHops = 4
+
+// StorageLocal and StorageS3 are STORAGE's values (S50).
+const (
+	StorageLocal = "local"
+	StorageS3    = "s3"
+)
+
+// DefaultFilesDir is FILES_DIR's local default: under apps/api, where make dev runs the API (gitignored).
+const DefaultFilesDir = "local-files"
+
+// bucketRe is an S3 bucket's name (the general-purpose rules, roughly: 3 to 63 lower-case letters,
+// digits, dots and hyphens, starting and ending with a letter or digit).
+var bucketRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 
 // MessagingCapture stores patient messages instead of sending them (MESSAGING=capture).
 const MessagingCapture = "capture"
@@ -323,6 +344,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	errs = append(errs, c.loadSending(getenv, need)...)
 	errs = append(errs, c.loadEvaluate(getenv, strict, need)...)
+	errs = append(errs, c.loadStorage(getenv, strict, need)...)
 	if len(missing) > 0 {
 		hint := " (copy .env.example to .env)"
 		if strict {
@@ -399,6 +421,35 @@ func (c *Config) loadEvaluate(getenv func(string) string, strict bool, need func
 		return []error{fmt.Errorf("EVALUATE_URL must be the evaluate service's address with no path, such as %s, not %q", DefaultEvaluateURL, v)}
 	}
 	return nil
+}
+
+// loadStorage reads where the files are kept (S50): the local folder by default, except with
+// CONFIG_STRICT, where it must be the bucket (S50 answers 1: hosted environments use S3).
+func (c *Config) loadStorage(getenv func(string) string, strict bool, need func(string) string) []error {
+	if strict {
+		c.Storage = need("STORAGE")
+	} else if c.Storage = getenv("STORAGE"); c.Storage == "" {
+		c.Storage = StorageLocal
+	}
+	switch c.Storage {
+	case "": // reported as missing
+		return nil
+	case StorageLocal:
+		if strict {
+			return []error{errors.New("STORAGE must be s3 with CONFIG_STRICT: the local store is for a laptop only (S50)")}
+		}
+		if c.FilesDir = getenv("FILES_DIR"); c.FilesDir == "" {
+			c.FilesDir = DefaultFilesDir
+		}
+		return nil
+	case StorageS3:
+		c.FilesBucket = need("FILES_BUCKET")
+		if c.FilesBucket != "" && (!bucketRe.MatchString(c.FilesBucket) || strings.Contains(c.FilesBucket, "..")) {
+			return []error{fmt.Errorf("FILES_BUCKET must be an S3 bucket's name, such as poised-<env>-files, not %q", c.FilesBucket)}
+		}
+		return nil
+	}
+	return []error{fmt.Errorf("STORAGE must be %q or %q, not %q", StorageLocal, StorageS3, c.Storage)}
 }
 
 // isAddress reports whether v is a bare email address (no name, no angle brackets).

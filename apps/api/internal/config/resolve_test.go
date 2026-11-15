@@ -48,7 +48,8 @@ func lambdaEnv() env {
 	e["AWS_LAMBDA_FUNCTION_NAME"] = "poised-ca-qa-staff-api"
 	e["CONFIG_STRICT"] = "true"
 	e["MESSAGING"] = "capture"
-	e["EVALUATE_FUNCTION"] = "poised-ca-qa-evaluate" // S45: the evaluate Lambda
+	e["EVALUATE_FUNCTION"] = "poised-ca-qa-evaluate"             // S45: the evaluate Lambda
+	e["STORAGE"], e["FILES_BUCKET"] = "s3", "poised-ca-qa-files" // S50: the files bucket (S53 sets it on AWS)
 	e["DATABASE_URL_PARAM"] = "/sj/qa/database-url"
 	e["APP_URL_PARAM"] = "/sj/qa/app-url"
 	e["TOKEN_SECRET_ARN"] = "arn:aws:secretsmanager:ca-central-1:111111111111:secret:poised-ca-qa-token-AbCdEf"

@@ -46,6 +46,8 @@ func strict() env {
 	e["CONFIG_STRICT"] = "true"
 	e["MESSAGING"] = "capture"
 	e["EVALUATE_URL"] = "https://evaluate.ca.example.test"
+	e["STORAGE"] = "s3"
+	e["FILES_BUCKET"] = "poised-ca-qa-files"
 	return e
 }
 
@@ -536,5 +538,54 @@ func TestLoadEvaluateFunction(t *testing.T) {
 		if _, err := config.Load(e.get); err == nil || !strings.Contains(err.Error(), "EVALUATE_FUNCTION") {
 			t.Errorf("%q: %v", bad, err)
 		}
+	}
+}
+
+// Where the episodes' files are kept (S50): locally a folder by default (S50 answers 1: for local
+// building and testing only); on AWS (CONFIG_STRICT) always the bucket FILES_BUCKET names.
+func TestLoadStorage(t *testing.T) {
+	c, err := config.Load(required().get)
+	if err != nil || c.Storage != config.StorageLocal || c.FilesDir != "local-files" || c.FilesBucket != "" {
+		t.Fatalf("local default: %q %q %q, %v", c.Storage, c.FilesDir, c.FilesBucket, err)
+	}
+	e := required()
+	e["FILES_DIR"] = "/tmp/preopsis-files"
+	if c, err := config.Load(e.get); err != nil || c.FilesDir != "/tmp/preopsis-files" {
+		t.Fatalf("FILES_DIR: %q, %v", c.FilesDir, err)
+	}
+	if c, err := config.Load(strict().get); err != nil || c.Storage != config.StorageS3 || c.FilesBucket != "poised-ca-qa-files" {
+		t.Fatalf("strict: %q %q, %v", c.Storage, c.FilesBucket, err)
+	}
+	e = strict()
+	delete(e, "STORAGE")
+	if _, err := config.Load(e.get); err == nil || !strings.Contains(err.Error(), "STORAGE") {
+		t.Errorf("strict without STORAGE: %v", err)
+	}
+	e = strict()
+	e["STORAGE"] = "local"
+	if _, err := config.Load(e.get); err == nil || !strings.Contains(err.Error(), "STORAGE must be s3 with CONFIG_STRICT") {
+		t.Errorf("strict with the local store: %v", err)
+	}
+	e = strict()
+	delete(e, "FILES_BUCKET")
+	if _, err := config.Load(e.get); err == nil || !strings.Contains(err.Error(), "FILES_BUCKET") {
+		t.Errorf("s3 without a bucket: %v", err)
+	}
+	e = required()
+	e["STORAGE"] = "s3"
+	if _, err := config.Load(e.get); err == nil || !strings.Contains(err.Error(), "FILES_BUCKET") {
+		t.Errorf("local s3 without a bucket: %v", err)
+	}
+	for _, bad := range []string{"Poised_Files", "ab", "has space", "-start", "arn:aws:s3:::poised"} {
+		e := strict()
+		e["FILES_BUCKET"] = bad
+		if _, err := config.Load(e.get); err == nil || !strings.Contains(err.Error(), "FILES_BUCKET") {
+			t.Errorf("bucket %q: %v", bad, err)
+		}
+	}
+	e = required()
+	e["STORAGE"] = "disk"
+	if _, err := config.Load(e.get); err == nil || !strings.Contains(err.Error(), "STORAGE must be") {
+		t.Errorf("STORAGE=disk: %v", err)
 	}
 }
