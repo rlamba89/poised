@@ -57,6 +57,34 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S50's verification 1 (15 Nov; [verify.md](sessions/S50-file-storage-staff-files/verify.md); the minor cleanups, none blocking)
+
+- `filesOn`/`filesFeature` are a third copy of the observations and assessments opt-in helpers (`httpapi/files.go`); one helper taking the setting's key would do.
+- The read-only status check is copied into a fifth panel (`FilesPanel.tsx`).
+- `S3.Head` makes two calls (HeadObject, then a ranged GetObject); one ranged GetObject would do, except for a zero-byte object (refused anyway).
+- (Verification 2) `removeFile` repeats `requiredReason` as `optionalReason` plus an empty check (it answers 422, not `requiredReason`'s 400); the visibility check and its message are written twice in `httpapi/files.go`.
+
+### From S50's test report 1 (15 Nov; [report](sessions/S50-file-storage-staff-files/test-report-1.md), all passed, 21 of 21; none blocking)
+
+- **A removed file still shows its visibility badge** ("Shared with the patient") beside Removed, on the episode page and the POA Summary. Consider muting or dropping it once removed (the patient no longer sees it).
+- ~~**A stale tab's Download of a file removed elsewhere** doesn't reload the list.~~ *Fixed with verification 1's fixes (15 Nov): a 409 on Download reloads the list.*
+- **A row's error stays** under it after later actions on other rows, until a reload.
+- (Test report 3) **The Add a file box's "Choose a file first."** stays through unrelated actions (on the list's rows) until a new file is picked.
+- **A name over 200 characters is refused only at Upload** (by Go's `upload-url`, still before any bytes are sent); the type, empty and size checks refuse as the file is chosen. The panel could check the length too.
+
+### From S50's build (15 Nov; [build notes](sessions/S50-file-storage-staff-files/build-notes.md))
+
+- **Don't push S50 before S53 is ready (QA would stop starting).** With `CONFIG_STRICT` (AWS) the API now needs `STORAGE=s3` and `FILES_BUCKET`, and refuses the local store; QA's stacks don't set them until S53 adds the bucket. Push S50–S52 together with S53, or have S53's infra change first.
+- **C10, the hazard and security logs: A-14 (no virus scan).** Record the accepted risk and its mitigations as built: the type list (PDF, JPG, PNG, HEIC, DOC, DOCX) checked by extension and declared type before an upload is signed, the upload's policy pinning the type and 25 MB, the first bytes checked against the type's signature when the file is recorded (a mismatch is deleted and refused); every download an attachment (`Content-Disposition: attachment`, `nosniff`), never shown inside our site, served from S3's domain on AWS (S53). Known limit: a DOCX is only checked to be a zip, and a PDF's or Word file's insides aren't scanned (macros, scripts).
+- **C10, retention:** a removed file stays in storage (S50 answers 2); the retention job must delete the storage objects with the episode's rows (the `files` rows go with the episode; their objects don't, on their own). Every recorded object has its row (a refused record deletes its upload, S50 verification 1).
+- **S53: a lifecycle rule on the bucket's `uploads/` prefix** (S50 verification 1): an upload form writes only under `uploads/` (the staging key); recording moves the file to its final key. An upload posted but never recorded (the tab closed) stays under `uploads/`, so expire it there after a day. Locally such files stay in `apps/api/local-files/uploads/` (harmless; delete the folder at will).
+- **S53: check S3's own error page in the download frame** (S50 verification 1): Download loads the signed link in a hidden frame; an attachment loads nothing, an error page loads and the card says "The file couldn't be downloaded. Try again." Proven on Chromium locally (J13); check an expired S3 link on QA, and on Safari.
+- **S53: the record's move on S3** (S50 verification 3; none blocking, the S3 path isn't used until S53):
+  - If `S3.Move`'s `CopyObject` succeeds but its reply is lost (the caller leaves and the request's context is cancelled mid-call), `recordFile` (`httpapi/files.go`) leaves `moved` false, so the cleanup deletes only the staging key and the final object has no row. Fix: set `moved` before calling `Move` (deleting a final key that isn't there is no error; no other row can hold it, since `AddFile` ran under the lock), and run the move and the cleanup with `context.WithoutCancel`. Test it with the fake S3 client.
+  - The copy, `HeadObject` and ranged `GetObject` run inside the transaction that holds the episode's row lock. Measure a 25 MB record on QA; if it's slow, consider moving outside the lock (the unique key and `IfNoneMatch` already keep two records of one key apart).
+  - A `Move` that finds the staging object gone (two tabs recording one upload, one refused and its upload deleted) is a 500 "record file"; map `storage.ErrNotFound` there to the 400 "The file didn't arrive. Try adding it again."
+- **Small (S50 verification 3):** `optionalReason` (`httpapi/statuses.go`, used by every reason) counts the 1,000 limit in bytes, while the UI and the database count characters, so a long reason in accented or non-Latin text is refused early with a message that says characters. `Local.Head` answers a data file with no `.type` with a raw error (500), not `ErrNotFound` (dev store only).
+
 ### From S48's test report 1 (6 Nov; [report](sessions/S48-dasi-prisma-apfel/test-report-1.md), all passed; none blocking)
 
 - **Go accepts a `profile` age or sex that differs from the patient's record.** *Rahul, 7 Nov: refuse it (400). Fixed 7 Nov: `assessment.ProfileProblem`, on every save and Confirm.* Only a hand-made request does it. A Confirm with `patientSex: "male"` on a patient recorded as Other gave a confirmed PRISMA-7 of 4 (Increased risk), shown on the card and the POA Summary as "Profile". *Recommended:* Go refuses a mismatch (400). It holds the date of birth, the sex and the hospital's time zone, so it can compare without evaluating anything.

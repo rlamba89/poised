@@ -33,6 +33,44 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 15 Nov 2026: S50 verification 2's fixes (builder, automatic run; tested 15 Nov, test report 3 all passed, 5 of 5)
+
+([verify.md](sessions/S50-file-storage-staff-files/verify.md), Verification 2; no question for Rahul)
+- **A file is checked again at its final key, after the move, inside the episode's lock** (size, stored type, first bytes); a mismatch refuses the record (400) and deletes the moved object. Reason: the form can be posted again between the first check and the move (the verifier recorded unchecked bytes that way); the final key is the only place no form writes.
+- **On S3 the move's copy never replaces** (`If-None-Match: *`), and **once copied, the move is done**: a staging copy that can't be deleted is left for S53's lifecycle rule on `uploads/`.
+
+### 15 Nov 2026: S50 verification 1's fixes (builder, automatic run)
+
+([verify.md](sessions/S50-file-storage-staff-files/verify.md); no question for Rahul)
+- **An upload form writes only to a staging key** (`files.StagingKey`: `uploads/{org}/{episode}/{uuid}`). Recording checks the staging object, then moves it to its final key (`Storage.Move`: a rename locally, CopyObject then DeleteObject on S3), which no form can write to. Reason: the form works for 15 minutes, and posting it again after the check used to replace the recorded file's bytes unchecked (the verifier reproduced it).
+- **Any refusal of a record deletes the upload** (a bad field, the episode cancelled or archived meanwhile, already recorded); a failed record after the move deletes the moved object. So every object in storage has its row. Uploads never recorded stay under `uploads/`: S53 adds a lifecycle rule (pending.md).
+- **Download opens the signed link in a hidden frame**: an attachment loads nothing; an error page (an expired link, a file gone) loads there and the card says "The file couldn't be downloaded. Try again.", never replacing the app. A 409 (removed in another tab) reloads the list.
+- **A 403 on the files list hides the card** (files turned off while the page was open), as observations' and assessments'.
+- **Only a `*storage.Local` gets the dev storage routes** (was any store with a `Routes` method).
+- **A file Go refuses (400) is cleared from the Add a file box**, as the checks before sending do; a network failure keeps it to try again (test report 2's note; tested 15 Nov, test report 2 all passed, 16 of 16).
+
+### 15 Nov 2026: S50, file storage and the clinician's files (builder, automatic run; tested 15 Nov, test report 1 all passed, 21 of 21; its four minor notes in pending.md)
+
+([build notes](sessions/S50-file-storage-staff-files/build-notes.md); the answers are the entry below)
+- **The rules are Go's `internal/files`; storage is `internal/storage`** (`Deps.Storage`: `Local`, `S3`, and `Recorder` for the tests). The API never carries a file's bytes: it signs an upload form (S3's presigned POST; locally a policy signed with a key made from `TOKEN_SECRET`, checked by the dev route `POST /api/dev/storage/upload`), the browser posts the file to it, and the API records it after checking it's there with the size and type declared and its first bytes match. Downloads are a 5-minute signed link (`GET /api/dev/storage/download` locally), always `Content-Disposition: attachment` with `nosniff`. Reason: one shape for local and AWS, so S53 only swaps the store.
+- **25 MB is 25,000,000 bytes**, as a Mac counts (the web app shows sizes the same way). Reason: a file a Mac says is 26 MB is refused whichever way "MB" is read.
+- **`STORAGE` defaults to `local` (`FILES_DIR`, default `local-files` under `apps/api`, gitignored); `CONFIG_STRICT` requires `STORAGE=s3` and `FILES_BUCKET`, and refuses `local`** (Rahul's answer 1: hosted environments use S3). Consequence: **don't push S50 until S53 sets them on QA** (pending.md).
+- **A removed file can't be downloaded, shared or removed again (409)**; staff still see it in the list. Reason: a file removed because it's the wrong patient's shouldn't be handed out again.
+- **Adding, sharing, unsharing and removing a file each write a General notes line by the staff member**, and none bumps the episode's revision (as observations). A visibility change to what it already is, or a second record of one upload, is a 409.
+- **A DOCX's first bytes only show it's a zip**, so any zip renamed `.docx` passes the second check (a known limit, in pending.md's A-14 item).
+
+### 15 Nov 2026: S50–S52 answered (Rahul, all as recommended)
+
+(asked by the conductor; each session's `answers.md`)
+- **S50, storage: Go's own local store (`STORAGE=local`), for local build and test only.** Hosted environments (QA, then production) keep files in AWS S3 (S53). Reason: like the dev login and the captured messages, it adds no new service or image. MinIO is gone (below).
+- **S50, removing a file: staff mark it Removed, with a reason.** It stays in storage. Staff see it struck through with who, when and why, and the patient no longer sees it. It's deleted only when the trust's retention period ends (C10). Reason: a file is part of the clinical record.
+- **S50, the type check (FIL-03): two checks.** Before signing, the extension and the declared type must be on the list, and the policy pins the type and 25 MB. When the file is recorded, Go checks its first bytes against the type's signature (PDF, JPEG, PNG, HEIC, DOC, DOCX). A mismatch is removed from storage and refused (400). Reason: with no virus scan (A-14), the type list is the main guard.
+- **S50, visibility: staff can share a hospital-only file later, or stop sharing one.** Sharing sends S51's message, and each change adds an automatic General notes line.
+- **S51, the "file shared" message (FIL-01): on for every hospital by default**, by SMS and email to whichever contacts the patient has. Several files shared at once send one message. Its template is in Settings beside the status messages. The text never names the file.
+- **S51, where: a Files section under each episode's card on the patient's home**, like Information, with **Add a file** (a camera photo or a file).
+- **S51: the patient can't remove their own upload.** They ask the hospital, and staff mark it removed.
+- **S52 goes ahead: the HQ's "Upload a file" question uploads into the episode's files.** The answer holds the file's id, and S50's types and 25 MB apply. Nothing is uploaded in the Preview and test cases, and no existing answers are moved. Reason: one store and one set of rules, small answers, and A-14's gap closed.
+
 ### 15 Nov 2026: plan C8 split into S50–S53
 
 ([sessions](sessions/README.md); Rahul asked for the split)

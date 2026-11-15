@@ -108,7 +108,7 @@ Then it moves on to the next session. It stops only for your questions or a limi
 
 ### Local phase: now, run in this order
 
-Everything runs on your Mac. Email and SMS are captured, not sent; the dev login stands in for Cognito; a local store in Go is proposed to stand in for S3 (C8, S50's question 1: MinIO no longer ships images). No AWS (decided 12 Oct).
+Everything runs on your Mac. Email and SMS are captured, not sent; the dev login stands in for Cognito; a local store in Go stands in for S3 (C8, S50, answered 15 Nov: MinIO no longer ships images). No AWS (decided 12 Oct).
 
 | ID | Plan | Builds | Needs from you first | Status |
 | --- | --- | --- | --- | --- |
@@ -218,9 +218,9 @@ Split on 15 Nov. S50–S52 run locally like C7, with messages captured and files
 
 | ID | Plan | Builds | Needs from you first | Status |
 | --- | --- | --- | --- | --- |
-| [S50](S50-file-storage-staff-files/brief.md) | C8 | File storage (a local store; S3 behind the same interface), the `files` table, the clinician's Files panel (hospital only or shared, the type check, 25 MB, download as an attachment, share later, remove with a reason), the POA Summary's Files list; J13 starts | Answer the brief's 4 questions (local storage, removal, the type check, changing visibility) | Not started |
-| [S51](S51-patient-files/brief.md) | C8 | The patient's Files under each episode on their home (phone size): shared files, their own uploads; the "file shared" message; "Uploaded by the patient" for staff; J13 complete | Answer the brief's 3 questions (the message, where, removing their own) | Not started |
-| [S52](S52-hq-file-question/brief.md) | C8 | The HQ's "Upload a file" question saves into the episode's files instead of base64 in the answers (A-14) | Answer the brief's question (dropped if Rahul keeps base64) | Not started |
+| [S50](S50-file-storage-staff-files/brief.md) | C8 | File storage (a local store; S3 behind the same interface), the `files` table, the clinician's Files panel (hospital only or shared, the type check, 25 MB, download as an attachment, share later, remove with a reason), the POA Summary's Files list; J13 starts | Answered 15 Nov (all as recommended; the local store is for local dev only, S3 when hosted) | **Tested 15 Nov:** [test report 1](S50-file-storage-staff-files/test-report-1.md) all passed, 21 of 21 ([build notes](S50-file-storage-staff-files/build-notes.md)); four minor notes in pending.md; **verification 1 (15 Nov): Needs fixes** ([verify.md](S50-file-storage-staff-files/verify.md): a re-posted form could replace a recorded file; a refused record left its upload), done 15 Nov; [test report 2](S50-file-storage-staff-files/test-report-2.md) all passed, 16 of 16; **verification 2 (15 Nov): Needs fixes** (a form posted during the save swapped unchecked bytes; S3's move), done 15 Nov; [test report 3](S50-file-storage-staff-files/test-report-3.md) all passed, 5 of 5; **Verified 15 Nov** (verification 3; S3 notes for S53 in pending.md) |
+| [S51](S51-patient-files/brief.md) | C8 | The patient's Files under each episode on their home (phone size): shared files, their own uploads; the "file shared" message; "Uploaded by the patient" for staff; J13 complete | Answered 15 Nov (all as recommended) | Not started |
+| [S52](S52-hq-file-question/brief.md) | C8 | The HQ's "Upload a file" question saves into the episode's files instead of base64 in the answers (A-14) | Answered 15 Nov: (a), it goes ahead | Not started |
 | [S53](S53-files-bucket-aws/brief.md) | C8 (AWS phase) | The files bucket on QA: CDK, CORS, permissions; J13 on QA | Nothing to ask; Rahul there | Not started |
 
 **Why this order:** nothing needs AWS until someone outside your laptop has to use the app. Building locally first lets the automatic run go without AWS stops. The cost is that the AWS hosting setup and its near-£0 idle cost are proven later (decided 12 Oct; [decisions.md](../decisions.md)).
