@@ -57,6 +57,11 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S51's test report 1 (15 Nov; [report](sessions/S51-patient-files/test-report-1.md), all passed, 20 of 20)
+
+- **Cancelling an episode signs out a patient whose session came from that episode's invite link** (older than S51: the link-session behaviour on cancel). Their next request is a 401 ("For your security, you've been signed out…"); signing in again with a sign-in link shows the cancelled card. Harmless, but a patient on their home sees a sign-out rather than "cancelled". Decide whether a cancel should leave an invite-link session open to the home.
+- *Fixed in S51 (15 Nov):* the "file shared" template's "must include {{link}}" error said "…so the patient can open their questionnaire"; it now says "…so the patient can sign in to see the document" (`Def.LinkFor`).
+
 ### From S50's verification 1 (15 Nov; [verify.md](sessions/S50-file-storage-staff-files/verify.md); the minor cleanups, none blocking)
 
 - `filesOn`/`filesFeature` are a third copy of the observations and assessments opt-in helpers (`httpapi/files.go`); one helper taking the setting's key would do.
@@ -78,6 +83,7 @@ docker compose up -d --force-recreate db
 - **C10, the hazard and security logs: A-14 (no virus scan).** Record the accepted risk and its mitigations as built: the type list (PDF, JPG, PNG, HEIC, DOC, DOCX) checked by extension and declared type before an upload is signed, the upload's policy pinning the type and 25 MB, the first bytes checked against the type's signature when the file is recorded (a mismatch is deleted and refused); every download an attachment (`Content-Disposition: attachment`, `nosniff`), never shown inside our site, served from S3's domain on AWS (S53). Known limit: a DOCX is only checked to be a zip, and a PDF's or Word file's insides aren't scanned (macros, scripts).
 - **C10, retention:** a removed file stays in storage (S50 answers 2); the retention job must delete the storage objects with the episode's rows (the `files` rows go with the episode; their objects don't, on their own). Every recorded object has its row (a refused record deletes its upload, S50 verification 1).
 - **S53: a lifecycle rule on the bucket's `uploads/` prefix** (S50 verification 1): an upload form writes only under `uploads/` (the staging key); recording moves the file to its final key. An upload posted but never recorded (the tab closed) stays under `uploads/`, so expire it there after a day. Locally such files stay in `apps/api/local-files/uploads/` (harmless; delete the folder at will).
+- **S53: the patient-api Lambda needs the bucket too** (S51): the patient's routes (`/api/p/episodes/{eid}/files…`) sign uploads and downloads and move and read the uploads, so give the patient-api function `STORAGE=s3`, `FILES_BUCKET` and the same S3 permissions as staff-api, and check a patient's upload and download on QA on a real iPhone (Take a photo, a HEIC, the download).
 - **S53: check S3's own error page in the download frame** (S50 verification 1): Download loads the signed link in a hidden frame; an attachment loads nothing, an error page loads and the card says "The file couldn't be downloaded. Try again." Proven on Chromium locally (J13); check an expired S3 link on QA, and on Safari.
 - **S53: the record's move on S3** (S50 verification 3; none blocking, the S3 path isn't used until S53):
   - If `S3.Move`'s `CopyObject` succeeds but its reply is lost (the caller leaves and the request's context is cancelled mid-call), `recordFile` (`httpapi/files.go`) leaves `moved` false, so the cleanup deletes only the staging key and the final object has no row. Fix: set `moved` before calling `Move` (deleting a final key that isn't there is no error; no other row can hold it, since `AddFile` ran under the lock), and run the move and the cleanup with `context.WithoutCancel`. Test it with the fake S3 client.

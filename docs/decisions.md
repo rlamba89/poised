@@ -33,6 +33,16 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 15 Nov 2026: S51, the patient's files and the "file shared" message (builder, automatic run; tested 15 Nov, test report 1 all passed, 20 of 20)
+
+([build notes](sessions/S51-patient-files/build-notes.md); Rahul's answers are "S50–S52 answered" below)
+- **Several files shared at once send one message: one "file shared" message per episode per 15 minutes** (`files.MessageWindow`). The first share sends it; another within 15 minutes of it sends none and notes `No new "file shared" message: one was sent less than 15 minutes ago.` Reason: the staff panel adds one file per Upload, so "at once" can only be a short time; a claim (`episodes.file_message_at`, one UPDATE) stops two shares at once both sending, and a message that didn't go gives the claim back, so the next share tries again.
+- **The message goes to whichever contacts the patient has**: a missing mobile or email is only a problem in the notes when neither works (a status message's switches are each the hospital's choice, so it notes either). Its template **must hold `{{link}}`** (the sign-in page), and has no placeholder for the file, so no wording can name it. Settings group "Message when a file is shared", right after the status messages.
+- **The patient sees Files while the episode is open**: not once it's cancelled or archived (even if they'd sent the HQ), as staff can't change its files then; the home's `filesOn` says so, and the routes refuse (403/409). The list shows only shared, unremoved files, newest shared first (a file shared later by its share date); a hidden or removed file's download is 404, as an unknown one.
+- **A patient's own upload stays shared**: staff can't stop sharing it (409; no button), only remove it. Reason: it's theirs, and hiding it from them would look like it was lost. Its General notes line is the patient's (no staff name), and no message is sent for it.
+- **A template's "must include {{link}}" refusal says why in its own terms** (`settings.Def.LinkFor`; the file message's: "so the patient can sign in to see the document"; S51 test report 1's note).
+- **The patient confirms before sending** ("Send to the hospital", with "you can't remove it yourself"), since they can't take it back (answers 3). **Take a photo** asks the phone for its camera (`capture="environment"`); the type comes from the file's extension in any case (`.HEIC`, `.jpg`).
+
 ### 15 Nov 2026: S50 verification 2's fixes (builder, automatic run; tested 15 Nov, test report 3 all passed, 5 of 5)
 
 ([verify.md](sessions/S50-file-storage-staff-files/verify.md), Verification 2; no question for Rahul)
