@@ -16,9 +16,13 @@ describe("undeliveredText", () => {
       "The Ready for admission text message wasn't delivered: the phone couldn't be reached.");
     expect(undeliveredText(u("status", "email", "it bounced", "cancelled"))).toBe("The Cancelled email wasn't delivered: it bounced.");
   });
-  it("keeps the invite card's apart from the status messages'", () => {
-    const all = [u("invite", "sms", "x"), u("status", "email", "y", "cancelled"), u("reminder", "email", "z")];
+  it("names the \"file shared\" message (S51)", () => {
+    expect(undeliveredText(u("file", "sms", "the phone couldn't be reached"))).toBe(
+      "The \"file shared\" text message wasn't delivered: the phone couldn't be reached.");
+  });
+  it("keeps the invite card's apart from the other messages' (status and file shared)", () => {
+    const all = [u("invite", "sms", "x"), u("status", "email", "y", "cancelled"), u("reminder", "email", "z"), u("file", "email", "w")];
     expect(inviteUndelivered(all).map((x) => x.kind)).toEqual(["invite", "reminder"]);
-    expect(statusUndelivered(all).map((x) => x.failure)).toEqual(["y"]);
+    expect(statusUndelivered(all).map((x) => x.failure)).toEqual(["y", "w"]);
   });
 });

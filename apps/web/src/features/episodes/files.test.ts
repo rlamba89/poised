@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { formatDateTime } from "@/lib/format";
 import { resetConfigForTests } from "@/lib/config";
-import { acceptList, addedLine, checkFile, removedLine, sizeText, uploadBody, visibilityLabel, type FileRow, type FilesView } from "./files";
+import { acceptList, addedLine, checkFile, fileLabel, removedLine, sizeText, uploadBody, visibilityLabel, type FileRow, type FilesView } from "./files";
 
 const view: FilesView = {
   files: [],
@@ -55,7 +55,8 @@ describe("sizeText", () => {
 describe("the list's lines", () => {
   it("says who added it and when", () => {
     expect(addedLine(row())).toBe(`1.2 MB · Added by Cara Clinician on ${formatDateTime("2026-11-15T10:00:00Z")}`);
-    expect(addedLine(row({ uploadedByName: null, uploadedByPatient: true }))).toBe(`1.2 MB · Added by the patient on ${formatDateTime("2026-11-15T10:00:00Z")}`);
+    // S51 (FIL-05): the patient's own upload.
+    expect(addedLine(row({ uploadedByName: null, uploadedByPatient: true }))).toBe(`1.2 MB · Uploaded by the patient on ${formatDateTime("2026-11-15T10:00:00Z")}`);
   });
   it("says who removed it, when and why", () => {
     expect(removedLine(row())).toBe("");
@@ -65,6 +66,11 @@ describe("the list's lines", () => {
   it("names the visibility", () => {
     expect(visibilityLabel("hospital")).toBe("Hospital only");
     expect(visibilityLabel("shared")).toBe("Shared with the patient");
+  });
+  it("labels the patient's own upload as theirs, not as shared (S51)", () => {
+    expect(fileLabel(row({ visibility: "shared" }))).toBe("Shared with the patient");
+    expect(fileLabel(row({ visibility: "hospital" }))).toBe("Hospital only");
+    expect(fileLabel(row({ visibility: "shared", uploadedByName: null, uploadedByPatient: true }))).toBe("Uploaded by the patient");
   });
 });
 

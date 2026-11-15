@@ -7,6 +7,9 @@
 // Information (S36, INF-04): each questionnaire's card opens its videos and leaflets and the
 // hospital's phone and email (features/information/PatientInformation.tsx).
 //
+// Files (S51, FIL-02): under it, the files the hospital shared and the patient's own, with Add a
+// file (PatientFiles.tsx), while the episode is open and the hospital has files (filesOn).
+//
 // Close my account (S22, EPI-09): at the bottom, behind an inline confirmation that warns about
 // any questionnaire not yet sent. The login goes; the hospitals keep their records.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -17,10 +20,13 @@ import { formatShortDate } from "@/lib/format";
 import { closedText, stateOf, unsentWarning, type EpisodeState } from "./home";
 import { PatientFrame, SignedOut } from "./PatientHQ";
 import { PatientInformation } from "@/features/information/PatientInformation";
+import { PatientFiles } from "./PatientFiles";
 
 type HomeEpisode = { id: string; patientName: string; hospital: string; questionnaireName: string; procedure: string; createdAt: string; state: EpisodeState;
   /** The patient sent it (S28: a cancelled one they'd sent says so). */
   sent: boolean;
+  /** The card shows its Files (S51): the hospital has files, and the episode isn't cancelled or archived. */
+  filesOn: boolean;
 };
 type Home = { firstName: string; episodes: HomeEpisode[]; contacts: { mobile: string; email: string } };
 
@@ -83,6 +89,8 @@ export function PatientHome() {
                 </Group>
                 {/* S36 (INF-04): the episode's videos, leaflets and the hospital's contact details; none once cancelled or closed. */}
                 {e.state !== "cancelled" && e.state !== "closed" && <PatientInformation episodeId={e.id} />}
+                {/* S51 (FIL-02): the files shared with them and their own, while it's open (Go's filesOn). */}
+                {e.filesOn && <PatientFiles episodeId={e.id} hospital={e.hospital} />}
               </Stack>
             </Card>
           );

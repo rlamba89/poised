@@ -2,7 +2,8 @@
 // it, then Hospital only or Shared with the patient; a type not on the list, an empty file or one
 // over 25 MB is explained before anything is sent), with its progress; then the list, newest
 // first: name, size, who, when and who can see it, with Download, Share / Stop sharing and Remove
-// (a reason). A removed file stays, struck through, with who, when and why, and can't be
+// (a reason). A patient's own upload (S51) says "Uploaded by the patient" and stays shared with them:
+// staff can only remove it. A removed file stays, struck through, with who, when and why, and can't be
 // downloaded. Nothing is ever shown inside our site: Download saves the file (A-14).
 //
 // The upload goes straight to storage: Go signs a form (…/files/upload-url), the browser posts the
@@ -14,7 +15,7 @@ import { Alert, Badge, Button, Card, FileInput, Group, Progress, Radio, Stack, T
 import { api, ApiError } from "@/lib/api";
 import type { Episode } from "./types";
 import {
-  acceptList, addedLine, checkFile, DOWNLOAD_FAILED, postUpload, removedLine, startDownload, uploadBody, visibilityLabel, type FileRow, type FilesView,
+  acceptList, addedLine, checkFile, DOWNLOAD_FAILED, fileLabel, postUpload, removedLine, startDownload, uploadBody, visibilityLabel, type FileRow, type FilesView,
 } from "./files";
 
 /**
@@ -193,7 +194,7 @@ function FileEntry({ f, path, readOnly, onChanged }: { f: FileRow; path: string;
         <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
           <Group gap="xs">
             <Text size="sm" fw={600} td={removed ? "line-through" : undefined} c={removed ? "dimmed" : undefined}>{f.name}</Text>
-            <Badge size="xs" variant="light" color={f.visibility === "shared" ? "teal" : "gray"}>{visibilityLabel(f.visibility)}</Badge>
+            <Badge size="xs" variant="light" color={f.uploadedByPatient ? "blue" : f.visibility === "shared" ? "teal" : "gray"}>{fileLabel(f)}</Badge>
             {removed && <Badge size="xs" color="gray" variant="outline">Removed</Badge>}
           </Group>
           <Text size="xs" c="dimmed" td={removed ? "line-through" : undefined}>{addedLine(f)}</Text>
@@ -202,7 +203,8 @@ function FileEntry({ f, path, readOnly, onChanged }: { f: FileRow; path: string;
         {!removed && !removing && (
           <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
             <Button size="xs" variant="subtle" onClick={download} disabled={busy} aria-label={`Download ${f.name}`}>Download</Button>
-            {!readOnly && (f.visibility === "hospital" ? (
+            {/* A patient's own upload stays shared with them (S51): staff can only remove it. */}
+            {!readOnly && !f.uploadedByPatient && (f.visibility === "hospital" ? (
               <Button size="xs" variant="subtle" color="gray" onClick={() => share("shared")} disabled={busy} aria-label={`Share ${f.name} with the patient`}>
                 Share with the patient
               </Button>
@@ -249,7 +251,7 @@ export function FilesList({ files }: { files: ReturnType<typeof useFiles> }) {
       {view.files.map((f) => (
         <div key={f.id} data-testid="poa-file">
           <Text size="sm" td={f.removedAt ? "line-through" : undefined}>
-            <b>{f.name}</b> · {visibilityLabel(f.visibility)} · {addedLine(f)}
+            <b>{f.name}</b> · {f.uploadedByPatient ? addedLine(f) : `${visibilityLabel(f.visibility)} · ${addedLine(f)}`}
           </Text>
           {f.removedAt && <Text size="xs" c="dimmed">{removedLine(f)}</Text>}
         </div>

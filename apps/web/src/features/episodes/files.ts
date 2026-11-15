@@ -65,9 +65,13 @@ export const acceptList = (view: Pick<FilesView, "types">) => view.types.flatMap
 
 export const visibilityLabel = (v: FileRow["visibility"]) => (v === "shared" ? "Shared with the patient" : "Hospital only");
 
-/** "1.2 MB · Added by Cara Clinician on …". */
+/** The file's badge: who can see it, or, for the patient's own upload (always shared), that it's theirs (S51). */
+export const fileLabel = (f: Pick<FileRow, "visibility" | "uploadedByPatient">) =>
+  f.uploadedByPatient ? "Uploaded by the patient" : visibilityLabel(f.visibility);
+
+/** "1.2 MB · Added by Cara Clinician on …", or "… · Uploaded by the patient on …" (S51). */
 export const addedLine = (f: FileRow) =>
-  `${sizeText(f.size)} · Added by ${f.uploadedByPatient ? "the patient" : (f.uploadedByName ?? "staff")} on ${formatDateTime(f.createdAt)}`;
+  `${sizeText(f.size)} · ${f.uploadedByPatient ? "Uploaded by the patient" : `Added by ${f.uploadedByName ?? "staff"}`} on ${formatDateTime(f.createdAt)}`;
 
 /** "Removed by … on …: why", or "" while it stands. */
 export const removedLine = (f: FileRow) =>
