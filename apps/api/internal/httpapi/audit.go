@@ -85,6 +85,8 @@ var auditActions = map[string]string{
 	"behalf.prefill_check_each":    "Checked each pre-filled answer with the patient",
 	"behalf.prefill_still_correct": "Confirmed pre-filled answers with the patient",
 	"behalf.prefill_start_fresh":   "Started a Question Set fresh for the patient",
+	"behalf.file_upload_url":       "Started uploading a file for the patient", // S52: the HQ's file question
+	"behalf.file_upload":           "Added a file for the patient",
 	"link.open":                    "Patient opened their link", // S14: Continue
 	"link.dob":                     "Patient entered their date of birth",
 	"link.view":                    "Patient opened their questionnaire",

@@ -177,7 +177,7 @@ func (s *server) recordFile(w http.ResponseWriter, r *http.Request) {
 }
 
 // upload is whose upload is being recorded, on which episode: staff's (user), or the patient's own
-// (patient, their record; always shared, S51).
+// (patient, their record; always shared, S51), entered by staff on their behalf when user is set too (S52).
 type upload struct {
 	org, episode  uuid.UUID
 	status        string
@@ -233,9 +233,14 @@ func (s *server) keepUpload(w http.ResponseWriter, r *http.Request, up upload, i
 		var err error
 		note := "File added (" + visibilityText(in.Visibility) + "): " + name
 		if byPatient {
+			// up.user: staff adding it on the patient's behalf (S52, Fill in for the patient).
 			id, err = q.AddPatientFile(r.Context(), db.AddPatientFileParams{OrgID: up.org, EpisodeID: up.episode, StorageKey: final, Name: name,
-				ContentType: in.ContentType, Size: in.Size, PatientID: uuid.NullUUID{UUID: up.patient, Valid: true}})
+				ContentType: in.ContentType, Size: in.Size, PatientID: uuid.NullUUID{UUID: up.patient, Valid: true},
+				EnteredBy: uuid.NullUUID{UUID: up.user, Valid: up.user != uuid.Nil}})
 			note = "File added by the patient: " + name
+			if up.user != uuid.Nil {
+				note = "File added on the patient's behalf: " + name
+			}
 		} else {
 			id, err = q.AddFile(r.Context(), db.AddFileParams{OrgID: up.org, EpisodeID: up.episode, StorageKey: final, Name: name,
 				ContentType: in.ContentType, Size: in.Size, Visibility: in.Visibility, UserID: uuid.NullUUID{UUID: up.user, Valid: true}})

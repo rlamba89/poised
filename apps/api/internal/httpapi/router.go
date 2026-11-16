@@ -295,6 +295,8 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/answers/{cid}", hosp(s.audited("behalf.save", s.staffSavePatientForm)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/submit", hosp(s.audited("behalf.submit", s.staffSubmitPatientForm)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/prefill/{cid}", hosp(s.audited("behalf.prefill", s.staffPrefillChoice)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/files/upload-url", hosp(s.audited("behalf.file_upload_url", s.behalfFileUploadURL)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/files", hosp(s.audited("behalf.file_upload", s.behalfRecordFile)))
 }
 
 // patientRoutes are the patient's (S14, A-4): their link's Continue and date of birth, which

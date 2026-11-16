@@ -49,9 +49,9 @@ func (q *Queries) AddFile(ctx context.Context, arg AddFileParams) (uuid.UUID, er
 }
 
 const addPatientFile = `-- name: AddPatientFile :one
-INSERT INTO files (org_id, episode_id, storage_key, name, content_type, size, visibility, uploaded_by_patient)
+INSERT INTO files (org_id, episode_id, storage_key, name, content_type, size, visibility, uploaded_by_patient, entered_by)
 VALUES ($1, $2, $3, $4, $5,
-        $6, 'shared', $7)
+        $6, 'shared', $7, $8)
 ON CONFLICT (storage_key) DO NOTHING
 RETURNING id
 `
@@ -64,9 +64,11 @@ type AddPatientFileParams struct {
 	ContentType string        `json:"contentType"`
 	Size        int64         `json:"size"`
 	PatientID   uuid.NullUUID `json:"patientId"`
+	EnteredBy   uuid.NullUUID `json:"enteredBy"`
 }
 
 // The patient's own upload (S51, FIL-02): always shared (the hospital sees it), by their record.
+// entered_by: staff adding it on the patient's behalf (S52, Fill in for the patient), else NULL.
 func (q *Queries) AddPatientFile(ctx context.Context, arg AddPatientFileParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, addPatientFile,
 		arg.OrgID,
@@ -76,10 +78,56 @@ func (q *Queries) AddPatientFile(ctx context.Context, arg AddPatientFileParams) 
 		arg.ContentType,
 		arg.Size,
 		arg.PatientID,
+		arg.EnteredBy,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const answerFiles = `-- name: AnswerFiles :many
+SELECT id, name, uploaded_by_patient, (removed_at IS NOT NULL)::boolean AS removed
+FROM files
+WHERE episode_id = $1 AND org_id = $2 AND id = ANY($3::uuid[])
+`
+
+type AnswerFilesParams struct {
+	EpisodeID uuid.UUID   `json:"episodeId"`
+	OrgID     uuid.UUID   `json:"orgId"`
+	Ids       []uuid.UUID `json:"ids"`
+}
+
+type AnswerFilesRow struct {
+	ID                uuid.UUID     `json:"id"`
+	Name              string        `json:"name"`
+	UploadedByPatient uuid.NullUUID `json:"uploadedByPatient"`
+	Removed           bool          `json:"removed"`
+}
+
+// S52: the files an HQ answer names, on this episode only (another episode's or trust's aren't found).
+func (q *Queries) AnswerFiles(ctx context.Context, arg AnswerFilesParams) ([]AnswerFilesRow, error) {
+	rows, err := q.db.Query(ctx, answerFiles, arg.EpisodeID, arg.OrgID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnswerFilesRow{}
+	for rows.Next() {
+		var i AnswerFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.UploadedByPatient,
+			&i.Removed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const claimFileMessage = `-- name: ClaimFileMessage :execrows
@@ -185,10 +233,13 @@ const listFiles = `-- name: ListFiles :many
 
 SELECT f.id, f.name, f.content_type, f.size, f.visibility, f.created_at,
        uploader.name AS uploaded_by_name, (f.uploaded_by_patient IS NOT NULL)::boolean AS uploaded_by_patient,
+       enterer.name AS entered_by_name,
        f.visibility_changed_at, changer.name AS visibility_changed_by_name,
-       f.removed_at, remover.name AS removed_by_name, f.removed_reason
+       f.removed_at, remover.name AS removed_by_name, (f.removed_at IS NOT NULL AND f.removed_by IS NULL)::boolean AS removed_by_patient,
+       f.removed_reason
 FROM files f
 LEFT JOIN users uploader ON uploader.id = f.uploaded_by_user
+LEFT JOIN users enterer ON enterer.id = f.entered_by
 LEFT JOIN users changer ON changer.id = f.visibility_changed_by
 LEFT JOIN users remover ON remover.id = f.removed_by
 WHERE f.episode_id = $1 AND f.org_id = $2
@@ -209,10 +260,12 @@ type ListFilesRow struct {
 	CreatedAt               time.Time          `json:"createdAt"`
 	UploadedByName          *string            `json:"uploadedByName"`
 	UploadedByPatient       bool               `json:"uploadedByPatient"`
+	EnteredByName           *string            `json:"enteredByName"`
 	VisibilityChangedAt     pgtype.Timestamptz `json:"visibilityChangedAt"`
 	VisibilityChangedByName *string            `json:"visibilityChangedByName"`
 	RemovedAt               pgtype.Timestamptz `json:"removedAt"`
 	RemovedByName           *string            `json:"removedByName"`
+	RemovedByPatient        bool               `json:"removedByPatient"`
 	RemovedReason           *string            `json:"removedReason"`
 }
 
@@ -220,6 +273,7 @@ type ListFilesRow struct {
 // is the caller's hospital's (GetEpisode); every query names the trust too.
 // Newest first, removed ones too (staff see them struck through), with who added each, who last
 // changed who can see it, and who removed it.
+// S52: who entered a patient's upload on their behalf, and whether the patient removed it (from their answer).
 func (q *Queries) ListFiles(ctx context.Context, arg ListFilesParams) ([]ListFilesRow, error) {
 	rows, err := q.db.Query(ctx, listFiles, arg.EpisodeID, arg.OrgID)
 	if err != nil {
@@ -238,10 +292,12 @@ func (q *Queries) ListFiles(ctx context.Context, arg ListFilesParams) ([]ListFil
 			&i.CreatedAt,
 			&i.UploadedByName,
 			&i.UploadedByPatient,
+			&i.EnteredByName,
 			&i.VisibilityChangedAt,
 			&i.VisibilityChangedByName,
 			&i.RemovedAt,
 			&i.RemovedByName,
+			&i.RemovedByPatient,
 			&i.RemovedReason,
 		); err != nil {
 			return nil, err
@@ -321,6 +377,39 @@ type ReleaseFileMessageParams struct {
 func (q *Queries) ReleaseFileMessage(ctx context.Context, arg ReleaseFileMessageParams) error {
 	_, err := q.db.Exec(ctx, releaseFileMessage, arg.EpisodeID, arg.Claimed)
 	return err
+}
+
+const removeAnswerFile = `-- name: RemoveAnswerFile :execrows
+UPDATE files SET removed_at = now(), removed_by = $1, removed_reason = $2::text
+WHERE id = $3 AND episode_id = $4 AND org_id = $5
+  AND removed_at IS NULL AND uploaded_by_patient = $6
+`
+
+type RemoveAnswerFileParams struct {
+	UserID    uuid.NullUUID `json:"userId"`
+	Reason    string        `json:"reason"`
+	ID        uuid.UUID     `json:"id"`
+	EpisodeID uuid.UUID     `json:"episodeId"`
+	OrgID     uuid.UUID     `json:"orgId"`
+	PatientID uuid.NullUUID `json:"patientId"`
+}
+
+// S52: a file taken out of the patient's HQ answer (before they send) is marked removed: by the staff
+// member entering the answers on their behalf, or by no one (the patient). Only the patient's own
+// upload; no row if it's removed already.
+func (q *Queries) RemoveAnswerFile(ctx context.Context, arg RemoveAnswerFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeAnswerFile,
+		arg.UserID,
+		arg.Reason,
+		arg.ID,
+		arg.EpisodeID,
+		arg.OrgID,
+		arg.PatientID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const removeFile = `-- name: RemoveFile :execrows

@@ -79,7 +79,8 @@ func (s *server) saveClinicianAnswers(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.q.GetVersionChapter(r.Context(), db.GetVersionChapterParams{ID: cid, VersionID: e.VersionID}); errors.Is(err, pgx.ErrNoRows) {
+	c, err := s.q.GetVersionChapter(r.Context(), db.GetVersionChapterParams{ID: cid, VersionID: e.VersionID})
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, chapterNotFound)
 		return
 	} else if err != nil {
@@ -93,6 +94,22 @@ func (s *server) saveClinicianAnswers(w http.ResponseWriter, r *http.Request) {
 	if msg := in.validate(); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
+	}
+	// S52: the clinician's copy keeps only the patient's own files (answer_files.go).
+	_, refs, ok := fileRefsOf(w, c.Content, in.Data)
+	if !ok {
+		return
+	}
+	if len(refs) > 0 {
+		check := answerFileCheck{now: refs}
+		if err := loadAnswerFiles(r, s.q, orgID(r), e.ID, &check); err != nil {
+			serverError(w, "answer files", err)
+			return
+		}
+		if msg := check.problem(e.PatientID, false); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
 	}
 	raw, err := json.Marshal(in.Data)
 	if err != nil {

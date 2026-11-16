@@ -336,6 +336,13 @@ WHERE a.episode_form_id = sqlc.arg(form_id) AND a.chapter_id = sqlc.arg(chapter_
   AND f.id = a.episode_form_id AND f.status = 'open'
   AND a.prefill IS NOT NULL AND a.prefill <> '{}'::jsonb AND a.prefill_choice IS NULL;
 
+-- name: PatientSetAnswers :one
+-- S52: the patient's saved answers for one Question Set, locked until the save commits (no row: none
+-- yet), so a save can tell which files its answers no longer name.
+SELECT data FROM episode_answers
+WHERE episode_form_id = sqlc.arg(form_id) AND chapter_id = sqlc.arg(chapter_id) AND actor = 'patient'
+FOR UPDATE;
+
 -- name: SavePatientAnswers :one
 -- entered_by is the staff member completing the HQ on the patient's behalf (PAT-09), NULL for the
 -- patient. Once staff have entered a set's answers it stays marked with the last of them, even if

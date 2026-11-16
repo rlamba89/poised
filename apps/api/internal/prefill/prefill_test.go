@@ -152,6 +152,28 @@ func TestNeverFilled(t *testing.T) {
 		t.Errorf("filled %+v", got)
 	}
 
+	// S52 verification 1, F1: a one-off answer inside a repeating group's rows (an upload's file ids,
+	// a signature) is never copied either: the other cells are, the one-off cells never.
+	t.Run("a one-off answer inside a repeating group", func(t *testing.T) {
+		docs := `{"type":"paneldynamic","name":"docs","title":"Your documents","templateElements":[` +
+			`{"type":"text","name":"docs_what","title":"What is it?"},` +
+			`{"type":"file","name":"docs_file","title":"The document"},` +
+			`{"type":"signaturepad","name":"docs_sig","title":"Sign here"}]}`
+		src := source("f3", march, []Chapter{set("c1", "patient", docs)}, map[string]string{"c1": `{"docs":[` +
+			`{"docs_what":"GP letter","docs_file":[{"fileId":"11111111-1111-1111-1111-111111111111","name":"a.pdf"}],"docs_sig":"data:x"}]}`})
+		if d := data(fill(t, []Chapter{set("n1", "patient", docs)}, src), "n1"); d != `{"docs":[{"docs_what":"GP letter"}]}` {
+			t.Errorf("data %s", d)
+		}
+	})
+	t.Run("a one-off cell in a repeating list", func(t *testing.T) {
+		list := `{"type":"matrixdynamic","name":"scans","title":"Your scans","columns":[` +
+			`{"name":"what","title":"What","cellType":"text"},{"name":"file","title":"File","cellType":"file"}]}`
+		src := source("f4", march, []Chapter{set("c1", "patient", list)}, map[string]string{"c1": `{"scans":[` +
+			`{"what":"MRI","file":[{"fileId":"11111111-1111-1111-1111-111111111111","name":"mri.pdf"}]}]}`})
+		if d := data(fill(t, []Chapter{set("n1", "patient", list)}, src), "n1"); d != `{"scans":[{"what":"MRI"}]}` {
+			t.Errorf("data %s", d)
+		}
+	})
 	t.Run("a clinician-only page", func(t *testing.T) {
 		page := Chapter{ID: "n3", Audience: "patient", Content: json.RawMessage(`{"pages":[{"name":"p","clinicianOnly":true,"elements":[` + snoring + `]}]}`)}
 		if got := fill(t, []Chapter{page}, old); len(got) != 0 {

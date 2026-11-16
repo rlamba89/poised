@@ -1,0 +1,33 @@
+{
+  "name": "Files HQ",
+  "description": "A Question Set with the HQ's file question (S52), for tests.",
+  "chapters": [
+    {
+      "name": "Your documents",
+      "audience": "patient",
+      "content": {
+        "pages": [
+          {
+            "name": "p_docs",
+            "elements": [
+              { "type": "radiogroup", "name": "q_wound", "title": "Do you have a wound?", "choices": [{ "value": "o_yes", "text": "Yes" }, { "value": "o_no", "text": "No" }] },
+              { "type": "file", "name": "q_photo", "title": "A photo of your wound", "visibleIf": "{q_wound} = 'o_yes'", "showPreview": false, "waitForUpload": true },
+              { "type": "panel", "name": "g_letters", "elements": [
+                { "type": "file", "name": "q_letter", "title": "Your letter", "allowMultiple": true, "showPreview": false, "waitForUpload": true }
+              ] },
+              { "type": "paneldynamic", "name": "q_docs", "title": "Other documents", "templateElements": [
+                { "type": "text", "name": "q_docs_what", "title": "What is it?" },
+                { "type": "file", "name": "q_docs_file", "title": "The document", "showPreview": false, "waitForUpload": true }
+              ] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Nurse checks",
+      "audience": "clinician",
+      "content": { "pages": [{ "name": "p_checks", "elements": [{ "type": "text", "name": "q_bpread", "title": "Blood pressure" }] }] }
+    }
+  ]
+}

@@ -220,11 +220,12 @@ func (f earlierForm) find(q keys.Placed, repeatedHere, library map[string]bool) 
 type context struct{ mine, theirs []keys.Placed }
 
 // children are a repeating group's patient questions (InList), in its Question Set: a
-// clinician-only one is neither filled nor copied from.
+// clinician-only one is neither filled nor copied from, nor is a one-off answer (an upload's file
+// ids, a signature: keys.OneOff, as at the top level; S52 verification 1, F1).
 func children(all []keys.Placed, panel keys.Placed) []keys.Placed {
 	var out []keys.Placed
 	for _, q := range all {
-		if q.InList == panel.Name && q.Set == panel.Set && q.Answerable && !q.ClinicianOnly {
+		if q.InList == panel.Name && q.Set == panel.Set && q.Answerable && !q.ClinicianOnly && !keys.OneOff(q.Type) {
 			out = append(out, q)
 		}
 	}
@@ -417,14 +418,18 @@ func listColumns(q keys.Placed) []column {
 	_ = json.Unmarshal(q.Raw, &el)
 	var raws []json.RawMessage
 	_ = json.Unmarshal(el["columns"], &raws)
-	out := make([]column, len(q.Columns))
+	var out []column
 	for i, c := range q.Columns {
-		out[i] = column{name: c.Name, text: c.Text, kind: c.Kind}
-		if i < len(raws) {
-			var col map[string]json.RawMessage
-			_ = json.Unmarshal(raws[i], &col)
-			out[i].options = items(col["choices"], c.Options)
+		if keys.OneOff(strings.SplitN(c.Kind, ":", 2)[0]) { // a file or signature cell is never copied (S52 verification 1, F1)
+			continue
 		}
+		col := column{name: c.Name, text: c.Text, kind: c.Kind}
+		if i < len(raws) {
+			var raw map[string]json.RawMessage
+			_ = json.Unmarshal(raws[i], &raw)
+			col.options = items(raw["choices"], c.Options)
+		}
+		out = append(out, col)
 	}
 	return out
 }

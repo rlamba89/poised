@@ -4,12 +4,16 @@
 -- name: ListFiles :many
 -- Newest first, removed ones too (staff see them struck through), with who added each, who last
 -- changed who can see it, and who removed it.
+-- S52: who entered a patient's upload on their behalf, and whether the patient removed it (from their answer).
 SELECT f.id, f.name, f.content_type, f.size, f.visibility, f.created_at,
        uploader.name AS uploaded_by_name, (f.uploaded_by_patient IS NOT NULL)::boolean AS uploaded_by_patient,
+       enterer.name AS entered_by_name,
        f.visibility_changed_at, changer.name AS visibility_changed_by_name,
-       f.removed_at, remover.name AS removed_by_name, f.removed_reason
+       f.removed_at, remover.name AS removed_by_name, (f.removed_at IS NOT NULL AND f.removed_by IS NULL)::boolean AS removed_by_patient,
+       f.removed_reason
 FROM files f
 LEFT JOIN users uploader ON uploader.id = f.uploaded_by_user
+LEFT JOIN users enterer ON enterer.id = f.entered_by
 LEFT JOIN users changer ON changer.id = f.visibility_changed_by
 LEFT JOIN users remover ON remover.id = f.removed_by
 WHERE f.episode_id = sqlc.arg(episode_id) AND f.org_id = sqlc.arg(org_id)
@@ -72,8 +76,23 @@ WHERE id = sqlc.arg(id) AND episode_id = sqlc.arg(episode_id) AND org_id = sqlc.
 
 -- name: AddPatientFile :one
 -- The patient's own upload (S51, FIL-02): always shared (the hospital sees it), by their record.
-INSERT INTO files (org_id, episode_id, storage_key, name, content_type, size, visibility, uploaded_by_patient)
+-- entered_by: staff adding it on the patient's behalf (S52, Fill in for the patient), else NULL.
+INSERT INTO files (org_id, episode_id, storage_key, name, content_type, size, visibility, uploaded_by_patient, entered_by)
 VALUES (sqlc.arg(org_id), sqlc.arg(episode_id), sqlc.arg(storage_key), sqlc.arg(name), sqlc.arg(content_type),
-        sqlc.arg(size), 'shared', sqlc.arg(patient_id))
+        sqlc.arg(size), 'shared', sqlc.arg(patient_id), sqlc.arg(entered_by))
 ON CONFLICT (storage_key) DO NOTHING
 RETURNING id;
+
+-- name: AnswerFiles :many
+-- S52: the files an HQ answer names, on this episode only (another episode's or trust's aren't found).
+SELECT id, name, uploaded_by_patient, (removed_at IS NOT NULL)::boolean AS removed
+FROM files
+WHERE episode_id = sqlc.arg(episode_id) AND org_id = sqlc.arg(org_id) AND id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: RemoveAnswerFile :execrows
+-- S52: a file taken out of the patient's HQ answer (before they send) is marked removed: by the staff
+-- member entering the answers on their behalf, or by no one (the patient). Only the patient's own
+-- upload; no row if it's removed already.
+UPDATE files SET removed_at = now(), removed_by = sqlc.narg(user_id), removed_reason = sqlc.arg(reason)::text
+WHERE id = sqlc.arg(id) AND episode_id = sqlc.arg(episode_id) AND org_id = sqlc.arg(org_id)
+  AND removed_at IS NULL AND uploaded_by_patient = sqlc.arg(patient_id);

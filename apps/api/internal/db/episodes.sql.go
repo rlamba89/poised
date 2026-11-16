@@ -1198,6 +1198,26 @@ func (q *Queries) MarkUndone(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const patientSetAnswers = `-- name: PatientSetAnswers :one
+SELECT data FROM episode_answers
+WHERE episode_form_id = $1 AND chapter_id = $2 AND actor = 'patient'
+FOR UPDATE
+`
+
+type PatientSetAnswersParams struct {
+	FormID    uuid.UUID `json:"formId"`
+	ChapterID uuid.UUID `json:"chapterId"`
+}
+
+// S52: the patient's saved answers for one Question Set, locked until the save commits (no row: none
+// yet), so a save can tell which files its answers no longer name.
+func (q *Queries) PatientSetAnswers(ctx context.Context, arg PatientSetAnswersParams) (json.RawMessage, error) {
+	row := q.db.QueryRow(ctx, patientSetAnswers, arg.FormID, arg.ChapterID)
+	var data json.RawMessage
+	err := row.Scan(&data)
+	return data, err
+}
+
 const prefillPatientAnswers = `-- name: PrefillPatientAnswers :execrows
 INSERT INTO episode_answers (episode_form_id, chapter_id, actor, data, prefill, revision)
 SELECT f.id, $1, 'patient', $2, $3, 1

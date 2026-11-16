@@ -21,6 +21,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
+	"github.com/rlamba89/poised/apps/api/internal/files"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 	"github.com/rlamba89/poised/apps/api/internal/triage"
 )
@@ -412,7 +413,20 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 			}
 		}
 	}
+	// S52: the file question's rules, so the form explains a refusal before sending (Go's list and
+	// limit, internal/files), and whether the hospital takes files at all.
+	hs, err := s.hospitalSettings(ctx, f.OrgID, f.HospitalID)
+	if err != nil {
+		serverError(w, "settings", err)
+		return
+	}
+	on, err := filesOn(hs)
+	if err != nil {
+		serverError(w, "settings", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"files": map[string]any{"on": on, "types": files.Types, "maxSize": files.MaxSize},
 		"patient": formPatient{FirstName: f.FirstName, Name: f.FirstName + " " + f.LastName,
 			Age: ageOn(f.DateOfBirth, s.today(f.Timezone)), Sex: f.Sex},
 		"hospital":          f.HospitalName,
@@ -492,9 +506,21 @@ func (s *server) saveForm(w http.ResponseWriter, r *http.Request, f form) {
 	if dropped {
 		log.Printf("patient answers for episode %s: dropped answers to questions patients don't get", f.ID)
 	}
+	// S52: the files the answers name (a file question's answer is [{fileId, name}]).
+	questions, refs, ok := fileRefsOf(w, c.Content, data)
+	if !ok {
+		return
+	}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		serverError(w, "encode answers", err)
+		return
+	}
+	if len(questions) > 0 || len(refs) > 0 {
+		rev, ok := s.savePatientFileAnswers(w, r, f, c.ID, raw, in, &answerFileCheck{questions: questions, now: refs})
+		if ok {
+			writeJSON(w, http.StatusOK, map[string]int32{"revision": rev})
+		}
 		return
 	}
 	rev, err := s.q.SavePatientAnswers(r.Context(), db.SavePatientAnswersParams{
@@ -502,11 +528,7 @@ func (s *server) saveForm(w http.ResponseWriter, r *http.Request, f form) {
 		EnteredBy: uuid.NullUUID{UUID: f.enteredBy, Valid: f.enteredBy != uuid.Nil},
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		if f.PatientSubmittedAt.Valid {
-			writeError(w, http.StatusConflict, "These answers have already been sent, so they can't be changed here.")
-		} else {
-			writeError(w, http.StatusConflict, staleAnswersMsg)
-		}
+		answerSaveConflict(w, f)
 		return
 	}
 	if err != nil {

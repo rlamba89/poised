@@ -42,6 +42,7 @@ type Querier interface {
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	AddObservation(ctx context.Context, arg AddObservationParams) (uuid.UUID, error)
 	// The patient's own upload (S51, FIL-02): always shared (the hospital sees it), by their record.
+	// entered_by: staff adding it on the patient's behalf (S52, Fill in for the patient), else NULL.
 	AddPatientFile(ctx context.Context, arg AddPatientFileParams) (uuid.UUID, error)
 	// Makes the user a superadmin (A-21); nothing changes if they already are.
 	AddPlatformAdmin(ctx context.Context, userID uuid.UUID) error
@@ -53,6 +54,8 @@ type Querier interface {
 	// auto-archive, S22), with no user. at: when, for a job run as of its own time (S22 test report 1,
 	// F-2); NULL is now.
 	AddStatusEvent(ctx context.Context, arg AddStatusEventParams) error
+	// S52: the files an HQ answer names, on this episode only (another episode's or trust's aren't found).
+	AnswerFiles(ctx context.Context, arg AnswerFilesParams) ([]AnswerFilesRow, error)
 	// The assessment's questionnaire, made the first time it's needed, with the name Go has now: a
 	// renamed assessment's questionnaire takes its new name with its new version (S47 verification 4).
 	AssessmentQuestionnaire(ctx context.Context, arg AssessmentQuestionnaireParams) (uuid.UUID, error)
@@ -346,6 +349,7 @@ type Querier interface {
 	// is the caller's hospital's (GetEpisode); every query names the trust too.
 	// Newest first, removed ones too (staff see them struck through), with who added each, who last
 	// changed who can see it, and who removed it.
+	// S52: who entered a patient's upload on their behalf, and whether the patient removed it (from their answer).
 	ListFiles(ctx context.Context, arg ListFilesParams) ([]ListFilesRow, error)
 	// The person's home (PX-08): every episode of every record joined to their account, in every
 	// trust, newest first, with the hospital's name. Suspended trusts and hospitals are left out
@@ -535,6 +539,9 @@ type Querier interface {
 	PassInviteDob(ctx context.Context, id uuid.UUID) (int64, error)
 	// The trust's record with this national ID, if any, for matching typed details.
 	PatientByNationalID(ctx context.Context, arg PatientByNationalIDParams) (PatientByNationalIDRow, error)
+	// S52: the patient's saved answers for one Question Set, locked until the save commits (no row: none
+	// yet), so a save can tell which files its answers no longer name.
+	PatientSetAnswers(ctx context.Context, arg PatientSetAnswersParams) (json.RawMessage, error)
 	// The trust's records born on one day, for the duplicate check (patient.Decide), with whether each
 	// is this hospital's patient and its latest hospital number here: only those may be shown.
 	PatientsBornOn(ctx context.Context, arg PatientsBornOnParams) ([]PatientsBornOnRow, error)
@@ -563,6 +570,10 @@ type Querier interface {
 	// dropped, so the next share tries again. (A claim is made only when the one before it was older
 	// than the window, so nothing is lost.)
 	ReleaseFileMessage(ctx context.Context, arg ReleaseFileMessageParams) error
+	// S52: a file taken out of the patient's HQ answer (before they send) is marked removed: by the staff
+	// member entering the answers on their behalf, or by no one (the patient). Only the patient's own
+	// upload; no row if it's removed already.
+	RemoveAnswerFile(ctx context.Context, arg RemoveAnswerFileParams) (int64, error)
 	// Removes an item from the episode's list and returns its title, for the General notes; no row if
 	// the episode hasn't it.
 	RemoveEpisodeInfo(ctx context.Context, arg RemoveEpisodeInfoParams) (string, error)

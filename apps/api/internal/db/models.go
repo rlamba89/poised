@@ -230,6 +230,7 @@ type File struct {
 	RemovedAt           pgtype.Timestamptz `json:"removedAt"`
 	RemovedBy           uuid.NullUUID      `json:"removedBy"`
 	RemovedReason       *string            `json:"removedReason"`
+	EnteredBy           uuid.NullUUID      `json:"enteredBy"`
 }
 
 type FormOutput struct {
