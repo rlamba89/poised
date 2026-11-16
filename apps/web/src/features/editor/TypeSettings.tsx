@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActionIcon, Button, Group, MultiSelect, NumberInput, Paper, Radio, SegmentedControl, Select, Stack, Switch, Text } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import {
-  DATE_FORMATS, TEXT_FORMATS, allElements, bandWhenSubjects, bandsOf, calcFormOf, describeLogic, formatBandWhen, parseBandWhen, calcPatch, choiceDisplayOf, emptyCalc, dateSettingsOf, formatCalc, isValidExpression,
+  DATE_FORMATS, FILE_RULES_TEXT, TEXT_FORMATS, allElements, bandWhenSubjects, bandsOf, calcFormOf, describeLogic, formatBandWhen, parseBandWhen, calcPatch, choiceDisplayOf, emptyCalc, dateSettingsOf, formatCalc, isValidExpression,
   kindOf, linesToSave, newId, numberSettingsOf, optionsOf, pointsSubjects, scoredQuestions, repeatSettingsOf, setChoiceDisplay, setDateSettings, setNumberSettings,
   setRepeating, setTextFormat, STOP_BANG_KEYS, textFormatOf, textOf, unknownReferences, updateElement, type Band, type CalcForm, type ChapterJson,
   type DateFormat, type DateRange, type ElementJson, type PointsLine, type Rule, type ScoreForm, type TextFormat,
@@ -508,34 +508,13 @@ function BandWhen(props: Props & { band: Band; onSave: (when: string | undefined
 
 // ---------------------------------------------------------------- upload (QT-12)
 
-const FILE_TYPES = [
-  { value: "image/*,application/pdf", label: "Images and PDFs" },
-  { value: "image/*", label: "Images only" },
-  { value: "application/pdf", label: "PDFs only" },
-  { value: "", label: "Any file" },
-];
-
 function UploadSettings(props: Props) {
   const { el, readOnly } = props;
   const patch = usePatch(props);
   return (
     <>
-      <Select
-        label="Allowed files"
-        data={FILE_TYPES}
-        value={String(el.acceptedTypes ?? "")}
-        allowDeselect={false}
-        disabled={readOnly}
-        onChange={(v) => patch({ acceptedTypes: v || undefined })}
-      />
-      <BlurNumber
-        label="Largest file (MB)"
-        min={1}
-        max={20}
-        value={el.maxSize ? Math.round(Number(el.maxSize) / 1048576) : undefined}
-        disabled={readOnly}
-        onSave={(mb) => patch({ maxSize: mb ? mb * 1048576 : undefined })}
-      />
+      {/* S52: the files allowed and the size limit are the episode's files' (Go's list, 25 MB), for every trust. */}
+      <Text size="sm" c="dimmed">Takes {FILE_RULES_TEXT}. The file goes into the episode&apos;s files, as the patient&apos;s upload.</Text>
       <Switch label="Allow several files" checked={!!el.allowMultiple} disabled={readOnly} onChange={(e) => patch({ allowMultiple: e.currentTarget.checked || undefined })} />
     </>
   );

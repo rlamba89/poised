@@ -15,6 +15,7 @@ import type { Model } from "survey-core";
 import { Survey } from "survey-react-ui";
 import "@/features/video/VideoQuestion"; // draws Video elements (S34)
 import "@/features/information/InformationQuestion"; // draws Information, cleaned (S35)
+import "@/features/fileQuestion/FileQuestion"; // draws the file question: names, never the file (S52)
 import "survey-core/survey-core.css";
 import {
   answerSaver, earlierContexts, hqSuggestedAsa, shownToPatient, prefillChoiceText, prefilledAnswers, prefillMarks, refreshClinicalSummaries, registerClinicalProperties, sameAnswer,
@@ -30,6 +31,8 @@ import { highlightQuestion, questionOf } from "./jump";
 import { useEpisode } from "./EpisodePage";
 import { allCurrentAnswers, currentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ, type HQSet } from "./hq";
 import { patientName, type Episode } from "./types";
+import { setFileHandler } from "@/features/fileQuestion/handlers";
+import { fileLink } from "./files";
 
 registerClinicalProperties();
 
@@ -82,6 +85,9 @@ function Validate({ base, episode, hq, set, onReload }: ValidateProps) {
     const m = clinicianModel(set.content, patientNow, earlier);
     m.showCompleteButton = false; // "Validate" replaces it
     m.readOnly = !editable;
+    // S52: a file question's files by name, with Download (an attachment), never the file; the
+    // clinician's copy keeps the patient's files (nothing is added or removed here).
+    setFileHandler(m, { kind: "download", link: (fileId) => fileLink(`${base}/episodes/${episode.id}`, fileId) });
     // Only under questions the patient's form showed when they sent (S44c).
     if (patient) showCorrections(m, patient, shownToPatient(hq.chapters, hq.patient, patientNow).get(set.id) ?? new Set());
     const entries = prefilledAnswers(prefill); // none once the patient started fresh (S27)

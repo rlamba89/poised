@@ -204,7 +204,9 @@ export function newElement(kind: Kind, taken: Set<string>): ElementJson {
     case "calculation":
       return { type: "expression", name, title: "Calculation", expression: "", clinicianOnly: true };
     case "upload":
-      return { type: "file", name, title: "Upload a file", storeDataAsText: true, acceptedTypes: "image/*,application/pdf", maxSize: 5242880 };
+      // S52: the file goes into the episode's files and the answer holds its id and name (files.ts);
+      // the types and limit are Go's (S50's list, 25 MB). Never previewed, so never shown inside our site (A-14).
+      return { type: "file", name, title: "Upload a file", storeDataAsText: false, showPreview: false, waitForUpload: true };
     case "signature":
       return { type: "signaturepad", name, title: "Please sign below", isRequired: true };
     case "medication":

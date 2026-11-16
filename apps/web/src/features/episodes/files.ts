@@ -3,6 +3,7 @@
 // Go's (GET …/files sends them, internal/files); these only say so before anything is sent.
 import { formatDateTime } from "@/lib/format";
 import { locale } from "@/lib/config";
+import { api } from "@/lib/api";
 
 export type FileType = { label: string; contentType: string; extensions: string[] };
 
@@ -17,10 +18,14 @@ export type FileRow = {
   uploadedByName: string | null;
   /** S51: the patient's own upload. */
   uploadedByPatient: boolean;
+  /** S52: who added the patient's upload on their behalf (Fill in for the patient), if anyone. */
+  enteredByName: string | null;
   visibilityChangedAt: string | null;
   visibilityChangedByName: string | null;
   removedAt: string | null;
   removedByName: string | null;
+  /** S52: the patient took it out of their HQ answer. */
+  removedByPatient: boolean;
   removedReason: string | null;
 };
 
@@ -69,13 +74,22 @@ export const visibilityLabel = (v: FileRow["visibility"]) => (v === "shared" ? "
 export const fileLabel = (f: Pick<FileRow, "visibility" | "uploadedByPatient">) =>
   f.uploadedByPatient ? "Uploaded by the patient" : visibilityLabel(f.visibility);
 
-/** "1.2 MB · Added by Cara Clinician on …", or "… · Uploaded by the patient on …" (S51). */
-export const addedLine = (f: FileRow) =>
-  `${sizeText(f.size)} · ${f.uploadedByPatient ? "Uploaded by the patient" : `Added by ${f.uploadedByName ?? "staff"}`} on ${formatDateTime(f.createdAt)}`;
+/**
+ * "1.2 MB · Added by Cara Clinician on …", or "… · Uploaded by the patient on …" (S51), or "… ·
+ * Uploaded by the patient (entered by Cara Clinician) on …" from Fill in for the patient (S52).
+ */
+export const addedLine = (f: Pick<FileRow, "size" | "uploadedByPatient" | "uploadedByName" | "enteredByName" | "createdAt">) => {
+  const who = f.uploadedByPatient
+    ? `Uploaded by the patient${f.enteredByName ? ` (entered by ${f.enteredByName})` : ""}`
+    : `Added by ${f.uploadedByName ?? "staff"}`;
+  return `${sizeText(f.size)} · ${who} on ${formatDateTime(f.createdAt)}`;
+};
 
-/** "Removed by … on …: why", or "" while it stands. */
-export const removedLine = (f: FileRow) =>
-  f.removedAt ? `Removed by ${f.removedByName ?? "staff"} on ${formatDateTime(f.removedAt)}: ${f.removedReason ?? ""}` : "";
+/** "Removed by … on …: why" (S52: "Removed by the patient …", from their answer), or "" while it stands. */
+export const removedLine = (f: Pick<FileRow, "removedAt" | "removedByName" | "removedByPatient" | "removedReason">) =>
+  f.removedAt
+    ? `Removed by ${f.removedByPatient ? "the patient" : (f.removedByName ?? "staff")} on ${formatDateTime(f.removedAt)}: ${f.removedReason ?? ""}`
+    : "";
 
 /** The upload form's body: the signed fields first, the file last (S3 ignores anything after it). */
 export function uploadBody(fields: Record<string, string>, file: Blob): FormData {
@@ -124,3 +138,7 @@ export function startDownload(url: string, onError: () => void) {
 
 /** What the Files card says when storage refused a download link. */
 export const DOWNLOAD_FAILED = "The file couldn't be downloaded. Try again.";
+
+/** A short-lived download link for one of the episode's files (S50's route; S52: from a file question's answer). */
+export const fileLink = async (episodePath: string, fileId: string) =>
+  (await api<{ url: string }>(`${episodePath}/files/${fileId}/download`)).url;

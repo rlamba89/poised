@@ -254,3 +254,11 @@ input[type="number"]::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
+
+/* The HQ's file question (S52, FileQuestion.tsx). SurveyJS's question container is white-space:
+   nowrap, which cut off the refusal, the hint and a long file name at phone width (test report 1,
+   F1): its own words wrap. Buttons keep their own nowrap. */
+.sj-file-question {
+  white-space: normal;
+  min-width: 0;
+}

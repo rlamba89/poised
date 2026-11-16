@@ -18,8 +18,8 @@ const view: FilesView = {
 
 const row = (over: Partial<FileRow> = {}): FileRow => ({
   id: "f1", name: "ECG.pdf", contentType: "application/pdf", size: 1_200_000, visibility: "hospital",
-  createdAt: "2026-11-15T10:00:00Z", uploadedByName: "Cara Clinician", uploadedByPatient: false,
-  visibilityChangedAt: null, visibilityChangedByName: null, removedAt: null, removedByName: null, removedReason: null, ...over,
+  createdAt: "2026-11-15T10:00:00Z", uploadedByName: "Cara Clinician", uploadedByPatient: false, enteredByName: null,
+  visibilityChangedAt: null, visibilityChangedByName: null, removedAt: null, removedByName: null, removedByPatient: false, removedReason: null, ...over,
 });
 
 afterEach(() => resetConfigForTests());
@@ -57,11 +57,17 @@ describe("the list's lines", () => {
     expect(addedLine(row())).toBe(`1.2 MB · Added by Cara Clinician on ${formatDateTime("2026-11-15T10:00:00Z")}`);
     // S51 (FIL-05): the patient's own upload.
     expect(addedLine(row({ uploadedByName: null, uploadedByPatient: true }))).toBe(`1.2 MB · Uploaded by the patient on ${formatDateTime("2026-11-15T10:00:00Z")}`);
+    // S52: added on the patient's behalf (Fill in for the patient's file question).
+    expect(addedLine(row({ uploadedByName: null, uploadedByPatient: true, enteredByName: "Cara Clinician" })))
+      .toBe(`1.2 MB · Uploaded by the patient (entered by Cara Clinician) on ${formatDateTime("2026-11-15T10:00:00Z")}`);
   });
   it("says who removed it, when and why", () => {
     expect(removedLine(row())).toBe("");
     expect(removedLine(row({ removedAt: "2026-11-15T11:00:00Z", removedByName: "Cara Clinician", removedReason: "Wrong patient" })))
       .toBe(`Removed by Cara Clinician on ${formatDateTime("2026-11-15T11:00:00Z")}: Wrong patient`);
+    // S52: taken out of the patient's HQ answer, by the patient.
+    expect(removedLine(row({ removedAt: "2026-11-15T11:00:00Z", removedByPatient: true, removedReason: "Taken out of the answer to “A photo”." })))
+      .toBe(`Removed by the patient on ${formatDateTime("2026-11-15T11:00:00Z")}: Taken out of the answer to “A photo”.`);
   });
   it("names the visibility", () => {
     expect(visibilityLabel("hospital")).toBe("Hospital only");

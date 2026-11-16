@@ -1,12 +1,14 @@
 // The POA Summary's content (plan-workflow.md Step 5), laid out as the incumbent's: one section per
 // Question Set shown, and in it, per page, one block per Clinical Summary with its disclosure notes
-// and clinical comments (S32), plus the Medication, Admissions and BMI answers as tables.
+// and clinical comments (S32), plus the Medication, Admissions and BMI answers as tables, and a file
+// question's files by name (S52).
 // The same function builds both tabs: the validated summary (clinician answers) and the
 // patient's original answers.
 import type { Question } from "survey-core";
 import { allElements, findElement, pagesOf, pageTitle, type ChapterJson } from "./doc";
 import { computeOutputs, isClinicianOnlyInTree } from "./outputs";
 import { bmiOf } from "./observations";
+import { fileItems } from "./files";
 import { registerClinicalProperties } from "./properties";
 import { prefilledAnswers, prefillMarks, type PrefillMark, type SetPrefill } from "./prefill";
 import { describeAnswer, hqSets, sameAnswer, shownSets, shownToPatient, type Answers } from "./respondent";
@@ -15,7 +17,7 @@ import { modelFor, type SamplePatient } from "./testcases";
 import type { Viewer } from "./viewer";
 
 export type PoaNote = { text: string; questionId: string; corrected: boolean };
-export type CaptureKind = "medication" | "admissions" | "bmi";
+export type CaptureKind = "medication" | "admissions" | "bmi" | "file";
 export type PoaCapture = { questionId: string; kind: CaptureKind; title: string; rows: Answers[] };
 /** An answer the clinician changed: what the patient said, and the final answer. */
 export type PoaChange = { questionId: string; title: string; patient: string; clinician: string };
@@ -38,7 +40,7 @@ export type PoaPage = {
  */
 export type PoaSet = { id: string; name: string; pages: PoaPage[]; prefill?: SetPrefill };
 
-const CAPTURES: CaptureKind[] = ["medication", "admissions", "bmi"];
+const CAPTURES: CaptureKind[] = ["medication", "admissions", "bmi", "file"]; // S52: a file question's files, by name
 
 type SetInput = { id: string; name: string; content: ChapterJson; audience?: string };
 
@@ -114,7 +116,11 @@ export function poaSummary(
     for (const q of model.getAllQuestions(true) as Question[]) {
       const kind = q.getType() as CaptureKind;
       if (!CAPTURES.includes(kind) || q.isEmpty()) continue;
-      const rows = (Array.isArray(q.value) ? q.value : [q.value]).filter((r: unknown) => r && typeof r === "object") as Answers[];
+      // A file question's rows are its files' ids and names (S52), never the file.
+      const rows = kind === "file"
+        ? (fileItems(q.value) as Answers[])
+        : ((Array.isArray(q.value) ? q.value : [q.value]).filter((r: unknown) => r && typeof r === "object") as Answers[]);
+      if (!rows.length) continue;
       pageOf(q.name)?.captures.push({ questionId: q.name, kind, title: q.title, rows });
     }
 

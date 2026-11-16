@@ -17,6 +17,7 @@ import {
   ageFrom, hqSuggestedAsa, poaSummary, prefillChoiceText, prefillSourceText, reportedBmi, startedFreshText, type PoaCapture, type PoaSet,
 } from "@poised/clinical";
 import { api } from "@/lib/api";
+import { FileDownload } from "@/features/fileQuestion/FileDownload";
 import { nationalIdLabel } from "@/lib/config";
 import { formatDate, formatDateTime, formatDay, formatOptionalDate } from "@/lib/format";
 import { StatusBadge } from "./EpisodeList";
@@ -25,6 +26,7 @@ import { useEpisode } from "./EpisodePage";
 import { GeneralNotes } from "./GeneralNotes";
 import { useObservations } from "./ObservationsPanel";
 import { FilesList, useFiles } from "./FilesPanel";
+import { fileLink } from "./files";
 import { hospitalBmiRow } from "./observations";
 import { poaLines, useAssessments } from "./assessments";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
@@ -188,7 +190,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
           <Accordion.Item key={s.id} value={s.id} data-testid={`poa-set-${s.name}`}>
             <Accordion.Control><Title order={4} c="blue.9">{s.name}</Title></Accordion.Control>
             <Accordion.Panel>
-              <SetSection set={s} byLine={byLine(validated, e, hq, s.id)} validated={validated} answerLink={answerLink(path, episodeId, s.id)} />
+              <SetSection set={s} byLine={byLine(validated, e, hq, s.id)} validated={validated} answerLink={answerLink(path, episodeId, s.id)} path={path} />
             </Accordion.Panel>
           </Accordion.Item>
         ))}
@@ -262,7 +264,7 @@ const answerLink = (path: string, episodeId: string, setId: string): AnswerLink 
     );
   };
 
-function SetSection({ set, byLine, validated, answerLink }: { set: PoaSet; byLine: string; validated: boolean; answerLink: AnswerLink }) {
+function SetSection({ set, byLine, validated, answerLink, path }: { set: PoaSet; byLine: string; validated: boolean; answerLink: AnswerLink; path: string }) {
   const choice = set.prefill && set.pages.some((p) => p.prefilled.length > 0) ? prefillChoiceText(set.prefill, formatDay) : "";
   // A set started fresh shows no pre-filled answer, so it says so, as Validate does (S28).
   const fresh = startedFreshText(set.prefill, formatDay);
@@ -296,7 +298,7 @@ function SetSection({ set, byLine, validated, answerLink }: { set: PoaSet; byLin
             <Stack key={c.questionId} gap={4} mb="sm">
               <Text fw={700} c="blue.9">{answerLink(c.questionId, "capture", c.title)}</Text>
               <Text size="xs" c="dimmed">{byLine}</Text>
-              <Capture capture={c} />
+              <Capture capture={c} path={path} />
             </Stack>
           ))}
           {p.prefilled.length > 0 && (
@@ -332,12 +334,13 @@ function SetSection({ set, byLine, validated, answerLink }: { set: PoaSet; byLin
 
 const changeText = (c?: { patient: string; clinician: string }) => (c ? `Patient answered “${c.patient}”, now “${c.clinician}”` : "");
 
-const COLUMNS: Record<Exclude<PoaCapture["kind"], "bmi">, [string, string][]> = {
+const COLUMNS: Record<Exclude<PoaCapture["kind"], "bmi" | "file">, [string, string][]> = {
   medication: [["name", "Name"], ["dosage", "Dosage"], ["frequency", "Frequency"]],
   admissions: [["hospital", "Hospital Name"], ["anaesthetic", "Anaesthetic Type"], ["reason", "Reason for Admission"], ["year", "Year"]],
 };
 
-function Capture({ capture }: { capture: PoaCapture }) {
+function Capture({ capture, path }: { capture: PoaCapture; path: string }) {
+  if (capture.kind === "file") return <FileCapture capture={capture} path={path} />;
   if (capture.kind === "bmi") {
     const r = capture.rows[0] ?? {};
     return (
@@ -360,6 +363,27 @@ function Capture({ capture }: { capture: PoaCapture }) {
         ))}
       </Table.Tbody>
     </Table>
+  );
+}
+
+/**
+ * A file question's files (S52): each one's name with Download (an attachment, never shown inside our
+ * site), as the Files section's are.
+ */
+function FileCapture({ capture, path }: { capture: PoaCapture; path: string }) {
+  return (
+    <Stack gap={4}>
+      {capture.rows.map((r, i) => {
+        const id = typeof r.fileId === "string" ? r.fileId : "";
+        const name = String(r.name ?? "");
+        return (
+          <Group key={`${id}${i}`} gap="xs" align="flex-start" data-testid="poa-file-answer">
+            <Text size="sm">{name}</Text>
+            {id && <FileDownload name={name} size="compact-xs" link={() => fileLink(path, id)} />}
+          </Group>
+        );
+      })}
+    </Stack>
   );
 }
 

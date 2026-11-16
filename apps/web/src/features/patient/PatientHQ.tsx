@@ -40,6 +40,7 @@ import { Model } from "survey-core";
 import { Survey } from "survey-react-ui";
 import "@/features/video/VideoQuestion"; // draws Video elements (S34)
 import "@/features/information/InformationQuestion"; // draws Information, cleaned (S35)
+import "@/features/fileQuestion/FileQuestion"; // draws the file question: uploads into the episode's files (S52)
 import "survey-core/survey-core.css";
 import {
   answerSaver, clearedAnswers, estimatedMinutes, loadForPatient, hqSets, estimateText, isSetReadyToSend, modelFor, registerClinicalProperties, sameAnswer, type Answers, type AnswerSaver, type Earlier,
@@ -52,6 +53,8 @@ import { WholeBadge } from "@/lib/WholeBadge";
 import { lostWork, type Lost } from "./signedOut";
 import { showUnits } from "@/features/preview/units";
 import { formatDay } from "@/lib/format";
+import { postUpload, uploadBody } from "@/features/episodes/files";
+import { setFileHandler, type FileRules, type FileUploads } from "@/features/fileQuestion/handlers";
 import {
   awaitsCheck, cardText, errorBannerShown, firstUnfilled, focusQuestion, offersStartFresh, showPrefillMarkers, shownPrefilled, type PrefillChoice, type SetPrefill,
 } from "./prefill";
@@ -78,6 +81,8 @@ type HQ = {
   revisions: Record<string, number>;
   /** The sets Go pre-filled, and where each answer came from (S25). */
   prefill?: Record<string, SetPrefill>;
+  /** The file question's rules (S52): Go's types and limit, and whether the hospital takes files. */
+  files?: FileRules;
 };
 
 const SAVE_DELAY_MS = 600;
@@ -170,6 +175,25 @@ export default function PatientHQ({ path, onBehalf }: Props) {
   }, [load]);
 
   const vars = useMemo<SamplePatient | null>(() => (hq ? { name: hq.patient.name, age: hq.patient.age, sex: hq.patient.sex } : null), [hq]);
+  // The file question's uploads (S52): into the episode's files as the patient's own upload, through
+  // the patient's file routes (S51), or staff's on their behalf (…/patient-form/files). The answer
+  // gets the file's id and the name Go gave it.
+  const uploads = useMemo<FileUploads | undefined>(() => {
+    if (!hq?.files) return undefined;
+    return {
+      kind: "upload", hospital: hq.hospital, rules: hq.files,
+      upload: async (file, contentType, onProgress) => {
+        const meta = { name: file.name, contentType, size: file.size };
+        const signed = await api<{ key: string; name: string; url: string; fields: Record<string, string> }>(`${path}/files/upload-url`, {
+          method: "POST", body: JSON.stringify(meta),
+        }).catch(endedBy());
+        await postUpload(signed.url, uploadBody(signed.fields, file), onProgress);
+        const { id } = await api<{ id: string }>(`${path}/files`, { method: "POST", body: JSON.stringify({ ...meta, key: signed.key }) })
+          .catch(endedBy());
+        return { fileId: id, name: signed.name };
+      },
+    };
+  }, [hq, path, endedBy]);
   // The earlier sets' answers each set gets (S38), worked out again only when the saved answers change:
   // not on each keystroke (verification 1).
   const earlierCache = useRef<{ key: string; value: { shown: QuestionSet[]; earlier: Map<string, Earlier> } } | null>(null);
@@ -359,6 +383,7 @@ export default function PatientHQ({ path, onBehalf }: Props) {
             earlier={earlier.get(open.id)}
             prefill={prefillOf(open.id)}
             whose={onBehalf ? hq.patient.firstName : undefined}
+            uploads={uploads}
             onChoose={(choice) => choose(open.id, choice)}
             onNextSet={() => openNext(open.id)}
             onChange={(data) => setDraft(open.id, data)}
@@ -507,6 +532,8 @@ type SetFormProps = {
   prefill?: SetPrefill;
   /** The patient's first name when staff fill it in for them, for the card and the markers. */
   whose?: string;
+  /** The file question's uploads (S52). */
+  uploads?: FileUploads;
   /** Records the opening card's button; false if it couldn't be (the page shows why). */
   onChoose: (choice: PrefillChoice) => Promise<boolean>;
   /** Opens the next set shown (or the list): "Everything is still correct" with nothing left here. */
@@ -514,7 +541,7 @@ type SetFormProps = {
 };
 
 /** One Question Set in the patient view. Answers save shortly after each change. */
-function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflict, onError, onClose, flushRef, prefill, whose, onChoose, onNextSet }: SetFormProps) {
+function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflict, onError, onClose, flushRef, prefill, whose, uploads, onChoose, onNextSet }: SetFormProps) {
   // "Not saved" while what's on screen differs from what the server has (e.g. after a failed save).
   const [status, setStatus] = useState<"saving" | "saved" | "unsaved">(() => (sameAnswer(data, saver.confirmed ?? {}) ? "saved" : "unsaved"));
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -532,6 +559,7 @@ function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflic
     // A text answer counts as it's typed, not only when its box loses the focus, so "save now"
     // (Sign out, leaving the on-behalf form) always has it (S14 verification 2).
     m.textUpdateMode = "onTyping";
+    if (uploads) setFileHandler(m, uploads); // S52: the file question uploads into the episode's files
     // Loading clears nothing (verification 1, F1); an answer a condition hides later is cleared,
     // after a choice at once, after typing at the next save (persist; verification 2, F3).
     const clears = loadForPatient(m, data);
@@ -633,12 +661,14 @@ function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflic
   }, [flushRef, model, persist]);
 
   useEffect(() => {
-    const changed = () => {
+    const changed = (_: unknown, options: { question?: { getType(): string } }) => {
       latest.current = model.data;
       onChange(model.data);
       clearTimeout(timer.current);
       pending.current = true;
-      timer.current = setTimeout(save, SAVE_DELAY_MS);
+      // A file answer saves at once (S52): its file is in the episode's files already, so the answer
+      // naming it is saved before it can be taken out again (Go then marks a file taken out removed).
+      timer.current = setTimeout(save, options?.question?.getType() === "file" ? 0 : SAVE_DELAY_MS);
     };
     const completed = async () => {
       latest.current = model.data;

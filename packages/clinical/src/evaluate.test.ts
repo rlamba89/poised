@@ -78,6 +78,17 @@ describe("evaluate: what the server works out when an HQ is sent (S41)", () => {
     expect(r.sent).not.toHaveProperty(NURSE); // a clinician's set isn't the patient's to send
   });
 
+  it("keeps a file question's answer as it is: its files' ids and names, read by no score (S52)", () => {
+    const sets: EvaluateInput["sets"] = [{ id: "s", name: "S", audience: "patient", content: { pages: [{ name: "p", elements: [
+      { type: "file", name: "q_photo", title: "A photo", isRequired: true, showPreview: false },
+    ] }] } }];
+    const answers = { s: { q_photo: [{ fileId: "3f1c2a4e-1b2c-4d5e-8f90-123456789abc", name: "IMG_2041.jpg" }] } };
+    const r = evaluate({ sets, answers, patient: { age: 50, sex: "female" }, rules: null } as unknown as EvaluateInput, "test");
+    expect(r.sent).toEqual(answers);
+    expect(r.patientSets).toEqual([{ id: "s", complete: true }]);
+    expect(r.sets[0].scores).toEqual([]);
+  });
+
   it("works the result out from what was sent: a hidden question's disclosure, flag and points don't count (S44a)", () => {
     const sets: EvaluateInput["sets"] = [{ id: "s", name: "S", audience: "patient", content: { pages: [{ name: "p", elements: [
       { type: "radiogroup", name: "q_snore", title: "Do you snore?", choices: [{ value: "o_y", text: "Yes" }, { value: "o_n", text: "No" }] },

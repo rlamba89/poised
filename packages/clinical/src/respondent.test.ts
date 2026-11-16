@@ -86,6 +86,14 @@ describe("corrections", () => {
     expect(describeAnswer(m.getQuestionByName("q_s"), undefined)).toBe("no answer");
     expect(describeAnswer(m.getQuestionByName("q_meds"), [{ name: "Omeprazole", dose: "20mg" }, { name: "Paracetamol" }])).toBe("Omeprazole 20mg; Paracetamol");
   });
+
+  it("describes a file answer by its files' names, never its id or content (S52)", () => {
+    const m = new Model({ elements: [{ type: "file", name: "q_f", storeDataAsText: false }] });
+    const q = m.getQuestionByName("q_f");
+    expect(describeAnswer(q, [{ fileId: "3f1c2a4e-1b2c-4d5e-8f90-123456789abc", name: "IMG_2041.jpg" }, { name: "Letter.pdf" }])).toBe("IMG_2041.jpg, Letter.pdf");
+    expect(describeAnswer(q, [{ name: "Old.jpg", type: "image/jpeg", content: "data:image/jpeg;base64,AAAA" }])).toBe("Old.jpg");
+    expect(describeAnswer(q, [])).toBe("no answer");
+  });
 });
 
 // S44c (Rahul, 28 Oct): what the patient's form showed for the answers they sent, so a question it

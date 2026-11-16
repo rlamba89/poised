@@ -58,6 +58,18 @@ describe("poaSummary", () => {
     expect(poa[1].pages[0].blocks).toMatchObject([{ title: "Angina follow-up Summary", notes: [{ text: "Stable angina" }] }]); // no summary: the page's own block
   });
 
+  it("lists a file question's files by name, with their ids for Download, never the file (S52)", () => {
+    const docs: ChapterJson = { pages: [{ name: "p_docs", title: "Documents", elements: [
+      { type: "file", name: "q_photo", title: "A photo of your wound", showPreview: false },
+      { type: "file", name: "q_none", title: "Anything else", showPreview: false },
+    ] }] };
+    const answers = { d: { q_photo: [{ fileId: "f1", name: "IMG_2041.jpg" }, { name: "Old.jpg", type: "image/jpeg", content: "data:,AAAA" }], q_none: [] } };
+    const poa = poaSummary([{ id: "d", name: "Documents", content: docs }], answers, "patient", jo);
+    expect(poa[0].pages[0].captures).toEqual([{
+      questionId: "q_photo", kind: "file", title: "A photo of your wound", rows: [{ fileId: "f1", name: "IMG_2041.jpg" }, { name: "Old.jpg" }],
+    }]);
+  });
+
   // S44c (Rahul, 28 Oct): a question the patient's form didn't show when they sent (its set hidden,
   // or a condition hiding it there) has no "Patient answered" line: the clinician answers it.
   it("a question the patient never saw isn't a change from their answer", () => {

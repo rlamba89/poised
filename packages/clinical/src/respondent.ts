@@ -3,6 +3,7 @@
 import { settings, type Question, type SurveyModel } from "survey-core";
 import { asaRank, suggestAsa, type SuggestedAsa } from "./asa";
 import { namesIn, referencesIn, SUGGESTED_ASA, type ChapterJson } from "./doc";
+import { fileAnswerText, FILE_TYPE } from "./files";
 import { computeOutputs, formatAnswer, isChoiceQuestion, type ProducedOutput, type ScoreResult } from "./outputs";
 import { registerClinicalProperties } from "./properties";
 import { chapterConditionOf, combineChapters, isChapterShown } from "./questionSets";
@@ -381,6 +382,7 @@ export function sameAnswer(a: unknown, b: unknown): boolean {
 /** An answer in words, for "Patient answered: …". Lists such as medications are one row each. */
 export function describeAnswer(q: Question, value: unknown): string {
   if (isEmpty(value)) return "no answer";
+  if (q.getType() === FILE_TYPE) return fileAnswerText(value) || "no answer"; // S52: the names, never the file
   if (!isChoiceQuestion(q) && typeof value === "object") {
     const rows = Array.isArray(value) ? value : [value];
     return rows.map((r) => (typeof r === "object" && r ? Object.values(r).filter((x) => !isEmpty(x)).join(" ") : String(r))).join("; ");

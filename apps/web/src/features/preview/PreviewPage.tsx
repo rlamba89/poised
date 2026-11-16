@@ -11,6 +11,7 @@ import { Model } from "survey-core";
 import { Survey } from "survey-react-ui";
 import "@/features/video/VideoQuestion"; // draws Video elements (S34)
 import "@/features/information/InformationQuestion"; // draws Information, cleaned (S35)
+import "@/features/fileQuestion/FileQuestion"; // draws the file question: names, never the file (S52)
 import "survey-core/survey-core.css";
 import {
   applyEarlier, firedWords, chapterConditionOf, combineChapters, computeOutputs, earlierKeysUsed, forPatient, givenEarlier, showBands, localesIn, refreshClinicalSummaries, registerClinicalProperties,

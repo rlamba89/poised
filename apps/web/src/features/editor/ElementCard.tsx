@@ -8,7 +8,7 @@ import {
   IconFolderMinus, IconFolderPlus, IconLock, IconPlayerPlay, IconPlus, IconRefresh, IconRepeat, IconSignature, IconTrash, IconUpload,
 } from "@tabler/icons-react";
 import {
-  bandsOf, calcFormOf, canAskFresh, checkVideo, formatLength, providerName, choiceDisplayOf, keyPlace, copyElement, countDisclosures, dateSettingsOf, describeLogic, enableIfToReadOnly,
+  FILE_RULES_TEXT, bandsOf, calcFormOf, canAskFresh, checkVideo, formatLength, providerName, choiceDisplayOf, keyPlace, copyElement, countDisclosures, dateSettingsOf, describeLogic, enableIfToReadOnly,
   findElement, groupsToMoveInto, hasQuestionOutputs, isLocked, kindOf, moveElement, moveElementTo, moveOutOfGroup, numberSettingsOf, optionsOf, pageTitle, pagesOf, informationPreview,
   readyScoreAround, readyScoreOf, repeatSettingsOf, summariesIn, textFormatOf, textOf, updateElement, DATE_FORMATS, TEXT_FORMATS, type ChoiceJson, type ElementJson, type Part,
   type ChapterJson, type Target,
@@ -587,8 +587,8 @@ function Body({ el }: { el: ElementJson }) {
           <IconUpload size={18} />
           <Text size="sm">Drag a file here or choose one</Text>
           <Text size="xs" c="dimmed">
-            {el.acceptedTypes === "image/*" ? "Images" : el.acceptedTypes === "application/pdf" ? "PDFs" : el.acceptedTypes ? "Images and PDFs" : "Any file"}
-            {el.maxSize ? `, up to ${Math.round(Number(el.maxSize) / 1048576)} MB` : ""}
+            {/* S52: Go's list and limit, whatever an older question's own settings said. */}
+            {FILE_RULES_TEXT}
             {el.allowMultiple ? ", several files" : ""}
           </Text>
         </div>
