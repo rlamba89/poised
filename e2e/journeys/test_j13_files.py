@@ -18,6 +18,14 @@ The patient's side (S51), the second test:
     is sent; a photo from the camera is sent, and listed as theirs.
   - Cara sees the photo marked "Uploaded by the patient" on the episode (it can't be unshared) and on
     the POA Summary. She stops sharing the leaflet: after a reload the patient sees only their photo.
+
+The HQ's file question (S52), the third test:
+  - The patient, on a phone, answers "A photo of your wound": a .exe and a 26 MB file are refused in
+    plain words; a camera photo uploads at once and shows by name only (no picture); they remove it
+    (it's marked removed, with no General notes line: S52 answers 2), add another, and send.
+  - Cara sees the photo in the episode's files, "Uploaded by the patient", and the removed one
+    "Removed by the patient". Validate shows the set's file by name with Download, never the picture,
+    and the download is the patient's bytes; the POA Summary shows it with Download too.
 """
 
 import secrets
@@ -25,7 +33,7 @@ from pathlib import Path
 
 from playwright.sync_api import BrowserContext, Page, expect
 
-from support import captured, invite_path, sign_in, unique
+from support import captured, choose, invite_path, sign_in, unique
 
 # A tiny made-up PDF and PNG: real signatures, no real content.
 PDF = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"
@@ -243,3 +251,97 @@ def test_the_patient_sees_shared_files_and_sends_a_photo(page: Page, phone: Brow
     card.get_by_role("button", name="Files").click()
     expect(listed).to_have_count(1)
     expect(listed.first).to_contain_text("IMG_2041.jpg")
+
+
+# Every box inside, on the phone: nothing cut off or wider than its box (S52 test report 1, F1: SurveyJS's
+# question container is `white-space: nowrap`, which clipped the refusal, the hint and a long name).
+FITS = """el => [el, ...el.querySelectorAll('*')].filter(n => n.clientWidth > 0)
+    .every(n => n.scrollWidth <= n.clientWidth + 1)"""
+
+LONG_NAME = "A very long photo name from my phone camera roll taken last tuesday evening 2026.jpg"
+
+
+def test_the_patient_answers_a_file_question_and_the_clinician_downloads_it(page: Page, phone: BrowserContext, as_user, tmp_path: Path):
+    hq = as_user("Alex Author").published_hq("file-hq.json", f"E2E J13 file question {unique()}")
+    episode = as_user("Cara Clinician").episode(hq, f"J13q {unique()}")
+
+    # The patient opens their invite on the phone: their HQ.
+    year, month, day = episode["dob"].split("-")
+    patient = phone.new_page()
+    patient.goto(invite_path(episode["email"]))
+    patient.get_by_role("button", name="Continue").click()
+    patient.get_by_label("Day").fill(str(int(day)))
+    patient.get_by_label("Month").fill(str(int(month)))
+    patient.get_by_label("Year").fill(year)
+    patient.get_by_role("button", name="Continue").click()
+    patient.get_by_test_id("set-Your wound").get_by_role("button", name="Start").click()
+    choose(patient, "Do you have a wound that hasn't healed?", "Yes")
+    question = patient.get_by_test_id("file-question-q_photo")
+    hint = question.get_by_text("The file goes to Hospital A1 as soon as it's added")
+    expect(hint).to_be_visible()
+    assert hint.evaluate(FITS), "the hint line is cut off"
+
+    # Refused before anything is sent, in plain words.
+    question.get_by_test_id("file-question-choose").set_input_files(write(tmp_path, "setup.exe", b"MZ made-up program"))
+    expect(question.get_by_test_id("file-question-error")).to_have_text(
+        "setup.exe can't be sent: only PDF, JPG, PNG, HEIC, DOC or DOCX files can be added.")
+    assert question.get_by_test_id("file-question-error").evaluate(FITS), "the refusal is cut off"
+    question.get_by_test_id("file-question-choose").set_input_files(write(tmp_path, "Big scan.pdf", b"%PDF-" + bytes(26_000_000)))
+    expect(question.get_by_test_id("file-question-error")).to_contain_text("Big scan.pdf can't be sent: the file is larger than 25 MB")
+
+    # A camera photo uploads at once: shown by its name, never as a picture.
+    # A long name wraps beside Remove, never over it.
+    question.get_by_test_id("file-question-photo").set_input_files(write(tmp_path, LONG_NAME, JPG))
+    expect(question.get_by_test_id("file-answer")).to_have_text(f"{LONG_NAME}Remove")
+    line = question.get_by_test_id("file-answer")
+    assert line.evaluate(FITS), "the long name is cut off"
+    name_box = line.get_by_text(LONG_NAME).bounding_box()
+    remove_box = line.get_by_role("button", name=f"Remove {LONG_NAME}").bounding_box()
+    assert name_box["x"] + name_box["width"] <= remove_box["x"] + 1, "the long name runs over Remove"
+    expect(question.locator("img")).to_have_count(0)
+    expect(patient.get_by_test_id("patient-save-status")).to_have_text("Saved")
+    # The wrong photo: removed, after asking.
+    question.get_by_role("button", name=f"Remove {LONG_NAME}").click()
+    question.get_by_test_id("file-answer-remove").get_by_role("button", name="Yes, remove it").click()
+    expect(question.get_by_test_id("file-answer")).to_have_count(0)
+    expect(patient.get_by_test_id("patient-save-status")).to_have_text("Saved")
+    question.get_by_test_id("file-question-photo").set_input_files(write(tmp_path, "IMG_2042.jpg", JPG + b" the right one"))
+    expect(question.get_by_test_id("file-answer")).to_contain_text("IMG_2042.jpg")
+    assert patient.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "the form scrolls sideways"
+    patient.get_by_role("button", name="Finish this section").click()
+    patient.get_by_role("button", name="Send my answers").click()
+    patient.get_by_role("dialog", name="Send your answers?").get_by_role("button", name="Send my answers").click()
+    expect(patient.get_by_role("heading", name="Thank you, Sam")).to_be_visible()
+
+    # Cara: the photo is in the episode's files as the patient's; the removed one says so.
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes/{episode['id']}")
+    expect(entry(page, "IMG_2042.jpg")).to_contain_text("Uploaded by the patient")
+    removed = entry(page, LONG_NAME)
+    expect(removed).to_have_attribute("data-removed", "true")
+    expect(removed.get_by_test_id("file-removed")).to_contain_text("Removed by the patient on")
+    expect(removed).to_contain_text("Taken out of the answer to “A photo of your wound”.")
+    # The patient may change their mind until they send: their take-out adds no General notes line (S52 answers 2).
+    expect(page.get_by_text("File added by the patient: IMG_2042.jpg", exact=True)).to_be_visible()
+    expect(page.get_by_text("File removed: A very long photo")).to_have_count(0)
+
+    # Validate: the file by name with Download, never the picture; the download is the patient's bytes.
+    page.get_by_role("row", name="Your wound").get_by_role("link", name="Validate").click()
+    answer = page.get_by_test_id("file-question-q_photo")
+    expect(answer.get_by_test_id("file-answer")).to_contain_text("IMG_2042.jpg")
+    expect(answer.locator("img")).to_have_count(0)
+    expect(answer.get_by_role("button", name="Remove IMG_2042.jpg")).to_have_count(0)
+    with page.expect_download() as download:
+        answer.get_by_role("button", name="Download IMG_2042.jpg").click()
+    assert download.value.suggested_filename == "IMG_2042.jpg"
+    assert Path(download.value.path()).read_bytes() == JPG + b" the right one"
+    page.get_by_role("button", name="Validate").click()
+
+    # The POA Summary shows it by name with Download.
+    page.get_by_role("link", name="POA Summary").click()
+    listed = page.get_by_test_id("poa-file-answer")
+    expect(listed).to_have_count(1)
+    expect(listed).to_contain_text("IMG_2042.jpg")
+    with page.expect_download() as download:
+        listed.get_by_role("button", name="Download IMG_2042.jpg").click()
+    assert download.value.suggested_filename == "IMG_2042.jpg"

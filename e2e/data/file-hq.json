@@ -1,0 +1,39 @@
+{
+  "description": "One Question Set with the HQ's file question (S52).",
+  "chapters": [
+    {
+      "name": "Your wound",
+      "audience": "patient",
+      "content": {
+        "pages": [
+          {
+            "name": "p_wound",
+            "title": "Your wound",
+            "elements": [
+              {
+                "type": "radiogroup",
+                "name": "q_wound",
+                "title": "Do you have a wound that hasn't healed?",
+                "isRequired": true,
+                "choices": [
+                  { "value": "o_yes", "text": "Yes" },
+                  { "value": "o_no", "text": "No" }
+                ]
+              },
+              {
+                "type": "file",
+                "name": "q_photo",
+                "title": "A photo of your wound",
+                "isRequired": true,
+                "visibleIf": "{q_wound} = 'o_yes'",
+                "storeDataAsText": false,
+                "showPreview": false,
+                "waitForUpload": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
