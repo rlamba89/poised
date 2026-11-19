@@ -30,6 +30,13 @@ One environment, e.g. `uk-qa`, is:
   - staff-api's permission to invite (`AdminCreateUser` on this pool only).
   - QA's pool is deleted with the stack; a real stage's is kept and has deletion protection.
 
+- **`FilesStack`** (`poised-<env>-files`, S53), deployed after WebStack because its CORS rule names the web address:
+  - **the files bucket** `poised-<env>-files-<account>` (its name from `countries.py`; bucket names are global, hence the account): all public access blocked, S3-managed encryption, TLS only (its bucket policy only refuses plain http), no ACLs;
+  - **CORS:** a POST (the upload form) and a GET from the web address only. CORS only stops another site *reading* S3's answer; a form post from elsewhere may still be stored at its `uploads/` key (no preflight), where it's never recorded and expires. The signed form (key, type, size, 15 minutes) is the real control;
+  - **one lifecycle rule:** objects under `uploads/` (an upload form's staging key, never recorded: the tab closed) expire after 1 day. A recorded file is never expired: retention is C10's;
+  - **only staff-api and patient-api may use it:** put, get and delete its objects, and list it (only so a missing object is a 404, not a 403). The jobs Lambda gets its name (Go's strict config needs it) but no right to it; the evaluate Lambda neither;
+  - QA's bucket is deleted with the stack, **once emptied** (`aws s3 rm s3://poised-<env>-files-<account> --recursive --profile <profile>`; there's no auto-delete function, which would be one more thing allowed to delete files). A real stage's is kept.
+
 The pipeline is one more stack, **`PipelineStack`** (`poised-pipeline`, in the account and region named by `PIPELINE` in `countries.py`): the CodePipeline `poised`, its GitHub connection `poised-github`, and two S3 buckets (the pipeline's artifacts, and the journeys' results), all deleted with the stack.
 
 Nothing in the stacks names a region, domain or country default: those live only in `countries.py` (A-20), and `tests/` fails if a made-up second country's templates contain anything of the UK's.
@@ -39,7 +46,7 @@ Nothing in the stacks names a region, domain or country default: those live only
 | `countries.py` | Every environment: account, region, web address, time zone, locale, phone country, patient ID scheme, budget. (No dev login: on AWS staff always sign in with Cognito, S12.) Also `PIPELINE`: where the pipeline runs, and the repo and branch it follows. **The only place these are written.** |
 | `app.py` | The CDK app: the pipeline stack, which holds one `PoisedStage` (ApiStack + WebStack) per entry. |
 | `pipeline_stack.py` | The pipeline and its steps. |
-| `stage.py`, `messaging_stack.py`, `api_stack.py`, `web_stack.py`, `auth_stack.py`, `budget.py` | An environment's stacks. `sms_countries.py`: every SMS country code, for the protect configuration. |
+| `stage.py`, `messaging_stack.py`, `api_stack.py`, `web_stack.py`, `auth_stack.py`, `files_stack.py`, `budget.py` | An environment's stacks. `sms_countries.py`: every SMS country code, for the protect configuration. |
 | `tests/` | pytest + `aws_cdk.assertions`; no AWS account needed. `make test` runs them (so the pipeline does too). |
 | `scripts/` | What the `make` targets and the pipeline's steps run. Each checks first that the AWS credentials are for the entry's account. |
 
@@ -188,7 +195,7 @@ A new country is **one entry in `countries.py` plus the steps below, never a cod
    - **The journeys' test data is the UK's** (a UK mobile, dates shown as "17 May 1980"), so in another country the journeys that use them (J3, J7, J8 and the patient-records journey) fail at those lines until they're written to read the country from `GET /api/config` (pending.md). Until then, run the others there, or give `E2E_ARGS` a `-k` filter.
 6. Its web address is the new `poised-xx-qa-web` stack's `AppUrl`.
 
-**Removing a country:** delete its entry and push (the pipeline stops deploying it), then `make destroy-stacks ENV=xx-qa PROFILE=<profile>` from a checkout that still has the entry. In the region, delete the SSM parameters (`/sj/<stage>/database-url`, `/sj/<stage>/email-from`, `/sj/<stage>/test-users` and `/sj/<stage>/messaging-test-recipients` on QA, `/sj/alert-email`), the SMS sandbox's verified destination numbers and any SES identities `make test-recipients` made, the `poised-pipeline-support-<region>` stack if there is one, and, if nothing else of Poised is there, the `poised-cdk-toolkit` stack and its retained `cdk-poised-assets-<account>-<region>` bucket (empty every version first).
+**Removing a country:** delete its entry and push (the pipeline stops deploying it), then empty its files bucket (FilesStack above) and run `make destroy-stacks ENV=xx-qa PROFILE=<profile>` from a checkout that still has the entry. In the region, delete the SSM parameters (`/sj/<stage>/database-url`, `/sj/<stage>/email-from`, `/sj/<stage>/test-users` and `/sj/<stage>/messaging-test-recipients` on QA, `/sj/alert-email`), the SMS sandbox's verified destination numbers and any SES identities `make test-recipients` made, the `poised-pipeline-support-<region>` stack if there is one, and, if nothing else of Poised is there, the `poised-cdk-toolkit` stack and its retained `cdk-poised-assets-<account>-<region>` bucket (empty every version first).
 
 **Proof, 14 Oct 2026 (S07):** a throwaway `us-qa` in `us-east-1` (America/New_York, en-US, US) took **about 10 minutes** from the new entry to J1–J5 passing: `make aws-setup` 1.5 minutes, `make deploy-qa` 5.5 minutes (stacks 72 s, migrations + seed 10 s, web upload), the journeys 2 minutes. It was then destroyed in about 5 minutes (the two stacks in about 1 minute; then the SSM parameters, the region's CDK bootstrap and its bucket, and the database). Details in [S07's build notes](../docs/sessions/S07-pipeline/build-notes.md).
 
@@ -196,7 +203,7 @@ A new country is **one entry in `countries.py` plus the steps below, never a cod
 
 Nothing but the steps above is needed, so everything can be deleted and re-created at any time.
 
-1. **In the old account** (while `countries.py` still names it): `make destroy-pipeline PROFILE=<old profile>` (the pipeline, its connection and its buckets), then `make destroy-stacks PROFILE=<old profile>` for each environment. This deletes the Lambdas, the HTTP API, the Amplify app, the token secret (everyone is signed out), QA's staff user pool (the new account's pipeline makes new test users; a person's account in the database is tied to the new pool by their email at their next sign-in) and the budget. The Neon database isn't in AWS and is kept.
+1. **In the old account** (while `countries.py` still names it): `make destroy-pipeline PROFILE=<old profile>` (the pipeline, its connection and its buckets), then empty each QA files bucket and run `make destroy-stacks PROFILE=<old profile>` for each environment. This deletes the Lambdas, the files bucket (S53: a real stage's is kept, so copy its files to the new account's first), the HTTP API, the Amplify app, the token secret (everyone is signed out), QA's staff user pool (the new account's pipeline makes new test users; a person's account in the database is tied to the new pool by their email at their next sign-in) and the budget. The Neon database isn't in AWS and is kept.
 2. Optionally tidy the old account: `aws ssm delete-parameter --name /sj/qa/database-url`, the same for `/sj/alert-email`, `/sj/qa/email-from` and `/sj/qa/messaging-test-recipients`, `make test-recipients-off`'s verified mobiles (End User Messaging SMS → Verified destination numbers) and SES identities it made, and delete the `poised-cdk-toolkit` stack (empty its `cdk-poised-assets-…` bucket first).
 3. In `countries.py`, change the entry's `account`, and `PIPELINE.account`.
 4. **In the new account:** `make aws-setup …` (with `NEON_DATABASE_URL`, `ALERT_EMAIL` and `EMAIL_FROM`), then `make deploy-pipeline …`, approve the GitHub connection (manual step 2), push, and click the two confirmation emails (manual step 3). For real texts and emails on QA, `make test-recipients …` again (the sandbox's verifications are per account).

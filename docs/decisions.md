@@ -33,6 +33,20 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 18 Nov 2026: S53, the files bucket on AWS (builder, with Rahul; deployed to QA by hand; tested 19 Nov, test report 1 all passed, 14 of 14)
+
+([build notes](sessions/S53-files-bucket-aws/build-notes.md); [answers](sessions/S53-files-bucket-aws/answers.md))
+- **The bucket's stack is `FilesStack` (`poised-<env>-files`), after WebStack**, granting staff-api's and patient-api's roles there (as AuthStack does for invites). Reason: its CORS rule needs the web address, which WebStack makes and which itself needs ApiStack's address; ApiStack only names the bucket (`FILES_BUCKET`), so there's no cycle. The plan called it `DataStack`; it holds only the bucket.
+- **The bucket is `poised-<env>-files-<account>`** (`countries.py`'s `Environment.files_bucket`, A-20). Reason: bucket names are global across AWS.
+- **One lifecycle rule: `uploads/` expires after 1 day** (Rahul, 18 Nov, answers 1). Only never-recorded uploads; a recorded file is never expired (retention stays C10's).
+- **Only staff-api and patient-api may use it: put, get, delete objects, and list the bucket.** List only so a missing object is a 404: without it S3 answers 403 and Go would answer 500 instead of "The file didn't arrive". The jobs Lambda gets the name (Go's strict config) but no right; the evaluate Lambda neither.
+- **QA's bucket is deleted with the stack once emptied by hand; a real stage's is kept.** No auto-delete function, which would be one more thing allowed to delete files.
+- **S3's move cleans up a copy whose reply was lost** (Rahul, 18 Nov, answers 2; S50 verification 3): `moved` is set before the move, which runs `WithoutCancel`.
+- **The S3 client checks a response's checksum only when asked** (`ResponseChecksumValidation: WhenRequired`). Found on QA: Go reads only a file's first 16 bytes, which S3 can't checksum, and the SDK logged a DEBUG line for every read into the APIs' logs.
+- **Checked on QA:** S3 refuses a 26 MB upload (EntityTooLarge), a changed Content-Type or key (policy condition), a read without a signature or over http, and an expired link; downloads come from S3's own address as attachments; `If-None-Match: *` on CopyObject answers 412; CORS allows only QA's address. A 25 MB copy takes well under a second, so it stays inside the episode's lock.
+- **CORS doesn't stop another site's upload being stored, only it reading S3's answer** (test report 1, finding 1). A multipart form POST is a "simple" request with no preflight, so S3 stores it at the form's `uploads/` key. Nothing to change: the signed form pins the key, type and size for 15 minutes, a file exists in the app only after `POST …/files` with a session, and the `uploads/` rule deletes the rest. A form can also be posted again until it expires (finding 3), fine for the same reasons. Don't describe CORS as what keeps files safe.
+- **Gotcha: in Claude's zsh, `docker` isn't on PATH** (on Rahul's Mac): `make test-integration` fails with `docker: No such file or directory`. Prefix `PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"`. And a variable holding several `aws` options (`P="--profile … --region …"`) isn't split by zsh; export `AWS_PROFILE` and `AWS_REGION` instead.
+
 ### 15 Nov 2026: S52, the HQ's file question uses the file store (builder, automatic run; tested 15 Nov, test report 2 all passed, 8 of 8; verification 1's fixes tested 16 Nov, test report 3 all passed, 13 of 13)
 
 ([build notes](sessions/S52-hq-file-question/build-notes.md); Rahul's answer is "S50–S52 answered" below)
