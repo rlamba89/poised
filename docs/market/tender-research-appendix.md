@@ -10228,10 +10228,11 @@ Sources: [1](https://ted.europa.eu/en/notice/-/detail/544673-2026)
 
 - **Also known as:** Buddy Healthcare; Buddy Healthcare Ltd Oy; Buddy Healthcare (UK) Ltd; ELSIE; Elsie ePreOp; Buddy Care Coordination Platform
 - **Based in:** Finland (mention country); UK entity Buddy Healthcare (UK) Ltd
-- **Type:** pre-op specialist / patient engagement platform
+- **Owner:** VitalHub since July 2026 (about EUR 8.3m; ARR about EUR 2.8m), beside VitalHub's Synopsis and Induction Zesty ([HTN](https://htn.co.uk/2026/07/14/vitalhub-acquires-buddy-healthcare-for-e8-3-million/), added 19 Nov 2026)
+- **Type:** pre-op specialist / patient engagement platform; at heart a generic timed care-pathway engine, a better fit for chronic and post-op pathways than for pre-op depth (report section 6d)
 - **Products:** Elsie ePreOp patient app and the Care Coordination Platform: configurable digital care pathways with pre-op questionnaires, messaging, preparation timeline, PROMs/PREMs, waiting-list management and post-op follow-up.
 - **Integrations:** Integrations from £300 (G-Cloud 15 pricing)
-- **Accreditations:** ISO 27001 (G-Cloud 15 listing 687667345372394); Cyber Essentials (not Cyber Essentials Plus) (G-Cloud 15 listing 687667345372394)
+- **Accreditations:** ISO 27001 (G-Cloud 15 listing 687667345372394); Cyber Essentials (not Cyber Essentials Plus) (G-Cloud 15 listing 687667345372394); MDR Class IIa and ISO 13485:2016 declared on its site ([buddyhealthcare.com](https://www.buddyhealthcare.com/), read 19 Nov 2026)
 - **Pricing:** G-Cloud 15: SaaS £2,000 / £2,500 / £3,000 a month per deployment unit (one specialty, up to 3 pathways); £200 per extra site per month; mandatory pathway configuration £15k–£30k one-off per specialty; integrations from £300.
 - **Customers claimed:** NHS Lanarkshire: average time per patient said to fall from 75 to 15 minutes (vendor-credited article); NHS Fife (orthopaedics, Jul 2023)
 - **Differentiators:** Patient app combining pre-op questionnaires, messaging, preparation timeline and proxy completion; Pathway-based pricing per specialty
