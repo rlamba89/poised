@@ -50,4 +50,11 @@
 
 ## Status
 
-Not started.
+Not started. **Split 19 Nov 2026** into six sessions ([sessions](../sessions/README.md)):
+- **S54** document templates (DOC-01, DOC-03); **S55** the paper layout, the PDF and the POA Summary's print (DOC-02, D-3). J14 starts in S54 and completes in S55.
+- **S56** the instruments, the opt-in check and the trust's check-ins (PRM-07, PRM-08); **S57** plans and the baseline (PRM-01, PRM-02; J15); **S58** follow-ups, Missed and opt-out (PRM-03, PRM-04); **S59** results, the task and the report (PRM-05, PRM-06).
+
+Each brief's questions may change this plan; the differences are recorded here as the sessions are built. The ones that would:
+- S56 asks which EQ-5D-5L value set to use, after checking EuroQol's and NICE's current guidance (this plan says "the UK value set");
+- S58 recommends no new `recovery` status (the episode stays Discharged, marked, and auto-archive waits);
+- S59 recommends the report per hospital only, because an episode's consultant is free text.

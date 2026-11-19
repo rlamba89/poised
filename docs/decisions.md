@@ -33,6 +33,19 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 19 Nov 2026: plan C9 split into S54–S59; S53 verified and committed
+
+([sessions](sessions/README.md); Rahul asked for the split after S53's verification)
+- **S53 is Verified** ([verify.md](sessions/S53-files-bucket-aws/verify.md)) and committed locally in four commits, not pushed. Plan C8 is done. Rahul's hand checks: the pipeline after the push (H-1), and a real iPhone plus S3's error page in the download frame (H-2). The verification's minor notes are in pending.md.
+- **Six sessions:** S54 document templates; S55 the paper layout and PDF; S56 the PROMs instruments, opt-in check and check-ins; S57 plans and the baseline; S58 follow-ups; S59 results and the report. Their questions are in each brief, with recommendations. Nothing is agreed until Rahul answers them.
+- **No AWS session for C9:** the jobs Lambda, messaging and the pipeline's journeys exist already.
+- **§11's PROMs requirements and D-3 are still marked *Proposed*.** S56's question 1 and S55's question 1 ask Rahul to agree them before anything is built on them.
+- **To check before building (S56):** which EQ-5D-5L value set England uses now. The plan says "the UK value set"; the builder reads EuroQol's and NICE's current guidance first, and the value set is country config (A-20).
+- **Found while splitting:**
+  - there's nowhere to note a licence's holder or expiry yet (PRM-08), so S56 adds it;
+  - an episode's consultant is free text (`episodes.consultant`), so S59 recommends the PRM-06 report per hospital only;
+  - there's no `recovery` status in the code (`internal/episode`), and S58 recommends not adding one.
+
 ### 18 Nov 2026: S53, the files bucket on AWS (builder, with Rahul; deployed to QA by hand; tested 19 Nov, test report 1 all passed, 14 of 14)
 
 ([build notes](sessions/S53-files-bucket-aws/build-notes.md); [answers](sessions/S53-files-bucket-aws/answers.md))
