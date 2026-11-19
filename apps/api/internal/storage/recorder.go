@@ -17,6 +17,15 @@ type Recorder struct {
 	downloads []Download
 	deleted   []string
 	onMove    func(from, to string)
+	moveErr   error
+}
+
+// FailAfterMove makes each Move do the move and then answer err (nil: none), as S3's copy does
+// when its reply is lost (the caller left mid-call; S50 verification 3).
+func (r *Recorder) FailAfterMove(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.moveErr = err
 }
 
 // OnMove sets a function run just before each Move (nil: none), e.g. to play a form posted again
@@ -122,7 +131,7 @@ func (r *Recorder) Move(_ context.Context, from, to string) error {
 	}
 	r.objects[to] = o
 	delete(r.objects, from)
-	return nil
+	return r.moveErr
 }
 
 func (r *Recorder) Delete(_ context.Context, key string) error {

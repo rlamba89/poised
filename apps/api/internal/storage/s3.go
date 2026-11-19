@@ -40,9 +40,13 @@ type S3Presigner interface {
 	PresignGetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error)
 }
 
-// NewS3 is the bucket through the AWS SDK, in the function's own region and role.
+// NewS3 is the bucket through the AWS SDK, in the function's own region and role. A response's
+// checksum is checked only when asked (never): Head reads only the first bytes, which S3 can't
+// checksum, and the SDK would log a line for each read (seen on QA, S53).
 func NewS3(cfg aws.Config, bucket string) *S3 {
-	c := s3.NewFromConfig(cfg)
+	c := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
+	})
 	return &S3{Bucket: bucket, Client: c, Presign: s3.NewPresignClient(c)}
 }
 

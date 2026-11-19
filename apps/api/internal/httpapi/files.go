@@ -258,10 +258,14 @@ func (s *server) keepUpload(w http.ResponseWriter, r *http.Request, up upload, i
 			return false, err
 		}
 		// Last, so a refusal above leaves the upload where it was (and the deferred delete takes it).
-		if err := s.storage.Move(r.Context(), in.Key, final); err != nil {
+		// Set first: S3's copy may be made and its reply lost (the caller left), and then the
+		// deferred cleanup must delete the final key too (deleting one that isn't there is no
+		// error, and no other row can hold it: AddFile ran under the lock). The move itself goes on
+		// if the caller leaves, so it's never cut off halfway (S50 verification 3; S53 answers 2).
+		moved = true
+		if err := s.storage.Move(context.WithoutCancel(r.Context()), in.Key, final); err != nil {
 			return false, err
 		}
-		moved = true
 		// Checked again where it now is, which no form can write to: the form may have been posted
 		// again since the first check, so these are the bytes kept (S50 verification 2).
 		o, err := s.storage.Head(r.Context(), final, files.HeadSize)

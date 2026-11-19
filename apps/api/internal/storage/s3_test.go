@@ -168,3 +168,17 @@ func TestS3Move(t *testing.T) {
 		t.Errorf("Move with a failed staging delete = %v, want done", err)
 	}
 }
+
+// Go reads only a file's first bytes, which S3 can't checksum, so the client checks a response's
+// checksum only when asked (never): otherwise each read logs the SDK's "no supported checksum"
+// line on AWS (seen on QA, S53).
+func TestNewS3ChecksumsOnlyWhenAsked(t *testing.T) {
+	b := NewS3(aws.Config{Region: "xx-test-1"}, "poised-test-files")
+	c, ok := b.Client.(*s3.Client)
+	if !ok {
+		t.Fatalf("client %T", b.Client)
+	}
+	if got := c.Options().ResponseChecksumValidation; got != aws.ResponseChecksumValidationWhenRequired {
+		t.Errorf("ResponseChecksumValidation = %v", got)
+	}
+}

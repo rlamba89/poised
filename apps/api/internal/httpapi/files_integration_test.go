@@ -4,6 +4,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"mime/multipart"
 	"net/http"
 	"slices"
@@ -302,6 +303,21 @@ func TestRecordFile(t *testing.T) {
 		}
 		if lines := eventLines(t, w, e.ID); len(lines) != 0 {
 			t.Errorf("notes %q", lines)
+		}
+	})
+	t.Run("the move's reply lost after the copy: 500, and the copy is deleted too (no object without its row)", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		key := signUpload(t, w.clinician, w.a, e, "ECG.pdf", pdfType, len(pdfBytes))
+		w.anon.Storage.Put(key, pdfType, pdfBytes)
+		// S3's CopyObject made the copy, then its answer never came (S50 verification 3).
+		w.anon.Storage.FailAfterMove(context.Canceled)
+		defer w.anon.Storage.FailAfterMove(nil)
+		r := w.clinician.Do("POST", filesPath(w.a, e, ""), recordReq(key, "ECG.pdf", pdfType, len(pdfBytes), "hospital"))
+		refused(t, r, http.StatusInternalServerError)
+		noFiles(t, w, e)
+		final := strings.TrimPrefix(key, "uploads/")
+		if w.anon.Storage.Has(key) || w.anon.Storage.Has(final) {
+			t.Errorf("left in storage: staging %v, final %v", w.anon.Storage.Has(key), w.anon.Storage.Has(final))
 		}
 	})
 	// uploaded is a signed and uploaded PDF on e, not yet recorded.
