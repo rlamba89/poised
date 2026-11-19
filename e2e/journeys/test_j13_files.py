@@ -115,7 +115,10 @@ def test_a_clinician_adds_shares_downloads_and_removes_files(page: Page, as_user
 
     # A link storage refuses (expired, or the file gone) says so, and the app stays on the page
     # (verification 1, finding 4: it used to be replaced by storage's error).
-    refuse = "**/api/dev/storage/download**"
+    # The signed link: the local store's dev route, or S3's presigned GET on QA (S53).
+    def refuse(url: str) -> bool:
+        return "/api/dev/storage/download" in url or "X-Amz-Signature=" in url
+
     page.route(refuse, lambda route: route.fulfill(status=403, content_type="application/json", body='{"error": "The link has expired."}'))
     here = page.url
     page.get_by_role("button", name="Download ECG.pdf").click()
