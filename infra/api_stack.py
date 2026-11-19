@@ -109,6 +109,10 @@ class ApiStack(cdk.Stack):
             # The jobs Lambda's schedule (S17), for the testers' jobs page; no API timer on AWS.
             "JOBS_SCHEDULE_MINUTES": str(env.jobs_every_minutes),
             "JOBS_TIMER": "false",
+            # The files bucket (S53), made by FilesStack, which grants staff-api and patient-api its
+            # use; the jobs Lambda gets the name only, because Go's strict config needs it to start.
+            "STORAGE": "s3",
+            "FILES_BUCKET": env.files_bucket,
             # No DEV_LOGIN on AWS (S12): staff sign in with Cognito, and Go refuses it when strict.
             **{f"{name}_PARAM": param for name, param in cognito_params.items()},
         }

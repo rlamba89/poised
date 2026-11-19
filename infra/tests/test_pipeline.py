@@ -156,7 +156,7 @@ def stage_actions(t: Template, env_name: str) -> dict[str, dict]:
 def test_each_environment_is_deployed_then_set_up_then_tested(template):
     acts = stage_actions(template, "ca-qa")
     deploys = [n for n in acts if n.endswith(".Deploy")]
-    assert len(deploys) == 3  # ApiStack, WebStack, AuthStack
+    assert len(deploys) == 4  # ApiStack, WebStack, AuthStack, FilesStack (S53)
     db_web = acts["Database-and-web"]
     e2e = acts["E2E"]
     assert all(acts[d]["RunOrder"] < db_web["RunOrder"] for d in deploys)

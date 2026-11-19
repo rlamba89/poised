@@ -50,6 +50,7 @@ def synth(env: Environment, lambda_code) -> dict[str, Template]:
         "api": Template.from_stack(stage.api),
         "web": Template.from_stack(stage.web),
         "auth": Template.from_stack(stage.auth),
+        "files": Template.from_stack(stage.files),  # S53: the files bucket
     }
 
 
@@ -72,7 +73,7 @@ def test_a_second_country_has_nothing_of_the_uk(lambda_code):
 def test_the_stacks_are_in_the_entrys_account_and_region(lambda_code):
     app = cdk.App()
     stage = PoisedStage(app, CA_QA, lambda_code=str(lambda_code))
-    for stack in (stage.api, stage.web, stage.auth):
+    for stack in (stage.api, stage.web, stage.auth, stage.files):
         assert stack.region == "ca-central-1"
         assert stack.account == "111111111111"
         assert stack.stack_name.startswith("poised-ca-qa-")
@@ -270,8 +271,9 @@ def test_every_resource_is_tagged_with_its_environment(lambda_code):
         t["api"].find_resources("AWS::Lambda::Function")
         | t["api"].find_resources("AWS::SecretsManager::Secret")
         | t["web"].find_resources("AWS::Amplify::App")
+        | t["files"].find_resources("AWS::S3::Bucket")
     )
-    assert len(tagged) == 6  # 4 functions (evaluate: S45), the secret, the app
+    assert len(tagged) == 7  # 4 functions (evaluate: S45), the secret, the app, the files bucket (S53)
     for r in tagged.values():
         assert {"Key": "poised-env", "Value": "ca-qa"} in r["Properties"]["Tags"], r
 

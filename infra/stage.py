@@ -1,5 +1,5 @@
-"""One environment of Poised: MessagingStack (where it sends, S17) + ApiStack + WebStack + AuthStack (plan F4's QaStage;
-AuthStack S12), built from an entry in countries.py. S07's pipeline deploys these stages; `make deploy-stacks` deploys one by hand."""
+"""One environment of Poised: MessagingStack (where it sends, S17) + ApiStack + WebStack + AuthStack + FilesStack (plan F4's QaStage;
+AuthStack S12, FilesStack S53), built from an entry in countries.py. S07's pipeline deploys these stages; `make deploy-stacks` deploys one by hand."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from api_stack import ApiStack
 from auth_stack import AuthStack
 from budget import COST_TAG
 from countries import Environment
+from files_stack import FilesStack
 from messaging_stack import MessagingStack
 from web_stack import WebStack
 
@@ -49,6 +50,17 @@ class PoisedStage(cdk.Stage):
             app_url=self.web.app_url,
             staff_api_role=self.api.functions["staff-api"].role,
             stack_name=f"poised-{env.name}-auth",
+            **own,
+        )
+        # The files bucket (S53), after WebStack: its CORS allows the web address only. It grants
+        # staff-api and patient-api its use here, so ApiStack names the bucket only (no cycle).
+        self.files = FilesStack(
+            self,
+            "files",
+            env=env,
+            app_url=self.web.app_url,
+            roles=[self.api.functions[fn].role for fn in ("staff-api", "patient-api")],
+            stack_name=f"poised-{env.name}-files",
             **own,
         )
         # Every resource carries its environment, so the budget can count it, and a project tag,

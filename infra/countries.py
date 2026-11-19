@@ -61,6 +61,12 @@ class Environment:
         return self.messaging == "send" or self.qa_test_recipients
 
     @property
+    def files_bucket(self) -> str:
+        """The episodes' files bucket (S53; FILES_BUCKET). Bucket names are global, so the account is
+        in it: e.g. poised-uk-qa-files-<account>."""
+        return f"poised-{self.name}-files-{self.account}"
+
+    @property
     def param_prefix(self) -> str:
         """Where the environment's SSM parameters live, e.g. /sj/qa/database-url."""
         return f"/sj/{self.stage}"
