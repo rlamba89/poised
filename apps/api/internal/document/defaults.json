@@ -1,0 +1,124 @@
+[
+  {
+    "name": "Full POA",
+    "blocks": [
+      {
+        "kind": "header"
+      },
+      {
+        "kind": "patientDetails",
+        "fields": [
+          "name",
+          "hospitalNumber",
+          "nationalId",
+          "dateOfBirth",
+          "age",
+          "mobile",
+          "consultant",
+          "procedure",
+          "plannedDate",
+          "poaDate",
+          "anaesthetic",
+          "reportedBmi"
+        ]
+      },
+      {
+        "kind": "statusAsa"
+      },
+      {
+        "kind": "observations"
+      },
+      {
+        "kind": "assessments"
+      },
+      {
+        "kind": "generalNotes"
+      },
+      {
+        "kind": "questionSet",
+        "answers": "validated",
+        "set": ""
+      },
+      {
+        "kind": "corrections"
+      },
+      {
+        "kind": "tasks"
+      },
+      {
+        "kind": "files"
+      },
+      {
+        "kind": "signOff"
+      }
+    ]
+  },
+  {
+    "name": "Anaesthetist summary",
+    "blocks": [
+      {
+        "kind": "header"
+      },
+      {
+        "kind": "patientDetails",
+        "fields": [
+          "name",
+          "hospitalNumber",
+          "nationalId",
+          "dateOfBirth",
+          "age",
+          "procedure",
+          "plannedDate",
+          "anaesthetic"
+        ]
+      },
+      {
+        "kind": "statusAsa"
+      },
+      {
+        "kind": "observations"
+      },
+      {
+        "kind": "assessments"
+      },
+      {
+        "kind": "questionSet",
+        "answers": "validated",
+        "set": ""
+      },
+      {
+        "kind": "signOff"
+      }
+    ]
+  },
+  {
+    "name": "GP letter",
+    "blocks": [
+      {
+        "kind": "header"
+      },
+      {
+        "kind": "patientDetails",
+        "fields": [
+          "name",
+          "nationalId",
+          "dateOfBirth",
+          "consultant",
+          "procedure",
+          "plannedDate"
+        ]
+      },
+      {
+        "kind": "questionSet",
+        "answers": "validated",
+        "set": ""
+      },
+      {
+        "kind": "observations"
+      },
+      {
+        "kind": "signOff"
+      }
+    ]
+  }
+]

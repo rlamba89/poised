@@ -30,3 +30,4 @@ export * from "./warnings";
 export * from "./observations";
 export * from "./assessments";
 export * from "./files";
+export * from "./documents";

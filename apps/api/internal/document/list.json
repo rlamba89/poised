@@ -1,0 +1,94 @@
+{
+  "maxBlocks": 40,
+  "blocks": [
+    {
+      "kind": "header",
+      "label": "Header",
+      "options": {}
+    },
+    {
+      "kind": "patientDetails",
+      "label": "Patient details",
+      "options": {
+        "fields": {
+          "type": "list",
+          "label": "Fields",
+          "values": [
+            "name",
+            "hospitalNumber",
+            "nationalId",
+            "dateOfBirth",
+            "age",
+            "mobile",
+            "consultant",
+            "procedure",
+            "plannedDate",
+            "poaDate",
+            "anaesthetic",
+            "reportedBmi"
+          ]
+        }
+      }
+    },
+    {
+      "kind": "statusAsa",
+      "label": "Status and ASA",
+      "options": {}
+    },
+    {
+      "kind": "observations",
+      "label": "Observations",
+      "options": {}
+    },
+    {
+      "kind": "assessments",
+      "label": "Assessments and scores",
+      "options": {}
+    },
+    {
+      "kind": "tasks",
+      "label": "Tasks",
+      "options": {}
+    },
+    {
+      "kind": "generalNotes",
+      "label": "General notes",
+      "options": {}
+    },
+    {
+      "kind": "questionSet",
+      "label": "Question Set summary",
+      "options": {
+        "answers": {
+          "type": "choice",
+          "label": "Answers",
+          "values": [
+            "validated",
+            "patient",
+            "both"
+          ]
+        },
+        "set": {
+          "type": "text",
+          "label": "Question Set",
+          "max": 200
+        }
+      }
+    },
+    {
+      "kind": "corrections",
+      "label": "Corrections",
+      "options": {}
+    },
+    {
+      "kind": "files",
+      "label": "Files list",
+      "options": {}
+    },
+    {
+      "kind": "signOff",
+      "label": "Sign-off footer",
+      "options": {}
+    }
+  ]
+}

@@ -9,7 +9,8 @@
   "scripts": {
     "test": "vitest run",
     "lint": "tsc --noEmit",
-    "assessments": "node scripts/assessments.mjs"
+    "assessments": "node scripts/assessments.mjs",
+    "documents": "node scripts/documents.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
