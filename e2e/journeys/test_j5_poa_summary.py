@@ -81,6 +81,38 @@ def test_poa_summary_shows_both_tabs_and_records_status_and_comments(page: Page,
     expect(notes.get_by_text("Status changed to POA complete", exact=True)).to_be_visible()
 
 
+def test_a_set_saved_but_not_validated_is_marked_as_a_draft(page: Page, as_user, patient_link):
+    """S54 (test report 2; Rahul, 19 Nov): on the Validated summary tab, a Question Set the clinician
+    has started but not validated says so, and its changes are marked as not validated yet."""
+    hq = as_user("Alex Author").published_hq("workflow-hq.json", f"E2E J5d {unique()}")
+    cara = as_user("Cara Clinician")
+    episode = cara.episode(hq, f"J5d {unique()}")
+    patient = patient_link(episode)
+    for set_name, answers in PATIENT_ANSWERS.items():
+        patient.answer(set_name, answers)
+    patient.submit()
+    # Saved, not validated: the patient said they smoke; the clinician changed it to No.
+    cara.validate(episode, "About you", {**PATIENT_ANSWERS["About you"], "q_smokes": "o_no"}, validated=False)
+
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes/{episode['id']}/poa")
+    about = page.get_by_role("region", name="About you")
+    expect(about.get_by_test_id("poa-not-validated")).to_have_text(
+        "Not validated yet: these are the clinician's changes so far, not final.")
+    expect(about.get_by_text("Changed, not validated")).to_be_visible()
+    expect(about.get_by_role("alert", name="Changed by the clinician, not validated yet, on Smoking")).to_contain_text(
+        "Do you smoke? Patient answered “Yes”, now “No”")
+    expect(about.get_by_text("Changed by clinician", exact=True)).to_have_count(0)
+
+    # Validated: the marks go, and the change reads as final.
+    cara.validate(episode, "About you", {**PATIENT_ANSWERS["About you"], "q_smokes": "o_no"})
+    page.reload()
+    expect(about.get_by_text("Changed by clinician", exact=True)).to_be_visible()
+    expect(about.get_by_role("alert", name="Changed by the clinician on Smoking")).to_be_visible()
+    expect(about.get_by_test_id("poa-not-validated")).to_have_count(0)
+    expect(about.get_by_text("Changed, not validated")).to_have_count(0)
+
+
 def test_poa_summary_answers_open_validate_at_their_question_and_back_returns(page: Page, as_user, patient_link):
     hq = as_user("Alex Author").published_hq("workflow-hq.json", f"E2E J5b {unique()}")
     cara = as_user("Cara Clinician")
