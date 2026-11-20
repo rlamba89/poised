@@ -33,6 +33,27 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 19 Nov 2026: "chronic health pathways", Buddy Healthcare, and the backlog (Claude's review; Rahul agreed the Jira changes)
+
+([tender-research.md §6d](market/tender-research.md); the Jira stories named)
+- **Why:** someone in a meeting said Buddy Healthcare fits chronic care pathways better than pre-op. Rahul asked what that means for us.
+- **"Chronic health pathway" has two meanings, and we do them in this order:**
+  - **(A) optimising long-term conditions before surgery ("waiting well") comes first.** It's a contract duty for acute trusts (NHS Standard Contract SC3.18) and builds on what we have.
+  - **(B) long-term condition programmes with no operation wait for a named buyer.** Their buyers are ICBs, PCNs and community trusts, not pre-op services, and alerts on home readings are probably MDR Class IIa.
+- **Buddy Healthcare has been VitalHub's since July 2026.** It's a generic timed care-pathway engine with light pre-op depth, which is why it fits chronic pathways. Our gap is the opposite one: deep pre-op, but no timeline engine. The details are in §6a and §6d.
+- **PB-741 (the pathway timeline) is raised to High, with the Proposal "Do now".** The Proposal is to make C9's PROMs schedule (S57, S58) the general timeline: a step has an anchor date, an offset, an optional repeat and a kind (form, information, checklist task or message). *Proposed only:* Rahul's Decision isn't recorded yet (§5).
+- **New Jira stories:**
+  - **PB-828:** clinicians type in blood results (Hb, WBC, HbA1c, ferritin, U&Es). Do later. It blocks PB-435, PB-448 and PB-836.
+  - **PB-831:** long-term condition programmes. Do later, and only with a named buyer.
+  - **PB-836:** P-POSSUM. It was split out of PB-389 because no plan ever had it. It's blocked by PB-828 for its blood results.
+- **PB-420 (observations) and PB-389 (ASA and scores) are marked Done.**
+  - **Why:** C7 (S39–S40, S46–S49) met every acceptance criterion, but both stories had stayed To Do. The 23 Oct rule "when a session builds a feature, mark its PB story Done" wasn't followed.
+  - **Their sub-tasks that aren't development stay open:**
+    - PB-421, PB-390 and PB-392: a clinician's check and the hazard log, before go-live (C10);
+    - PB-393: VTE's SNOMED codes, waiting on A-10.
+  - **PB-389 is renamed** "ASA grade and validated risk scores (STOP-Bang, frailty, VTE)".
+- **The docs/market changes are committed locally** (`396e861`) and **not pushed**: the repo is public (23 Oct).
+
 ### 19 Nov 2026: plan C9 split into S54–S59; S53 verified and committed
 
 ([sessions](sessions/README.md); Rahul asked for the split after S53's verification)
@@ -1534,6 +1555,11 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 
 ## 4. Environment gotchas
 
+- **Jira's REST API names a Blocks link backwards** (found 19 Nov, twice).
+  - In `POST /rest/api/3/issueLink` with type `Blocks`, **the blocker goes in `inwardIssue`** and the blocked story goes in `outwardIssue`.
+  - The other way round, "A blocks B" shows as "A is blocked by B". Read the issue's `issuelinks` back after creating a link.
+  - The PB fields: Decision is `customfield_10049` (Rahul's only), Proposal is `customfield_10050` and Effort is `customfield_10051`.
+  - The sub-task issue type's id is `10007`, and the Done transition's id is `31`.
 - **`make dev` doesn't rebuild the Go API on a change** (S49a verification 1). Restart it after a Go change before a journey run or a manual test, or they test the old code.
 - **Docker keeps dying / the disk fills up (on Rahul's Mac).**
   - **Cause:** Microsoft Defender's network extension (`com.microsoft.wdav.netext.systemextension`) isn't pre-approved by the Mac's management (Jamf). It loops, copying 121 MB into `/Library/SystemExtensions/.staging` every 12–20 s (~29 GB/hour).
@@ -1605,6 +1631,8 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 
 ## 5. Open items (as of 8 Oct 2026)
 
+- **Rahul to decide (19 Nov), before S57's brief is written:** should C9's PROMs schedule be built as the general pathway timeline (PB-741's Proposal, §2 19 Nov)? Record the answer in PB-741's Decision field.
+- **Jira stories may be stale (19 Nov):** PB-420 and PB-389 had stayed To Do after C7 built them, so other stories built since S18 may also still say To Do. Check them against the sessions.
 - ~~Rahul to decide (S47 verification 2): which HQ answers STOP-Bang's pre-fill uses mid-validation~~ **Answered 6 Nov (Rahul):** the clinician's copy once started. See 6 Nov "S47 verification 3: Rahul's answers" in §2.
 - ~~Rahul to decide (S47, 5 Nov): should a confirmed assessment say when a value it used has changed since~~ **Answered 6 Nov (Rahul):** yes, a line on the card. See the same entry in §2.
 - **Next work (26 Oct):** plan C4 done (S23–S26, 23 Oct). S27, the 24 Oct follow-ups (§2: cross-trust copy without asking, archived View and badge, Cancelled wording, the format names, clickable POA Summary answers), is verified (24 Oct, verification 3). Rahul answered S27's open items the same day (§2, "S27's open items answered"). **S28** (those answers plus S27's small fixes) verified 25 Oct ([verification 1](sessions/S28-s27-followups/verify.md); its minor follow-ups are in pending.md, "From S28's test report 1"). Rahul answered S28's open items on 25 Oct (§2, "the open items after S28 answered"). **S29** (those answers; [brief](sessions/S29-s28-followups/brief.md)) verified 25 Oct ([verification 1](sessions/S29-s28-followups/verify.md); all pushed 25 Oct; its minor follow-ups are in pending.md, "From S29's verification 1"). **S30** (three of S29's findings Rahul asked to fix, 25 Oct; [brief](sessions/S30-s29-followups/brief.md)) verified 25 Oct ([verification 1](sessions/S30-s29-followups/verify.md); its notes are in pending.md, "From S30's test report 1"). **Plan C5 is split into S31–S36** (25 Oct; [sessions/README.md](sessions/README.md)). Rahul answered all its questions on 25 Oct and dropped S31 (capture blocks). Next: run S32–S36 in order (`/run-sessions S32 S36`). **S32** (the Clinical Summary element) verified 25 Oct ([verification 1](sessions/S32-summary-element/verify.md)); its notes are in pending.md, "From S32's test report 1" and "From S32's verification 1" (one question for Rahul: a summary with a condition). **S33** (the content library) tested 25 Oct (test report 3 all passed); verification 1 needed fixes (a capitalised link's 500, a stale error), done, and test report 4 all passed; its notes are in pending.md, "From S33's test reports". S33 verified 25 Oct ([verification 2](sessions/S33-content-library/verify.md)). **S34** (the Video element) tested 25 Oct (test report 1 all passed) and verified 25 Oct ([verification 1](sessions/S34-video-element/verify.md)); its notes are in pending.md, "From S34's test report 1" and "From S34's verification 1". **S35** (the Information element) tested 25 Oct (test report 2 all passed); verification 1 needed fixes (a patient's answer in a `{placeholder}` became a link or picture, and four smaller ones), done, and test report 3 all passed; S35 verified 26 Oct ([verification 2](sessions/S35-information-element/verify.md)); its notes are in pending.md, "From S35's build", "From S35's test reports 1–3" and "From S35's verification 2". **S36** (the patient's Information and the estimated time, plan C5's last session) tested 26 Oct (test report 1 all passed, 28 of 28); its notes are in pending.md, "From S36's test report 1". S36 verified 26 Oct ([verification 1](sessions/S36-patient-information-time/verify.md); its notes and one question for Rahul are in pending.md, "From S36's verification 1"). **Plan C5 is done (26 Oct).** **S37** (no conditions on summary boxes, Rahul's 26 Oct answer) tested 26 Oct (test report 1 all passed, 17 of 17); its notes are in pending.md, "From S37's test report 1". S37 verified 26 Oct ([verification 1](sessions/S37-summary-no-conditions/verify.md)), not pushed; everything up to `389cbe5` (plan C5 and Rahul's answers) is pushed. **Plan C6 is split into S38–S45** (26 Oct; [sessions/README.md](sessions/README.md); S45 is AWS phase). Rahul answered all its questions on 26 Oct (§2). **S38** (scores across Question Sets, STOP-Bang ready-made) tested 26 Oct (test report 3 all passed; verification 1's fixes retested in test report 4 and verification 2's in test report 5, all passed); its notes and one question for Rahul are in pending.md, "From S38's build, test reports 1–5 and verifications 1–2" (two questions for Rahul), and "Verification 3". **S38 verified 26 Oct** ([verification 3](sessions/S38-scores-across-sets/verify.md)), not pushed. Next: S39–S44 (`/run-sessions S38 S44`; Rahul will run them in a new Claude session), then S45 with Rahul, then push. **Before go-live (C10):** IG/DPO sign-off on copying answers across trusts without asking, and on the four-field join when staff fill in on the patient's behalf; a STOP-Bang licence from University Health Network; the clinical safety officer's sign-off of the auto-triage default.
