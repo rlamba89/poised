@@ -54,6 +54,12 @@ Not started. **Split 19 Nov 2026** into six sessions ([sessions](../sessions/REA
 - **S54** document templates (DOC-01, DOC-03); **S55** the paper layout, the PDF and the POA Summary's print (DOC-02, D-3). J14 starts in S54 and completes in S55.
 - **S56** the instruments, the opt-in check and the trust's check-ins (PRM-07, PRM-08); **S57** plans and the baseline (PRM-01, PRM-02; J15); **S58** follow-ups, Missed and opt-out (PRM-03, PRM-04); **S59** results, the task and the report (PRM-05, PRM-06).
 
+**S54 built and tested 19 Nov 2026** ([build notes](../sessions/S54-document-templates/build-notes.md)): test report 1 all passed; verification 1's fixes and Rahul's POA Summary answer retested (test reports 2 and 3 all passed); **verified 20 Nov** (verification 2). Differences from this plan:
+- hospital admins build templates too, for their own hospital (Rahul, S54 answers 1);
+- Preopsis ships three templates, "Full POA", "Anaesthetist summary" and "GP letter" (answers 2), added by the seed; a hospital is offered them while it has none it may use (per hospital, not per trust);
+- a Question Set block chooses validated answers, the patient's, or both (answers 3);
+- the renderer reuses the POA Summary's Question Set component and its data helpers; the other blocks are plain lists.
+
 Each brief's questions may change this plan; the differences are recorded here as the sessions are built. The ones that would:
 - S56 asks which EQ-5D-5L value set to use, after checking EuroQol's and NICE's current guidance (this plan says "the UK value set");
 - S58 recommends no new `recovery` status (the episode stays Discharged, marked, and auto-archive waits);

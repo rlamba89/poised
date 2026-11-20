@@ -54,6 +54,47 @@ Format: **decision**, then the reason, then where it's recorded in more detail.
   - **PB-389 is renamed** "ASA grade and validated risk scores (STOP-Bang, frailty, VTE)".
 - **The docs/market changes are committed locally** (`396e861`) and **not pushed**: the repo is public (23 Oct).
 
+### 19 Nov 2026: S54's answers (Rahul, asked at the start of `/build-session S54`)
+
+([S54 answers](sessions/S54-document-templates/answers.md))
+- **Hospital admins build templates too,** for their own hospital, beside whole-trust admins (who build for every hospital or for one). Not the brief's recommendation (whole-trust admins only, as procedures and the content library). So the trust's template routes check the hospital a template is for, not only the trust role.
+- **The platform ships three ready-made templates:** "Full POA", "Anaesthetist summary" and "GP letter". Not the brief's recommendation (one). What the last two hold is the builder's guess, to be checked by a clinician (a go-live item).
+- **A Question Set block has an answers option:** the validated answers (the default), the patient's, or both. A set not validated yet shows the patient's, marked as not validated.
+- **A "Documents" menu on the episode page and the POA Summary** lists the hospital's templates; a document opens at `…/episodes/{eid}/documents/{tid}`.
+- **The C9 planning docs were committed first** (locally, `cdbcbaa`, with Rahul's yes), so S54's diff holds only S54's work.
+
+### 19 Nov 2026: the POA Summary marks a Question Set saved but not validated (Rahul, after S54's test report 2)
+
+([test report 2](sessions/S54-document-templates/test-report-2.md), finding 1)
+- **On the POA Summary's Validated summary tab, a set the clinician has started but not validated is marked as a draft:** a line above it ("Not validated yet: these are the clinician's changes so far, not final."), its changed notes badged "Changed, not validated", and its box titled "Changed by the clinician, not validated yet, on …". A validated set is as before. Reason: the tab showed a draft change as final, and S54's documents (which show the patient's answers for such a set, and leave its changes out of Corrections) then disagreed with it. Rahul chose to fix the POA Summary rather than make documents follow it. The rule is `features/episodes/poaDraft.ts`.
+- *Corrects verification 1's premise:* the POA Summary's `validated` was the tab, not the set's validation.
+
+### 19 Nov 2026: S54 verification 1's fixes (builder; for a retest)
+
+([verify.md](sessions/S54-document-templates/verify.md); [build notes](sessions/S54-document-templates/build-notes.md))
+- **A document's Corrections block lists only validated Question Sets' changes,** as the POA Summary does. Reason: a clinician's unvalidated copy is a draft; listing it read as a correction beside a set headed "not validated yet".
+- **Before the patient sends, a document shows no suggested ASA** ("Not yet: the patient hasn't sent their answers"), as the episode page (S44a), **and heads their answers "so far (not sent yet)".** Reason: S55 prints documents, and a half-filled HQ mustn't print as final.
+- **A template's PATCH checks only what it sends.** Reason: a template stored under an older block list must still be retirable, or it stays offered.
+- **A document reads the episode only once its template is known to be offered here.** Reason: every read is an audit row, and a stale bookmark shouldn't read patient data.
+
+### 19 Nov 2026: S54 built (document templates; builder's choices; tested 19 Nov, test report 1 all passed, 20 of 20; for verification)
+
+([build notes](sessions/S54-document-templates/build-notes.md); [test plan](sessions/S54-document-templates/test-plan.md))
+- **The block list and what a document shows are `packages/clinical`'s `documents.ts`; Go checks only the shape,** from `internal/document/list.json`, which `npm run documents -w packages/clinical` writes with Preopsis's templates (`defaults.json`). One cases file (`internal/document/testdata/cases.json`) is checked by both sides. Reason: the key rule (the browser works out what's shown), and one definition.
+- **Only two blocks have options:** Patient details (which fields) and Question Set summary (which answers; every set or one named set). The rest show what the POA Summary shows. Reason: simplest thing that covers DOC-01; more options when a trust asks.
+- **A hospital is offered Preopsis's templates while it has none it may use,** decided per hospital, not per trust: with only a Hospital A1 template in the trust, Hospital A2 still gets Preopsis's. Reason: otherwise A2 would be offered nothing.
+- **Preopsis's three templates come from the seed,** added by name if missing; a platform admin's changes and retirements are left alone. What "Anaesthetist summary" and "GP letter" hold is made up until a clinician checks it (pending.md).
+- **A hospital admin sees the trust's every-hospital templates read-only (to copy), and not other hospitals' own.** Whole-trust admins see and change all. The API route is the trust's (`/api/o/{oid}/document-templates`), checking the template's hospital against the caller's roles (`place.HospitalRoles`, new).
+- **A template's hospital is set when it's made and never changed;** names are unique per trust in any case, and a trust may reuse Preopsis's names.
+- **Every change, a Retire too, sends the revision the page loaded** (409 `code: "stale"` otherwise). The editor keeps the whole template in the page and saves on **Save**: no autosave.
+- **A named Question Set is typed and matched by name in any case.** Reason: a template belongs to a trust, not to one HQ, so there's no list of sets to choose from.
+- **Patient reported BMI is a Patient details field,** not under Assessments: it's the patient's own, and is there with assessments off.
+- **A document reads only what its blocks show,** through the existing audited routes (the episode and HQ always; observations, assessments, files, tasks if the template has that block). Templates themselves aren't audited (no patient data).
+- **The document's Files list leaves out removed files and has no Download;** its answers and notes are plain words, not links. Reason: it's for reading and, from S55, paper.
+- **The Templates page is a top-bar link,** not inside Settings (whole-trust admins only), so a hospital admin reaches it. The top bar's links sit closer together so a whole-trust admin's nine still fit at 1400 px.
+- **The Documents button opens an inline list, not a dropdown** (§4: testers' tabs hide Mantine's dropdowns).
+- **No drag to reorder:** up and down arrows (the brief allowed drag only if cheap).
+
 ### 19 Nov 2026: plan C9 split into S54–S59; S53 verified and committed
 
 ([sessions](sessions/README.md); Rahul asked for the split after S53's verification)

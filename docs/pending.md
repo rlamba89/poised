@@ -57,6 +57,34 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S54's build (19 Nov; [build notes](sessions/S54-document-templates/build-notes.md); none blocking)
+
+- **Before go-live (C10): a clinician checks what Preopsis's "Anaesthetist summary" and "GP letter" hold** (S54 answers 2: made up for now; `packages/clinical/src/documents.ts` `PLATFORM_TEMPLATES`). A deployment already seeded keeps its old ones: change them in the console, or by a migration.
+- **For Rahul: the seed puts back a platform template a platform admin renamed** (S54 verification 1, finding 5; `cmd/seed/main.go` `seedTemplates` matches by name). Renaming "GP letter" to "GP referral letter" and running `make seed` (or a QA deploy) adds "GP letter" back, and every hospital with no template of its own is offered both. **Recommended: fixed ids for the three** (`ON CONFLICT (id)`, as the demo data), so a rename sticks; until then, retire instead of renaming.
+- **A hospital admin may be refused a name they can't see** (verification 1, finding 6): names are unique across the trust, but an A1 admin doesn't see A2's own templates, so Copy's "Copy of GP letter" can be a 409 naming a template they can't find. Minor; it reveals only that the name is used in their own trust.
+- **Tidy-up (verification 1, finding 7, optional):** `DocumentView.tsx` and `DocumentPage.tsx` import `SetSection`, `Detail` and `byLine` from the page module `PoaSummary.tsx`, so the console's editor loads the whole POA page; move them to a shared module (e.g. `features/episodes/poaParts.tsx`). `TemplateEditor.tsx` fetches the whole Templates list (and the trust's hospitals) to show one template; a GET for one would do.
+- **From verification 2 (20 Nov; [verify.md](sessions/S54-document-templates/verify.md), minor, none fixed):**
+  - A document always reads the HQ (an `answers.view` audit row), even for a template with no block that shows it (`DocumentPage.tsx`); read it only when `needs` says so.
+  - The editor's For box defaults to the first choice, not the hospital the page is open at; this only matters for an admin of two or more hospitals who isn't a whole-trust admin.
+  - A suspended hospital is offered in the For box (`ListOrgHospitals` includes suspended ones).
+  - A clinician-only set with no clinician row yet is credited "Patient on …" (`byLine`), on the POA Summary and in a document alike.
+  - The preview's made-up patient has a UK-shaped mobile and identifier (`SAMPLE_DOCUMENT`); make them country-neutral.
+  - `SetSection` picks link styling by comparing functions (`answerLink === plainAnswer`); `DocumentsButton` refetches on every open.
+- **A template can't be moved to another hospital** (or to every hospital) after it's made: copy it. Add a "For" box to the editor if a trust asks.
+- **A Question Set block names a set by typing its name.** A trust whose HQs call the same set different names needs one block per name. A picker would need the template tied to an HQ.
+- **No drag to reorder blocks,** and no per-block options beyond Patient details' fields and the Question Set block's answers (e.g. tasks: open only; notes: comments only). Add when asked.
+- **There is no seeded admin of one hospital:** the manual test makes Sue Super one through Staff (test plan T-14). Add one to the seed if hospital admins get more to do.
+- **From test report 1's exploring (19 Nov; [report](sessions/S54-document-templates/test-report-1.md); all minor, none fixed):**
+  - Enter in the New template or Copy form's Name box doesn't create it; only the button does.
+  - Leaving the editor with unsaved changes loses them without a warning ("Unsaved changes" shows, nothing more).
+  - The Documents list sits over the episode's details while open, and closes only from its own button (not Escape or a click elsewhere).
+  - A double-click on Retire retires it once, then shows "changed somewhere else" for the second click.
+  - The preview's made-up lines aren't worded like real ones (dates with no year; "open · added by" against "Open · Added by … on …").
+  - The editor allows any block twice, a second Header or Sign-off footer too. **For Rahul:** leave it, or allow only the Question Set summary to repeat?
+  - With every template of a trust retired, the Templates page doesn't say clinicians are back on Preopsis's (the line shows only when the trust has none at all).
+  - A name is cut at 100 characters as it's typed, with no message.
+- **A document isn't audited as a document:** opening one writes the episode's usual read rows (`episode.view`, `answers.view`, and the observations, assessments, files and tasks lists it shows), not a "document opened" row naming the template. S55's question 3 asks about a row per print.
+
 ### From S52's build (15 Nov; [build notes](sessions/S52-hq-file-question/build-notes.md); none blocking)
 
 - **From S52's test report 3 (16 Nov; [report](sessions/S52-hq-file-question/test-report-3.md), all passed, 13 of 13; none blocking):**
