@@ -3,7 +3,7 @@ import { Alert, Anchor, AppShell, Badge, Button, Group, Select, Text, Title } fr
 import { api } from "@/lib/api";
 import { Logo } from "@/features/brand/Logo";
 import { signOut as signOutStaff } from "@/lib/signin";
-import { AuthProvider, HospitalContext, canManageProcedures, canManageSettings, canManageStaff, canSeeAudit, canSeeContent, findHospital, hospitalBase, roleLabel, switchPath, useMe, type Here } from "@/lib/auth";
+import { AuthProvider, HospitalContext, canBuildTemplates, canManageProcedures, canManageSettings, canManageStaff, canSeeAudit, canSeeContent, findHospital, hospitalBase, roleLabel, switchPath, useMe, type Here } from "@/lib/auth";
 
 function NoAccess() {
   return (
@@ -64,14 +64,19 @@ function Shell({ children }: { children: React.ReactNode }) {
               allowDeselect={false}
               w={{ base: 150, sm: 200 }}
             />
-            {here && nav(`${here.base}/questionnaires`, "Questionnaires")}
-            {here && nav(`${here.base}/episodes`, "Episodes", [`${here.base}/patients`])}
-            {here && canManageProcedures(here.trust) && nav(`${here.base}/procedures`, "Procedures")}
-            {here && canSeeContent(here.trust) && nav(`${here.base}/content`, "Content library")}
-            {here && canManageStaff(here.trust) && nav(`${here.base}/staff`, "Staff")}
-            {here && canManageSettings(here.trust) && nav(`${here.base}/settings`, "Settings")}
-            {here && canSeeAudit(here.trust) && nav(`${here.base}/audit`, "Audit")}
-            {me.platformAdmin && nav("/admin", "Platform admin")}
+            {/* The links sit close together (their own padding spaces them), so a whole-trust admin's
+                nine still fit a 1400px window with Templates added (S54). */}
+            <Group gap={0} wrap="nowrap">
+              {here && nav(`${here.base}/questionnaires`, "Questionnaires")}
+              {here && nav(`${here.base}/episodes`, "Episodes", [`${here.base}/patients`])}
+              {here && canManageProcedures(here.trust) && nav(`${here.base}/procedures`, "Procedures")}
+              {here && canSeeContent(here.trust) && nav(`${here.base}/content`, "Content library")}
+              {here && canBuildTemplates(here) && nav(`${here.base}/document-templates`, "Templates")}
+              {here && canManageStaff(here.trust) && nav(`${here.base}/staff`, "Staff")}
+              {here && canManageSettings(here.trust) && nav(`${here.base}/settings`, "Settings")}
+              {here && canSeeAudit(here.trust) && nav(`${here.base}/audit`, "Audit")}
+              {me.platformAdmin && nav("/admin", "Platform admin")}
+            </Group>
           </Group>
           <Group wrap="nowrap" style={{ flexShrink: 0 }}>
             <Text size="sm" visibleFrom="md">{me.user.name}</Text>

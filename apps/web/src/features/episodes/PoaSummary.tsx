@@ -17,6 +17,7 @@ import {
   ageFrom, hqSuggestedAsa, poaSummary, prefillChoiceText, prefillSourceText, reportedBmi, startedFreshText, type PoaCapture, type PoaSet,
 } from "@poised/clinical";
 import { api } from "@/lib/api";
+import { DocumentsButton } from "@/features/documents/DocumentsButton";
 import { FileDownload } from "@/features/fileQuestion/FileDownload";
 import { nationalIdLabel } from "@/lib/config";
 import { formatDate, formatDateTime, formatDay, formatOptionalDate } from "@/lib/format";
@@ -31,6 +32,7 @@ import { hospitalBmiRow } from "./observations";
 import { poaLines, useAssessments } from "./assessments";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
 import { restoreSpot, saveSpot, takeSpot, validateAt } from "./jump";
+import { poaSetMarks, type PoaSetMarks } from "./poaDraft";
 import { sessionStore } from "@/lib/chunkError";
 import { SaveError, isStale, StatusControl } from "./StatusControl";
 import { asaRequirement, triageStamp } from "./status";
@@ -87,7 +89,10 @@ export default function PoaSummary({ base, episodeId }: { base: string; episodeI
       </Group>
       <Group justify="space-between">
         <Title order={2}>POA Summary</Title>
-        <Button className="sj-no-print" leftSection={<IconPrinter size={16} />} onClick={() => window.print()}>Print</Button>
+        <Group className="sj-no-print" gap="xs">
+          <DocumentsButton base={base} path={path} />
+          <Button leftSection={<IconPrinter size={16} />} onClick={() => window.print()}>Print</Button>
+        </Group>
       </Group>
 
       <Card withBorder padding="lg">
@@ -190,7 +195,8 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
           <Accordion.Item key={s.id} value={s.id} data-testid={`poa-set-${s.name}`}>
             <Accordion.Control><Title order={4} c="blue.9">{s.name}</Title></Accordion.Control>
             <Accordion.Panel>
-              <SetSection set={s} byLine={byLine(validated, e, hq, s.id)} validated={validated} answerLink={answerLink(path, episodeId, s.id)} path={path} />
+              <SetSection set={s} byLine={byLine(validated, e, hq, s.id)} validated={validated} answerLink={answerLink(path, episodeId, s.id)} path={path}
+                marks={poaSetMarks(validated, hq.clinician[s.id])} />
             </Accordion.Panel>
           </Accordion.Item>
         ))}
@@ -229,7 +235,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
  * "Validated by X on …" for the clinician's answers; "Patient on …" for the patient's, or
  * "Patient (entered by X) on …" where staff entered them on the patient's behalf (PAT-09).
  */
-function byLine(validated: boolean, e: Episode, hq: EpisodeHQ, setId: string): string {
+export function byLine(validated: boolean, e: Episode, hq: EpisodeHQ, setId: string): string {
   const row = hq.clinician[setId];
   if (validated && row) return `${row.validatedAt ? "Validated by" : "Saved by"} ${row.updatedByName} on ${formatDateTime(row.validatedAt ?? row.updatedAt)}`;
   const who = hq.enteredBy[setId] ? `Patient (entered by ${hq.enteredBy[setId]})` : "Patient";
@@ -264,12 +270,24 @@ const answerLink = (path: string, episodeId: string, setId: string): AnswerLink 
     );
   };
 
-function SetSection({ set, byLine, validated, answerLink, path }: { set: PoaSet; byLine: string; validated: boolean; answerLink: AnswerLink; path: string }) {
+/** An answer as plain words, for a document (S54): nothing to click on paper. */
+const plainAnswer: AnswerLink = (_questionId, _kind, children) => children;
+
+/**
+ * One Question Set's summary. A document (S54) draws it too, with no `answerLink` (plain words) and
+ * no `path` (a file answer's name without Download).
+ */
+export function SetSection({ set, byLine, validated, answerLink = plainAnswer, path, marks = poaSetMarks(validated, undefined) }: {
+  set: PoaSet; byLine: string; validated: boolean; answerLink?: AnswerLink; path?: string;
+  /** S54 test report 2: a set the clinician started but hasn't validated is marked as a draft. */
+  marks?: PoaSetMarks;
+}) {
   const choice = set.prefill && set.pages.some((p) => p.prefilled.length > 0) ? prefillChoiceText(set.prefill, formatDay) : "";
   // A set started fresh shows no pre-filled answer, so it says so, as Validate does (S28).
   const fresh = startedFreshText(set.prefill, formatDay);
   return (
     <Stack gap="lg">
+      {marks.note && <Text size="sm" fw={600} c="orange.8" data-testid="poa-not-validated">{marks.note}</Text>}
       {choice && <Text size="sm" c="dimmed" data-testid="poa-prefill-choice">{choice}</Text>}
       {fresh && <Text size="sm" c="dimmed" data-testid="poa-started-fresh">{fresh}</Text>}
       {set.pages.map((p) => (
@@ -281,10 +299,13 @@ function SetSection({ set, byLine, validated, answerLink, path }: { set: PoaSet;
               <Text size="xs" c="dimmed">{byLine}</Text>
               {b.notes.map((n) => (
                 <Group key={n.text} gap={6}>
-                  <Text size="sm" c="blue.8" td="underline">{answerLink(n.questionId, `note-${n.text}`, n.text)}</Text>
+                  {/* On the POA Summary a note is a link; in a document (S54) it's plain words. */}
+                  <Text size="sm" c={answerLink === plainAnswer ? undefined : "blue.8"} td={answerLink === plainAnswer ? undefined : "underline"}>
+                    {answerLink(n.questionId, `note-${n.text}`, n.text)}
+                  </Text>
                   {validated && n.corrected && (
                     <Tooltip label={changeText(p.changes.find((c) => c.questionId === n.questionId))}>
-                      <Badge size="xs" color="orange" variant="light">Changed by clinician</Badge>
+                      <Badge size="xs" color="orange" variant="light">{marks.badge}</Badge>
                     </Tooltip>
                   )}
                 </Group>
@@ -318,7 +339,7 @@ function SetSection({ set, byLine, validated, answerLink, path }: { set: PoaSet;
             </Alert>
           )}
           {validated && p.changes.length > 0 && (
-            <Alert color="orange" variant="light" p="xs" mt={4} title={`Changed by the clinician on ${p.title}`}>
+            <Alert color="orange" variant="light" p="xs" mt={4} title={marks.changesTitle(p.title)}>
               <List size="sm">
                 {p.changes.map((c) => (
                   <List.Item key={c.questionId}>{answerLink(c.questionId, "change", <>{c.title} {changeText(c)}</>)}</List.Item>
@@ -339,7 +360,7 @@ const COLUMNS: Record<Exclude<PoaCapture["kind"], "bmi" | "file">, [string, stri
   admissions: [["hospital", "Hospital Name"], ["anaesthetic", "Anaesthetic Type"], ["reason", "Reason for Admission"], ["year", "Year"]],
 };
 
-function Capture({ capture, path }: { capture: PoaCapture; path: string }) {
+function Capture({ capture, path }: { capture: PoaCapture; path?: string }) {
   if (capture.kind === "file") return <FileCapture capture={capture} path={path} />;
   if (capture.kind === "bmi") {
     const r = capture.rows[0] ?? {};
@@ -370,7 +391,7 @@ function Capture({ capture, path }: { capture: PoaCapture; path: string }) {
  * A file question's files (S52): each one's name with Download (an attachment, never shown inside our
  * site), as the Files section's are.
  */
-function FileCapture({ capture, path }: { capture: PoaCapture; path: string }) {
+function FileCapture({ capture, path }: { capture: PoaCapture; path?: string }) {
   return (
     <Stack gap={4}>
       {capture.rows.map((r, i) => {
@@ -379,7 +400,7 @@ function FileCapture({ capture, path }: { capture: PoaCapture; path: string }) {
         return (
           <Group key={`${id}${i}`} gap="xs" align="flex-start" data-testid="poa-file-answer">
             <Text size="sm">{name}</Text>
-            {id && <FileDownload name={name} size="compact-xs" link={() => fileLink(path, id)} />}
+            {id && path && <FileDownload name={name} size="compact-xs" link={() => fileLink(path, id)} />}
           </Group>
         );
       })}
@@ -431,7 +452,7 @@ function AsaGrades({ episode, grades, path, onSaved, readOnly }: {
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+export function Detail({ label, value }: { label: string; value: string }) {
   return (
     <Group gap="xs" wrap="nowrap" align="baseline" data-testid={`poa-detail-${label}`}>
       {/* The label keeps its width, so a long value wraps in its own column (S49 test report 1, F-1). */}

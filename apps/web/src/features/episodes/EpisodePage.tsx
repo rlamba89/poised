@@ -9,6 +9,7 @@ import {
 import { IconArrowLeft } from "@tabler/icons-react";
 import { ageFrom, hqSuggestedAsa, shownSets } from "@poised/clinical";
 import { AUDIENCE_LABELS } from "@/features/chapters/types";
+import { DocumentsButton } from "@/features/documents/DocumentsButton";
 import { api, ApiError } from "@/lib/api";
 import { nationalIdLabel } from "@/lib/config";
 import { formatDate, formatDateTime, formatOptionalDate } from "@/lib/format";
@@ -115,7 +116,10 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
             <Badge color="red" variant="light" data-testid="undelivered-badge">Invite not delivered</Badge>
           )}
         </Group>
-        <Button component={Link} to={`${path}/poa`} variant="default">POA Summary</Button>
+        <Group gap="xs">
+          <DocumentsButton base={base} path={path} />
+          <Button component={Link} to={`${path}/poa`} variant="default">POA Summary</Button>
+        </Group>
       </Group>
       {cancelled && (
         <Alert color="gray" title="This episode is cancelled" data-testid="cancelled">

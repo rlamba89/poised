@@ -29,6 +29,9 @@ function Shell() {
                 <Button component={Link} to="/admin/content" size="xs" variant={pathname.startsWith("/admin/content") ? "light" : "subtle"}>
                   Content library
                 </Button>
+                <Button component={Link} to="/admin/document-templates" size="xs" variant={pathname.startsWith("/admin/document-templates") ? "light" : "subtle"}>
+                  Document templates
+                </Button>
               </>
             )}
             {allHospitals(me).length > 0 && (

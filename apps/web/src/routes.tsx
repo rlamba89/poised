@@ -126,6 +126,23 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/pages/hospital/Content")).Content }),
           },
           {
+            // The trust's document templates (S54): admins of the whole trust, or of this hospital.
+            id: "document-templates",
+            path: `${h}/document-templates`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/DocumentTemplates")).DocumentTemplates }),
+          },
+          {
+            id: "document-template",
+            path: `${h}/document-templates/:tid`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/DocumentTemplates")).DocumentTemplate }),
+          },
+          {
+            // A document for one episode (S54): a template's blocks, in order, read-only.
+            id: "document",
+            path: `${h}/episodes/:eid/documents/:tid`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/Document")).Document }),
+          },
+          {
             // Staff filling in the patient's HQ for them (PAT-09, S14).
             id: "patient-form",
             path: `${h}/episodes/:eid/patient-form`,
@@ -159,6 +176,17 @@ export const routes: RouteObject[] = [
             id: "admin-content",
             path: "/admin/content",
             lazy: async () => ({ Component: (await import("@/pages/admin/Content")).Content }),
+          },
+          {
+            // Preopsis's ready-made document templates (S54, DOC-03).
+            id: "admin-document-templates",
+            path: "/admin/document-templates",
+            lazy: async () => ({ Component: (await import("@/pages/admin/DocumentTemplates")).DocumentTemplates }),
+          },
+          {
+            id: "admin-document-template",
+            path: "/admin/document-templates/:tid",
+            lazy: async () => ({ Component: (await import("@/pages/admin/DocumentTemplates")).DocumentTemplate }),
           },
         ],
       },

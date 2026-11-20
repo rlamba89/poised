@@ -40,6 +40,7 @@ export function switchPath(pathname: string, t: Trust, h: Hospital): string {
   if (pathname.endsWith("/audit") && canSeeAudit(t)) return `${base}/audit`;
   if (pathname.endsWith("/procedures") && canManageProcedures(t)) return `${base}/procedures`;
   if (pathname.endsWith("/content") && canSeeContent(t)) return `${base}/content`;
+  if (/\/document-templates(\/|$)/.test(pathname) && canBuildTemplates(h)) return `${base}/document-templates`;
   if (/\/(episodes|patients)/.test(pathname)) return `${base}/episodes`; // a patient's page is under Episodes
   if (/\/(questionnaires|chapters)/.test(pathname)) return `${base}/questionnaires`;
   return homePath(t, h);
@@ -131,6 +132,12 @@ export const canManageProcedures = (trust: Trust) => atLeast(trust.role, "super_
  */
 export const canSeeContent = (trust: Trust) => atLeast(trust.role, "super_clinician");
 export const canManageContent = (trust: Trust) => atLeast(trust.role, "admin");
+
+/**
+ * Whether the user builds document templates here (S54 answers 1): an admin of the whole trust (for
+ * every hospital or one) or of this hospital (its own). The API checks the same.
+ */
+export const canBuildTemplates = (here: Pick<Here, "role">) => atLeast(here.role, "admin");
 
 export function useHospital(): Here {
   const here = useContext(HospitalContext);
