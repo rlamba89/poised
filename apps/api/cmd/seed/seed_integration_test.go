@@ -54,6 +54,13 @@ func TestSeedTwice(t *testing.T) {
 	if _, err := c.DB.Exec(ctx, `UPDATE content_items SET title = 'Changed' WHERE id = $1`, exampleVideos[1].id); err != nil {
 		t.Fatal(err)
 	}
+	// …and a platform admin changes one ready-made document template and retires another (S54).
+	if _, err := c.DB.Exec(ctx, `UPDATE document_templates SET blocks = '[{"kind":"header"}]' WHERE name = 'GP letter' AND org_id IS NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DB.Exec(ctx, `UPDATE document_templates SET retired = true WHERE name = 'Full POA' AND org_id IS NULL`); err != nil {
+		t.Fatal(err)
+	}
 	// …and retires a demo procedure and clears its default HQ (S19).
 	if _, err := c.DB.Exec(ctx, `UPDATE procedures SET retired = true, default_questionnaire_id = NULL WHERE name = 'Total hip replacement'`); err != nil {
 		t.Fatal(err)
@@ -119,6 +126,16 @@ func TestSeedTwice(t *testing.T) {
 		}
 	}
 
+	// S54: Preopsis's three document templates are there, and the seed left the admin's changes alone.
+	var templates, kept int
+	if err := c.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE (name = 'GP letter' AND jsonb_array_length(blocks) = 1) OR (name = 'Full POA' AND retired))
+		FROM document_templates WHERE org_id IS NULL AND name IN ('Full POA', 'Anaesthetist summary', 'GP letter')`).Scan(&templates, &kept); err != nil {
+		t.Fatal(err)
+	}
+	if templates != 3 || kept != 2 {
+		t.Errorf("%d platform document templates, %d of the 2 changed ones kept; want 3 and 2", templates, kept)
+	}
+
 	// S19: each trust has a published demo HQ and a few procedures, most with it as their default
 	// HQ, one for Hospital A1 only, none retired.
 	var trustWide, a1Only, withDefault, retired, ofOtherTrust int
@@ -157,7 +174,7 @@ func counts(t *testing.T, c *apitest.Client) map[string]int {
 	t.Helper()
 	out := map[string]int{}
 	for _, table := range []string{"categories", "codes", "orgs", "hospitals", "users", "memberships", "platform_admins", "patients",
-		"questionnaires", "questionnaire_versions", "chapters", "procedures", "library_questions", "content_items"} {
+		"questionnaires", "questionnaire_versions", "chapters", "procedures", "library_questions", "content_items", "document_templates"} {
 		var n int
 		if err := c.DB.QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
 			t.Fatalf("%s: %v", table, err)

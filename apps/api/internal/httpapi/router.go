@@ -160,6 +160,10 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/content", admin(s.adminListContent))
 	mux.HandleFunc("POST /api/admin/content", admin(s.adminAddContent))
 	mux.HandleFunc("PATCH /api/admin/content/{cid}", admin(s.adminChangeContent))
+	// Document templates (S54, DOC-03): Preopsis's ready-made ones (document_templates.go).
+	mux.HandleFunc("GET /api/admin/document-templates", admin(s.adminListTemplates))
+	mux.HandleFunc("POST /api/admin/document-templates", admin(s.adminAddTemplate))
+	mux.HandleFunc("PATCH /api/admin/document-templates/{tid}", admin(s.adminChangeTemplate))
 	mux.HandleFunc("GET /api/admin/library-questions", admin(s.adminListStarterQuestions))
 	mux.HandleFunc("PATCH /api/admin/library-questions/{lid}", admin(s.adminRetireStarterQuestion))
 
@@ -197,6 +201,14 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/o/{oid}/content", org(s.addTrustContent))
 	mux.HandleFunc("GET /api/o/{oid}/content/search", org(s.searchContent))
 	mux.HandleFunc("PATCH /api/o/{oid}/content/{cid}", org(s.changeTrustContent))
+
+	// Document templates (S54, DOC-01): the trust's own, built by its whole-trust admins (for every
+	// hospital or one) and by an admin of one hospital (that hospital's); a hospital's list is what
+	// anyone there may open a document with. No patient data (document_templates.go).
+	mux.HandleFunc("GET /api/o/{oid}/document-templates", org(s.listTrustTemplates))
+	mux.HandleFunc("POST /api/o/{oid}/document-templates", org(s.addTrustTemplate))
+	mux.HandleFunc("PATCH /api/o/{oid}/document-templates/{tid}", org(s.changeTrustTemplate))
+	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/document-templates", hosp(s.listHospitalTemplates))
 
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/questionnaires", hosp(s.listQuestionnaires))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/questionnaires", hosp(s.createQuestionnaire))

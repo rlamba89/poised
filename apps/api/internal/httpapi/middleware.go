@@ -42,6 +42,9 @@ type place struct {
 	TrustRole role.Role
 	// Hospitals, on a trust route, are the hospitals the caller is a member of one by one.
 	Hospitals []uuid.UUID
+	// HospitalRoles, on a trust route, is the caller's own role at each of those hospitals (S54: an
+	// admin of one hospital builds that hospital's document templates).
+	HospitalRoles map[uuid.UUID]role.Role
 }
 
 // recoverPanics answers a handler's panic with the plain-language 500 and logs it with its
@@ -157,13 +160,14 @@ func requireOrg(m Memberships, next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "Trust not found.")
 			return
 		}
-		p := place{Org: oid}
+		p := place{Org: oid, HospitalRoles: map[uuid.UUID]role.Role{}}
 		for _, row := range rows {
 			if !row.HospitalID.Valid {
 				p.Role = max(p.Role, role.Highest(row.Role))
 				p.TrustRole = p.Role
 			} else {
 				p.Hospitals = append(p.Hospitals, row.HospitalID.UUID)
+				p.HospitalRoles[row.HospitalID.UUID] = max(p.HospitalRoles[row.HospitalID.UUID], role.Highest(row.Role))
 			}
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), placeKey, p)))

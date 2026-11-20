@@ -85,6 +85,20 @@ type ContentItem struct {
 	UpdatedAt     time.Time     `json:"updatedAt"`
 }
 
+type DocumentTemplate struct {
+	ID         uuid.UUID       `json:"id"`
+	OrgID      uuid.NullUUID   `json:"orgId"`
+	HospitalID uuid.NullUUID   `json:"hospitalId"`
+	Name       string          `json:"name"`
+	Blocks     json.RawMessage `json:"blocks"`
+	Revision   int32           `json:"revision"`
+	Retired    bool            `json:"retired"`
+	CreatedBy  uuid.NullUUID   `json:"createdBy"`
+	CreatedAt  time.Time       `json:"createdAt"`
+	UpdatedBy  uuid.NullUUID   `json:"updatedBy"`
+	UpdatedAt  time.Time       `json:"updatedAt"`
+}
+
 type Episode struct {
 	ID                        uuid.UUID          `json:"id"`
 	HospitalID                uuid.UUID          `json:"hospitalId"`

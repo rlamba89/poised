@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/asarules"
+	"github.com/rlamba89/poised/apps/api/internal/document"
 )
 
 // Fixed ids keep the seed idempotent and the demo data recognisable.
@@ -233,6 +234,9 @@ func seed(ctx context.Context, db interface {
 		if err := seedContent(ctx, tx); err != nil {
 			return err
 		}
+		if err := seedTemplates(ctx, tx); err != nil {
+			return err
+		}
 		return seedDemo(ctx, tx)
 	})
 }
@@ -352,6 +356,20 @@ func seedContent(ctx context.Context, tx pgx.Tx) error {
 		}
 	}
 	fmt.Printf("example videos: %d\n", len(exampleVideos))
+	return nil
+}
+
+// seedTemplates adds Preopsis's ready-made document templates (S54, DOC-03: document.Defaults) to
+// every deployment, like the codes. One already there by name is left as it is, so a platform
+// admin's changes, and a retirement, stay.
+func seedTemplates(ctx context.Context, tx pgx.Tx) error {
+	for _, d := range document.Defaults {
+		if _, err := tx.Exec(ctx, `INSERT INTO document_templates (org_id, name, blocks) VALUES (NULL, $1, $2) ON CONFLICT DO NOTHING`,
+			d.Name, d.Blocks); err != nil {
+			return fmt.Errorf("document template %s: %w", d.Name, err)
+		}
+	}
+	fmt.Printf("document templates: %d\n", len(document.Defaults))
 	return nil
 }
 

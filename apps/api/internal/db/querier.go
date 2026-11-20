@@ -125,6 +125,7 @@ type Querier interface {
 	// account's new contact. Both expire.
 	CreateContactLink(ctx context.Context, arg CreateContactLinkParams) (uuid.UUID, error)
 	CreateContentItem(ctx context.Context, arg CreateContentItemParams) (uuid.UUID, error)
+	CreateDocumentTemplate(ctx context.Context, arg CreateDocumentTemplateParams) (uuid.UUID, error)
 	// The episode and its HQ form on the version, in one statement (S18). Creates nothing (no row)
 	// unless the patient is the trust's and the version is published and one this hospital uses.
 	CreateEpisode(ctx context.Context, arg CreateEpisodeParams) (uuid.UUID, error)
@@ -217,6 +218,9 @@ type Querier interface {
 	// One item, if it's Preopsis's (owner NULL) or this owner's; for a change. A platform admin passes
 	// no owner, so only Preopsis's are found.
 	GetContentItem(ctx context.Context, arg GetContentItemParams) (GetContentItemRow, error)
+	// One template, if it's Preopsis's (owner NULL) or this owner's; for a change. A platform admin
+	// passes no owner, so only Preopsis's are found.
+	GetDocumentTemplate(ctx context.Context, arg GetDocumentTemplateParams) (GetDocumentTemplateRow, error)
 	// With its HQ form (S18): the version, the patient's submit and who sent it keep their names
 	// from before forms, so the episode's JSON is unchanged; hq_form_id holds the answers.
 	GetEpisode(ctx context.Context, arg GetEpisodeParams) (GetEpisodeRow, error)
@@ -355,6 +359,10 @@ type Querier interface {
 	// trust, newest first, with the hospital's name. Suspended trusts and hospitals are left out
 	// (ORG-03). org, hospital and patient ids are for the audit log, never sent.
 	ListHome(ctx context.Context, accountID uuid.NullUUID) ([]ListHomeRow, error)
+	// What a clinician at the hospital may open a document with: the trust's active templates for
+	// every hospital and this hospital's own; Preopsis's active ones only while it has none of those
+	// (DOC-03).
+	ListHospitalTemplates(ctx context.Context, arg ListHospitalTemplatesParams) ([]ListHospitalTemplatesRow, error)
 	// The question library (S24): the platform's starter set (org_id NULL) and each trust's own.
 	// The platform's library and this trust's, matching the search (in the title or a tag, any case;
 	// '' matches everything), by title. A retired platform question (S33) only with with_retired.
@@ -395,6 +403,9 @@ type Querier interface {
 	// The platform library's questions (org_id NULL, the same for every trust), for pre-fill from
 	// another trust (S26): only their keys may match another trust's question by key.
 	ListPlatformLibraryElements(ctx context.Context) ([]json.RawMessage, error)
+	// Document templates (S54): Preopsis's ready-made ones (org_id NULL) and each trust's own.
+	// Preopsis's templates, retired ones included (last), for the platform admin's page.
+	ListPlatformTemplates(ctx context.Context) ([]ListPlatformTemplatesRow, error)
 	// Pre-fill's earlier answers (S25): every submitted HQ form of the patient's in ONE trust, newest
 	// submit first, with each of its version's Question Sets and the answers to use from it: the
 	// clinician's validated copy, and the patient's. The patient's are the records joined to their
@@ -447,6 +458,8 @@ type Querier interface {
 	// Every Question Set of the trust's published and retired versions (S23): where each question
 	// key is used, and its options as published. Newest version first within each questionnaire.
 	ListTrustPublishedContents(ctx context.Context, orgID uuid.UUID) ([]ListTrustPublishedContentsRow, error)
+	// The trust's Templates page: its own, retired ones included, then Preopsis's active ones (to copy).
+	ListTrustTemplates(ctx context.Context, orgID uuid.NullUUID) ([]ListTrustTemplatesRow, error)
 	// The episode's messages that didn't reach the patient since its latest invite or Resend (S17):
 	// a later Resend starts afresh. status: for a status message (S21), the status it was sent for.
 	ListUndeliveredMessages(ctx context.Context, episodeID uuid.UUID) ([]ListUndeliveredMessagesRow, error)
@@ -736,6 +749,7 @@ type Querier interface {
 	UnlinkAccountRecords(ctx context.Context, accountID uuid.NullUUID) ([]UnlinkAccountRecordsRow, error)
 	UpdateChapterMeta(ctx context.Context, arg UpdateChapterMetaParams) (int64, error)
 	UpdateContentItem(ctx context.Context, arg UpdateContentItemParams) error
+	UpdateDocumentTemplate(ctx context.Context, arg UpdateDocumentTemplateParams) error
 	// The details staff edit (the status has its own routes, S20). Changes nothing if the episode's
 	// revision is no longer the one the caller's page loaded: someone, or the workflow, changed it
 	// since.
