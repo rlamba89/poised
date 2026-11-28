@@ -1,0 +1,26 @@
+[
+  {
+    "id": "eq5d5l",
+    "name": "EQ-5D-5L",
+    "optIn": "instrument.eq5d5l",
+    "owner": "EuroQol Research Foundation",
+    "licence": "© EuroQol Research Foundation. EQ-5D™ is a trade mark of the EuroQol Research Foundation. Free for non-commercial users after registration; commercial use needs a paid licence from EuroQol, which also supplies the digital version's wording.",
+    "source": "EQ-5D-5L, UK (English) v1.3, the paper self-complete version (EuroQol). The index uses the value set the deployment names (country config)."
+  },
+  {
+    "id": "oxfordhip",
+    "name": "Oxford Hip Score",
+    "optIn": "instrument.oxfordHip",
+    "owner": "Oxford University Innovation",
+    "licence": "© Oxford University Innovation Limited. Free for publicly funded healthcare (such as NHS trusts); commercial use needs a licence from Oxford University Innovation.",
+    "source": "Oxford Hip Score: Dawson J et al. J Bone Joint Surg Br 1996;78(2):185–90, scored 0–48 (each item 4 to 0) as in Murray DW et al. J Bone Joint Surg Br 2007;89(8):1010–4."
+  },
+  {
+    "id": "oxfordknee",
+    "name": "Oxford Knee Score",
+    "optIn": "instrument.oxfordKnee",
+    "owner": "Oxford University Innovation",
+    "licence": "© Oxford University Innovation Limited. Free for publicly funded healthcare (such as NHS trusts); commercial use needs a licence from Oxford University Innovation.",
+    "source": "Oxford Knee Score: Dawson J et al. J Bone Joint Surg Br 1998;80(1):63–9, scored 0–48 (each item 4 to 0) as in Murray DW et al. J Bone Joint Surg Br 2007;89(8):1010–4."
+  }
+]

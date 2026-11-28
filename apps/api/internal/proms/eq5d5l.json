@@ -1,0 +1,172 @@
+{
+  "pages": [
+    {
+      "name": "p_eq5d5l",
+      "title": "EQ-5D-5L",
+      "elements": [
+        {
+          "type": "html",
+          "name": "eq5d_intro",
+          "markdown": "Under each heading, please choose the ONE answer that best describes your health TODAY."
+        },
+        {
+          "type": "radiogroup",
+          "name": "eq5d_mobility",
+          "title": "MOBILITY",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "1",
+              "text": "I have no problems in walking about"
+            },
+            {
+              "value": "2",
+              "text": "I have slight problems in walking about"
+            },
+            {
+              "value": "3",
+              "text": "I have moderate problems in walking about"
+            },
+            {
+              "value": "4",
+              "text": "I have severe problems in walking about"
+            },
+            {
+              "value": "5",
+              "text": "I am unable to walk about"
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "eq5d_selfcare",
+          "title": "SELF-CARE",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "1",
+              "text": "I have no problems washing or dressing myself"
+            },
+            {
+              "value": "2",
+              "text": "I have slight problems washing or dressing myself"
+            },
+            {
+              "value": "3",
+              "text": "I have moderate problems washing or dressing myself"
+            },
+            {
+              "value": "4",
+              "text": "I have severe problems washing or dressing myself"
+            },
+            {
+              "value": "5",
+              "text": "I am unable to wash or dress myself"
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "eq5d_activities",
+          "title": "USUAL ACTIVITIES (e.g. work, study, housework, family or leisure activities)",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "1",
+              "text": "I have no problems doing my usual activities"
+            },
+            {
+              "value": "2",
+              "text": "I have slight problems doing my usual activities"
+            },
+            {
+              "value": "3",
+              "text": "I have moderate problems doing my usual activities"
+            },
+            {
+              "value": "4",
+              "text": "I have severe problems doing my usual activities"
+            },
+            {
+              "value": "5",
+              "text": "I am unable to do my usual activities"
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "eq5d_pain",
+          "title": "PAIN / DISCOMFORT",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "1",
+              "text": "I have no pain or discomfort"
+            },
+            {
+              "value": "2",
+              "text": "I have slight pain or discomfort"
+            },
+            {
+              "value": "3",
+              "text": "I have moderate pain or discomfort"
+            },
+            {
+              "value": "4",
+              "text": "I have severe pain or discomfort"
+            },
+            {
+              "value": "5",
+              "text": "I have extreme pain or discomfort"
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "eq5d_anxiety",
+          "title": "ANXIETY / DEPRESSION",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "1",
+              "text": "I am not anxious or depressed"
+            },
+            {
+              "value": "2",
+              "text": "I am slightly anxious or depressed"
+            },
+            {
+              "value": "3",
+              "text": "I am moderately anxious or depressed"
+            },
+            {
+              "value": "4",
+              "text": "I am severely anxious or depressed"
+            },
+            {
+              "value": "5",
+              "text": "I am extremely anxious or depressed"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "name": "eq5d_vas",
+          "title": "Your health today",
+          "inputType": "number",
+          "min": 0,
+          "max": 100,
+          "isRequired": true,
+          "validators": [
+            {
+              "type": "regex",
+              "regex": "^[0-9]+$",
+              "text": "Please write a whole number from 0 to 100."
+            }
+          ],
+          "description": "We would like to know how good or bad your health is TODAY. This scale is numbered from 0 to 100. 100 means the best health you can imagine. 0 means the worst health you can imagine. Please write the number, from 0 to 100, that shows how your health is TODAY."
+        }
+      ]
+    }
+  ]
+}

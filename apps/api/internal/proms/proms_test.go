@@ -1,0 +1,72 @@
+package proms
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/rlamba89/poised/apps/api/internal/settings"
+)
+
+func TestTheLibrary(t *testing.T) {
+	if len(All) != 3 || All[0].ID != "eq5d5l" || All[1].ID != "oxfordhip" || All[2].ID != "oxfordknee" {
+		t.Fatalf("All = %+v", All)
+	}
+	for _, p := range All {
+		if p.Name == "" || p.Owner == "" || p.Licence == "" || p.Source == "" || len(p.Content) == 0 {
+			t.Errorf("%s is missing something: %+v", p.ID, p)
+		}
+		if d, ok := settings.Lookup(p.OptIn); !ok || !d.OptIn || d.Kind != settings.Bool {
+			t.Errorf("%s: its opt-in %q isn't a setting", p.ID, p.OptIn)
+		}
+		if settings.LicenceKey(p.OptIn) == "" {
+			t.Errorf("%s has no licence note", p.ID)
+		}
+		var doc struct {
+			Pages []struct{ Elements []json.RawMessage } `json:"pages"`
+		}
+		if err := json.Unmarshal(p.Content, &doc); err != nil || len(doc.Pages) != 1 {
+			t.Errorf("%s: content isn't one page: %v", p.ID, err)
+		}
+	}
+	if _, ok := Lookup("oxfordhip"); !ok {
+		t.Error("Lookup")
+	}
+	if _, ok := Lookup("nope"); ok {
+		t.Error("Lookup of an unknown instrument")
+	}
+}
+
+// The opt-in check (plan C9's unit test; S57 and S58 call it): PROMs on at the hospital, and the
+// instrument's own opt-in on; a trust's check-in needs only PROMs.
+func TestAllowed(t *testing.T) {
+	on, off := json.RawMessage("true"), json.RawMessage("false")
+	at := func(org, hospital settings.Values) settings.Values {
+		return settings.Effective(settings.Platform(), org, hospital)
+	}
+	cases := []struct {
+		name          string
+		org, hospital settings.Values
+		instrument    string
+		want          bool
+	}{
+		{"nothing set: PROMs are off", nil, nil, "eq5d5l", false},
+		{"nothing set: a check-in needs PROMs too", nil, nil, CheckIn, false},
+		{"PROMs on, the instrument off", settings.Values{"feature.proms": on}, nil, "eq5d5l", false},
+		{"PROMs on: a check-in is allowed", settings.Values{"feature.proms": on}, nil, CheckIn, true},
+		{"both on for the trust", settings.Values{"feature.proms": on, "instrument.eq5d5l": on}, nil, "eq5d5l", true},
+		{"the instrument on, PROMs off", settings.Values{"instrument.eq5d5l": on}, nil, "eq5d5l", false},
+		{"another instrument's opt-in doesn't count", settings.Values{"feature.proms": on, "instrument.eq5d5l": on}, nil, "oxfordhip", false},
+		{"the hospital opts out of the trust's yes", settings.Values{"feature.proms": on, "instrument.oxfordHip": on},
+			settings.Values{"instrument.oxfordHip": off}, "oxfordhip", false},
+		{"the hospital opts in where the trust says no", settings.Values{"feature.proms": off},
+			settings.Values{"feature.proms": on, "instrument.oxfordKnee": on}, "oxfordknee", true},
+		{"the hospital turns PROMs off", settings.Values{"feature.proms": on, "instrument.eq5d5l": on},
+			settings.Values{"feature.proms": off}, "eq5d5l", false},
+		{"an instrument Preopsis hasn't", settings.Values{"feature.proms": on}, nil, "nope", false},
+	}
+	for _, c := range cases {
+		if got := Allowed(at(c.org, c.hospital), c.instrument); got != c.want {
+			t.Errorf("%s: Allowed = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

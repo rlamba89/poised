@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -67,6 +68,10 @@ const (
 	// ObsRanges is the observations' soft ranges and hard limits by measure (S46), checked by
 	// internal/observation: the measures not given keep the platform's.
 	ObsRanges Kind = "obsRanges"
+	// Licence is a licensed instrument's licence note (S56 answers 4, PRM-08): who holds it and until
+	// when, {"holder": "…", "until": "2027-03-31"}, either may be "". A note, never a switch: a past
+	// date only warns.
+	Licence Kind = "licence"
 )
 
 // Def is one setting.
@@ -89,6 +94,8 @@ type Def struct {
 	LinkFor string `json:"-"`
 	// Measures are what an obsRanges setting covers, for its editor (labels, units, decimals).
 	Measures []observation.Measure `json:"measures,omitempty"`
+	// For is the opt-in a licence note belongs to ("instrument.eq5d5l").
+	For string `json:"for,omitempty"`
 }
 
 // Placeholders are the names a message template may use.
@@ -140,6 +147,10 @@ var Defs = []Def{
 	{Key: "instrument.eq5d5l", Label: "EQ-5D-5L (licensed)", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false)},
 	{Key: "instrument.oxfordHip", Label: "Oxford Hip Score (licensed)", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false)},
 	{Key: "instrument.oxfordKnee", Label: "Oxford Knee Score (licensed)", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false)},
+	// S56 answers 4: each instrument's licence note, set where its opt-in is (the platform admin's).
+	licence("instrument.eq5d5l", "EQ-5D-5L licence"),
+	licence("instrument.oxfordHip", "Oxford Hip Score licence"),
+	licence("instrument.oxfordKnee", "Oxford Knee Score licence"),
 
 	{Key: "branding.logoUrl", Label: "Logo web address", Group: gPatients, Level: Hospital, Kind: URL,
 		Help: "A link to the logo image. Uploading a file comes later.", Default: j(""), Max: 2000},
@@ -223,6 +234,45 @@ var Defs = []Def{
 		Default: j("")},
 }
 
+// licence is the licence note beside an instrument's opt-in.
+func licence(instrument, label string) Def {
+	return Def{Key: "licence." + strings.TrimPrefix(instrument, "instrument."), Label: label, Group: gOptIns, Level: Hospital,
+		Kind: Licence, OptIn: true, For: instrument, Default: j(LicenceNote{})}
+}
+
+// LicenceKey is the licence note's key for an instrument's opt-in ("instrument.eq5d5l" →
+// "licence.eq5d5l"), or "" for a key that has none.
+func LicenceKey(optIn string) string {
+	for _, d := range Defs {
+		if d.Kind == Licence && d.For == optIn {
+			return d.Key
+		}
+	}
+	return ""
+}
+
+// LicenceNote is who holds an instrument's licence and until when (a date, YYYY-MM-DD); either may
+// be "".
+type LicenceNote struct {
+	Holder string `json:"holder"`
+	Until  string `json:"until"`
+}
+
+// Expired says whether the licence ran out before today (YYYY-MM-DD, in the hospital's or the
+// deployment's time zone): it's good to the end of its day. No date: never.
+func (l LicenceNote) Expired(today string) bool { return l.Until != "" && l.Until < today }
+
+// LicenceOf reads a licence note from settings values; false when there's none, or it's empty.
+func LicenceOf(v Values, key string) (LicenceNote, bool) {
+	var l LicenceNote
+	if !strict(v[key], &l) || l == (LicenceNote{}) {
+		return LicenceNote{}, false
+	}
+	return l, true
+}
+
+const maxHolder = 200
+
 func j(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -301,6 +351,8 @@ func Validate(key string, raw json.RawMessage) (json.RawMessage, string) {
 			return nil, fmt.Sprintf("%s: enter a whole number from %d to %d.", d.Label, d.Min, d.Max)
 		}
 		return j(n), ""
+	case Licence:
+		return validLicence(d, raw)
 	case ObsRanges:
 		r, msg := parseRanges(d, raw)
 		if msg != "" {
@@ -386,6 +438,28 @@ func Validate(key string, raw json.RawMessage) (json.RawMessage, string) {
 		}
 	}
 	return j(s), ""
+}
+
+// validLicence checks a licence note: exactly a holder and a date, each text, the date a real one.
+func validLicence(d Def, raw json.RawMessage) (json.RawMessage, string) {
+	var in map[string]json.RawMessage
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &in) != nil || len(in) != 2 {
+		return nil, d.Label + ": give the holder and the date."
+	}
+	var l LicenceNote
+	if !strict(in["holder"], &l.Holder) || !strict(in["until"], &l.Until) {
+		return nil, d.Label + ": give the holder and the date."
+	}
+	l.Holder, l.Until = strings.TrimSpace(l.Holder), strings.TrimSpace(l.Until)
+	if utf8.RuneCountInString(l.Holder) > maxHolder {
+		return nil, fmt.Sprintf("%s: the holder must be %d characters or fewer.", d.Label, maxHolder)
+	}
+	if l.Until != "" {
+		if _, err := time.Parse(time.DateOnly, l.Until); err != nil {
+			return nil, d.Label + ": the date must be a real date, such as 2027-03-31."
+		}
+	}
+	return j(l), ""
 }
 
 // parseRanges reads an obsRanges value. A limit missing, null or not a number would read as 0, so

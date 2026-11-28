@@ -1,0 +1,411 @@
+{
+  "pages": [
+    {
+      "name": "p_oxfordhip",
+      "title": "Oxford Hip Score",
+      "elements": [
+        {
+          "type": "html",
+          "name": "ohs_intro",
+          "markdown": "**Problems with your hip.** During the past 4 weeks… Please choose one answer for every question."
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_1",
+          "title": "How would you describe the pain you usually had from your hip?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "None",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "Very mild",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "Mild",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Moderate",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "Severe",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_2",
+          "title": "Have you had any trouble with washing and drying yourself (all over) because of your hip?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "No trouble at all",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "Very little trouble",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "Moderate trouble",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Extreme difficulty",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "Impossible to do",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_3",
+          "title": "Have you had any trouble getting in and out of a car or using public transport because of your hip? (whichever you tend to use)",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "No trouble at all",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "Very little trouble",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "Moderate trouble",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Extreme difficulty",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "Impossible to do",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_4",
+          "title": "Have you been able to put on a pair of socks, stockings or tights?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "Yes, Easily",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "With little difficulty",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "With moderate difficulty",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "With extreme difficulty",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "No, Impossible",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_5",
+          "title": "Could you do the household shopping on your own?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "Yes, Easily",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "With little difficulty",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "With moderate difficulty",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "With extreme difficulty",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "No, Impossible",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_6",
+          "title": "For how long have you been able to walk before pain from your hip becomes severe? (with or without a stick)",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "No pain/More than 30 minutes",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "16 to 30 minutes",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "5 to 15 minutes",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Around the house only",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "Not at all - pain severe on walking",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_7",
+          "title": "Have you been able to climb a flight of stairs?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "Yes, Easily",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "With little difficulty",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "With moderate difficulty",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "With extreme difficulty",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "No, Impossible",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_8",
+          "title": "After a meal (sat at a table), how painful has it been for you to stand up from a chair because of your hip?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "Not at all painful",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "Slightly painful",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "Moderately painful",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Very painful",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "Unbearable",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_9",
+          "title": "Have you been limping when walking, because of your hip?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "Rarely/never",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "Sometimes, or just at first",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "Often, not just at first",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Most of the time",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "All of the time",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_10",
+          "title": "Have you had any sudden, severe pain - 'shooting', 'stabbing' or 'spasms' - from the affected hip?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "No days",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "Only 1 or 2 days",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "Some days",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Most days",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "Every day",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_11",
+          "title": "How much has pain from your hip interfered with your usual work (including housework)?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "Not at all",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "A little bit",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "Moderately",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Greatly",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "Totally",
+              "score": 0
+            }
+          ]
+        },
+        {
+          "type": "radiogroup",
+          "name": "ohs_12",
+          "title": "Have you been troubled by pain from your hip in bed at night?",
+          "isRequired": true,
+          "choices": [
+            {
+              "value": "4",
+              "text": "No nights",
+              "score": 4
+            },
+            {
+              "value": "3",
+              "text": "Only 1 or 2 nights",
+              "score": 3
+            },
+            {
+              "value": "2",
+              "text": "Some nights",
+              "score": 2
+            },
+            {
+              "value": "1",
+              "text": "Most nights",
+              "score": 1
+            },
+            {
+              "value": "0",
+              "text": "Every night",
+              "score": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

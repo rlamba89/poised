@@ -10,7 +10,8 @@
     "test": "vitest run",
     "lint": "tsc --noEmit",
     "assessments": "node scripts/assessments.mjs",
-    "documents": "node scripts/documents.mjs"
+    "documents": "node scripts/documents.mjs",
+    "proms": "node scripts/proms.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

@@ -265,7 +265,7 @@ func TestFileSharedMessage(t *testing.T) {
 
 func TestOptInKeys(t *testing.T) {
 	for _, d := range Defs {
-		want := strings.HasPrefix(d.Key, "feature.") || strings.HasPrefix(d.Key, "instrument.")
+		want := strings.HasPrefix(d.Key, "feature.") || strings.HasPrefix(d.Key, "instrument.") || strings.HasPrefix(d.Key, "licence.")
 		if d.OptIn != want {
 			t.Errorf("%s: OptIn = %v", d.Key, d.OptIn)
 		}
@@ -409,5 +409,58 @@ func TestDefaultDocumentSetting(t *testing.T) {
 	}
 	if !strings.Contains(d.Help, "Preopsis's default document") || strings.Contains(d.Help, "Full POA") {
 		t.Errorf("help %q should say nothing chosen is Preopsis's default document, without naming it", d.Help)
+	}
+}
+
+// S56 answers 4 (PRM-08): beside each licensed instrument's opt-in, who holds its licence and until
+// when, set by the platform admin like the opt-in, for the trust or a hospital.
+func TestLicenceNotes(t *testing.T) {
+	for _, instrument := range []string{"instrument.eq5d5l", "instrument.oxfordHip", "instrument.oxfordKnee"} {
+		key := LicenceKey(instrument)
+		d, ok := Lookup(key)
+		if !ok || d.Kind != Licence || !d.OptIn || d.Level != Hospital || d.For != instrument {
+			t.Errorf("%s = %+v, %v", key, d, ok)
+		}
+	}
+	if LicenceKey("feature.proms") != "" {
+		t.Error("only an instrument has a licence")
+	}
+	ok := []struct{ in, want string }{
+		{`{"holder": "  Trust A NHS  ", "until": "2027-03-31"}`, `{"holder":"Trust A NHS","until":"2027-03-31"}`},
+		{`{"holder": "Trust A", "until": ""}`, `{"holder":"Trust A","until":""}`},
+		{`{"holder": "", "until": "2027-03-31"}`, `{"holder":"","until":"2027-03-31"}`},
+		{`{"holder": "", "until": ""}`, `{"holder":"","until":""}`},
+	}
+	for _, c := range ok {
+		got, msg := Validate("licence.eq5d5l", raw(c.in))
+		if msg != "" || string(got) != c.want {
+			t.Errorf("%s: got %s, %q; want %s", c.in, got, msg, c.want)
+		}
+	}
+	for _, bad := range []string{
+		`{"holder": "A", "until": "31/03/2027"}`, `{"holder": "A", "until": "2027-02-30"}`, `{"holder": 1, "until": ""}`,
+		`{"holder": "A"}`, `{"holder": "A", "until": "", "extra": 1}`, `"Trust A"`, `null`,
+		`{"holder": "` + strings.Repeat("x", 201) + `", "until": ""}`,
+	} {
+		if _, msg := Validate("licence.eq5d5l", raw(bad)); msg == "" {
+			t.Errorf("%s should be refused", bad)
+		}
+	}
+}
+
+func TestLicenceExpired(t *testing.T) {
+	l := LicenceNote{Holder: "Trust A", Until: "2027-03-31"}
+	if l.Expired("2027-03-31") || !l.Expired("2027-04-01") || l.Expired("2026-11-28") {
+		t.Error("a licence is good to the end of its day")
+	}
+	if (LicenceNote{Holder: "Trust A"}).Expired("2099-01-01") {
+		t.Error("no date: never expired")
+	}
+	got, ok := LicenceOf(Values{"licence.eq5d5l": raw(`{"holder":"Trust A","until":"2027-03-31"}`)}, "licence.eq5d5l")
+	if !ok || got != l {
+		t.Errorf("LicenceOf = %+v, %v", got, ok)
+	}
+	if _, ok := LicenceOf(Values{"licence.eq5d5l": raw(`{"holder":"","until":""}`)}, "licence.eq5d5l"); ok {
+		t.Error("an empty note is no note")
 	}
 }
