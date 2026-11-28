@@ -60,6 +60,11 @@ Not started. **Split 19 Nov 2026** into six sessions ([sessions](../sessions/REA
 - a Question Set block chooses validated answers, the patient's, or both (answers 3);
 - the renderer reuses the POA Summary's Question Set component and its data helpers; the other blocks are plain lists.
 
+**S55 built 20 Nov 2026, tested 27 Nov** ([build notes](../sessions/S55-printed-documents/build-notes.md)): test reports 1 and 2 all passed, with fixes from exploring (an emoji the font lacks, the page header with long names); test report 3 all passed (14 of 14). Verification 1 needed fixes, done test-first; test reports 4 and 5 found two table faults in a long table that runs onto the next page (fixed); test report 6 all passed (11 of 11); **verified 28 Nov** (verification 2). Differences from this plan:
+- **the PDF is a real PDF made in the browser with React-PDF**, not the browser's print of the page (Rahul, S55 answers 1; D-3 agreed in that form); the renderer reuses the document's blocks (`documentBlocks`), drawn again for paper (`paper.ts`, `DocumentPdf.tsx`), not the POA Summary's components;
+- the POA Summary's Print opens the hospital's default document (`documents.default`, else Preopsis's "Full POA"), which is always offered at the hospital; each Print or Download PDF is an audit row naming the template; the paper size is country config (`PAPER_SIZE`);
+- **the sign-off block is removed** (Rahul, 21 Nov, after test report 1): DOC-01's list is ten blocks; migration 00044 took it out of saved templates.
+
 Each brief's questions may change this plan; the differences are recorded here as the sessions are built. The ones that would:
 - S56 asks which EQ-5D-5L value set to use, after checking EuroQol's and NICE's current guidance (this plan says "the UK value set");
 - S58 recommends no new `recovery` status (the episode stays Discharged, marked, and auto-archive waits);

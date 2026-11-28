@@ -57,6 +57,24 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S55's test reports (21 and 27 Nov; [report 2](sessions/S55-printed-documents/test-report-2.md), [report 4](sessions/S55-printed-documents/test-report-4.md); none blocking)
+
+- **A PDF prints a script its font lacks as one "�"** (Chinese, Japanese, Korean, Arabic, Hindi…: DejaVu Sans covers Latin, Greek and Cyrillic). A name such as "王小明" prints as "�", with no warning; the screen shows it. *Accepted for now (Rahul, 27 Nov: UK records almost always hold names in Latin letters).* **Go-live or a new country:** embed fallback fonts (e.g. Noto Sans for the scripts needed; the CJK one is about 16 MB per weight, so loaded only when a document needs it), or warn on the document page.
+- **The template editor doesn't warn about unsaved changes** (S54): leaving the page drops the edits silently.
+- **A patient's name limit counts bytes, not characters** (S13, `patients.go`: `len(name) > 100`; `accounts.go` counts characters): a Greek, Cyrillic or Chinese name is "too long" at about 33 to 50 characters.
+- **A long hospital number crowds the next column on the episode page's details card** (S13/S19; cosmetic): `H55NOHYPHENLONGHOSPITALNUMBER1141ABCDEFGHIJ` runs up to the "Procedure" label beside it (S55 test report 3).
+- **`test_audit.py`'s bad-filters journey can time out after the CSV journey** on a long-lived dev database (S55 verification 1's run: the Audit page's first rows took over 15 s just after the 1.8 GB CSV was streamed; it passes alone). Same cause as below.
+- **J5's suggested-ASA journey can time out on the same database** (S55 test report 4's fix run): the episode page's "Suggested ASA" line didn't appear within 15 s once; it passed alone in 19 s.
+- **The console's Document templates list doesn't mark Preopsis's default document** (S55 test report 4, X-3; a suggestion): a platform admin renaming or retiring it can't see that every hospital without a choice falls back to it.
+- **Enter doesn't submit "New template"** (S54; S55 test report 4, X-4): in the console's and the trust's New template form, typing a name and pressing Enter does nothing; Create must be clicked.
+- **Print's tab can't be reloaded after a minute** (S55 test report 4, X-5): the PDF's `blob:` address is freed after 60 s (verification 1, V-3), so a reload there fails; pressing Print again makes a new one. A friendlier message only if Rahul wants one.
+- **From S55 verification 2 (28 Nov; [verify.md](sessions/S55-printed-documents/verify.md); minor, none blocking):**
+  - **Once Preopsis's default document is retired, nothing can move the mark** (`platform_default`): every hospital without a choice falls back to the first template offered, and the seed marks one only when none is marked. Fix with the console's X-3 above: let a platform admin choose Preopsis's default.
+  - **A hospital's own default, retired, falls back to Preopsis's, not to the trust's choice** that it overrode (`defaultDocument` reads only the effective value). That's what the brief and the Settings help say; ask Rahul whether the trust's choice should come first.
+  - **`documents.default` keeps an id as it was sent** (`settings.Validate` only parses it): an uppercase or braced id works in Go but the Settings page wouldn't match it and would say the chosen one is retired. Only a hand-made request can send one; store `uuid.String()`.
+  - **`test_audit.py`'s CSV journey counts rows once, without waiting for the list to settle** (`shown = rows.count()`): in verification 2's full run it saw 20, then 22. It passed alone (6 of 6).
+- **The whole-trust audit CSV is huge** (1.8 GB for 194,481 rows on the dev database): S11's "Listed episodes" rows each name every patient listed. Worth a look before a real trust's log grows.
+
 ### From S54's build (19 Nov; [build notes](sessions/S54-document-templates/build-notes.md); none blocking)
 
 - **Before go-live (C10): a clinician checks what Preopsis's "Anaesthetist summary" and "GP letter" hold** (S54 answers 2: made up for now; `packages/clinical/src/documents.ts` `PLATFORM_TEMPLATES`). A deployment already seeded keeps its old ones: change them in the console, or by a migration.
@@ -83,7 +101,7 @@ docker compose up -d --force-recreate db
   - The editor allows any block twice, a second Header or Sign-off footer too. **For Rahul:** leave it, or allow only the Question Set summary to repeat?
   - With every template of a trust retired, the Templates page doesn't say clinicians are back on Preopsis's (the line shows only when the trust has none at all).
   - A name is cut at 100 characters as it's typed, with no message.
-- **A document isn't audited as a document:** opening one writes the episode's usual read rows (`episode.view`, `answers.view`, and the observations, assessments, files and tasks lists it shows), not a "document opened" row naming the template. S55's question 3 asks about a row per print.
+- **A document isn't audited as a document:** opening one writes the episode's usual read rows (`episode.view`, `answers.view`, and the observations, assessments, files and tasks lists it shows), not a "document opened" row naming the template. *S55: each Print or Download PDF now writes a `document.print` row naming the template (answers 3); opening one still doesn't.*
 
 ### From S52's build (15 Nov; [build notes](sessions/S52-hq-file-question/build-notes.md); none blocking)
 
@@ -444,7 +462,7 @@ docker compose up -d --force-recreate db
 
 ### From S46's test reports (29–30 Oct; minor, not fixed in S46)
 
-- **Print:** in the POA Summary's print layout the Hospital BMI value wraps ("25.5 (measured 29/10/2026, / 17:19)") and sits slightly left of its column.
+- ~~**Print:** in the POA Summary's print layout the Hospital BMI value wraps ("25.5 (measured 29/10/2026, / 17:19)") and sits slightly left of its column.~~ *Closed 20 Nov (S55): the web page is no longer printed; Print opens the default document, whose PDF puts each value in its own column beside its label.*
 - **An earlier-timed reading** sorts below the newer ones (newest measured first), often off screen, with no other sign it was saved. A short "Saved" note, or briefly highlighting it, would help.
 - **The Tasks card's Complete button is cut off** ("Comple") at 390 px wide (S21's card).
 - **Two "Opened an episode's observations" audit rows per page load** in dev: React's development double effects (and the POA Summary's own load). Check the count on QA.
@@ -793,7 +811,7 @@ docker compose up -d --force-recreate db
   - **The POA Summary lists a clinician's change to a question that a later change hid.** E.g. the clinician changes "Do you vape?", then sets smoking to No, which hides it; the summary still says "Do you vape? Patient answered “No”, now “Yes”". Answers to hidden questions are kept (`packages/clinical`).
   - **An empty Question Set (no pages) can be published.** The patient sees it as Complete, and the validate screen shows SurveyJS's "The survey doesn't contain any visible elements."
   - **A non-clinician sees "New episode"** above "Only clinicians can see patients and episodes."
-  - **The printed POA Summary would include screen-only controls:** Add comment, the two tabs and the section chevrons (the print CSS hides only `.sj-no-print` and the header). Rahul to click Print once to check.
+  - ~~**The printed POA Summary would include screen-only controls:** Add comment, the two tabs and the section chevrons (the print CSS hides only `.sj-no-print` and the header). Rahul to click Print once to check.~~ *Closed 20 Nov (S55): the web page is no longer printed (its print rules are gone); Print opens the default document, a PDF made by React-PDF with nothing from the screen in it.*
   - **Enter doesn't save a test case** in the preview's Test cases box; you must click **Save answers** (S04 report 3).
 - **From S04's verification, 12 Oct** (minor; details in [S04 verify.md](sessions/S04-react-vite/verify.md)):
   - **The editor writes `?set=`/`&page=` with `window.history.replaceState`,** behind React Router's back (F-2). It works (it keeps the router's history state), but the router's own `location.search` goes stale. Use `useSearchParams` + `setSearchParams(…, { replace: true, preventScrollReset: true })` when `QuestionnaireEditor.tsx` is next touched.

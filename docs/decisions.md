@@ -33,6 +33,57 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 27 Nov 2026: S55 test reports 4 and 5 (table and heading faults fixed)
+
+([test report 4](sessions/S55-printed-documents/test-report-4.md), [build notes](sessions/S55-printed-documents/build-notes.md))
+- **In the PDF, a heading or a table's header row starts a page only with its first piece under it** (`paper.ts`'s `lead`, `DocumentPdf.tsx`'s `Keep` marker before each block and part). Reason: a 40-medicine table left its heading and header row alone at the foot of page 1 (F-1). See §4 for React-PDF's two traps.
+- **Each table row draws its own frame lines** (the header row its top line too), so each page's part of a table is a closed box (F-2).
+- **A Question Set's name in the PDF is only a heading for what follows** (`intro` in `paper.ts`): it starts a page only with the set's first question and its first piece, so a block's title and the set's name aren't left alone at the foot of a page (test report 5, F-1).
+- **Settings' Default document help no longer names "Full POA"**: it says "Preopsis's default document", and the box names the one in use (X-1; a platform admin may rename it).
+
+### 27 Nov 2026: S55 verification 1's fixes
+
+([verify.md](sessions/S55-printed-documents/verify.md), [build notes](sessions/S55-printed-documents/build-notes.md))
+- **A PDF block's height is estimated with each part's padding and gaps** (a table row is about 1.5 lines, not 1). Reason: a table of about 40 rows was kept on one page it didn't fit, and React-PDF squeezed the page, losing its footer (V-1). `DocumentPdf.test.tsx` now reads where the text lands on each page and checks every page has its footer and content, on A4 and Letter.
+- **Preopsis's default document is marked (`document_templates.platform_default`, migration 00045), not found by the name "Full POA".** Reason: a platform admin may rename it (V-2). The seed marks "Full POA" once; Settings names the marked one.
+- **Print's PDF address is freed a minute after the tab loads it**, as Download's is (V-3; a single-page app never "leaves the page").
+- **The hospital's Documents list, default included, is in the database's order** (one query), not re-sorted by Go (V-4).
+
+### 27 Nov 2026: S55 test report 2 (all passed; two header fixes; another script's letters accepted)
+
+([build notes](sessions/S55-printed-documents/build-notes.md))
+- **A PDF's page header is part of each page's flow,** not placed absolutely, so a long name that wraps it onto 3 lines pushes the page's content down instead of running into it (X-1).
+- **A long word breaks in the PDF only after its own hyphens, or (a run of over 30 characters with no hyphen) every 20 characters, never with a hyphen added** (X-2: "Worthingt-" / "on" inside a hyphenated name). `wordPieces` in `apps/web/src/features/documents/paper.ts` is React-PDF's hyphenation callback; an empty piece is a break that adds nothing.
+- **A name in a script DejaVu Sans lacks (e.g. Chinese) prints as one "�": accepted for now** (Rahul, 27 Nov: UK records almost always hold names in Latin letters). Fallback fonts or a warning are a go-live or new-country item ([pending.md](pending.md)).
+
+### 21 Nov 2026: S55 test report 1 (all passed; two fixes from exploring; the sign-off block removed)
+
+([build notes](sessions/S55-printed-documents/build-notes.md))
+- **A character the PDF's font lacks prints as one "�" mark** (an emoji such as 👍 or ⭐; an emoji built from several characters is one mark; 😀 and other characters DejaVu Sans has print as they are). Reason: React-PDF otherwise draws it in its Helvetica fallback, which printed 👍 as "=M" over the next word and hid it (X-1). The mark shows something was there without guessing; the screen still shows the emoji. Builder's choice: `fitText` in `apps/web/src/features/documents/paper.ts`.
+- **The sign-off block is removed** (Rahul, asked about test report 1's C-2: "why do we need signoff?"). Reason: the app already records who did what, and every PDF page's footer says who generated it and when; blank lines for a wet signature add nothing. DOC-01 now lists ten blocks. Migration 00044 takes it out of every saved template (Preopsis's three included), keeping the other blocks, and bumps each one's revision; a template left with no blocks is retired. Go's shape check refuses it (`testdata/cases.json`).
+- **The page header keeps each label with its value** ("NHS number —" never splits across lines; no-break spaces). The patient's name still wraps between its words.
+
+### 20 Nov 2026: S55 built (documents as a PDF; builder's choices; for manual testing)
+
+([build notes](sessions/S55-printed-documents/build-notes.md); [test plan](sessions/S55-printed-documents/test-plan.md))
+- **The PDF's font is DejaVu Sans, embedded** (`dejavu-fonts-ttf`). Reason: PDF's built-in fonts can't print "Łukasz", and Noto Sans (tried first) has no "≥", "→" or "✓", which notes use. Only the letters used are embedded (a PDF is about 30 KB).
+- **A block that fits on a page is never split; a longer one runs on with each note, row and table row whole,** a table's header row repeating. The fit is an estimate in lines (`FITS_ON_A_PAGE` in `paper.ts`).
+- **The default document is always in the hospital's list,** even beside its own templates. Reason: Preopsis's "Full POA" is the default until an admin chooses, and must open at every hospital. Chosen → Full POA → the first offered.
+- **Print opens a new tab on the click and fills it with the PDF;** the POA Summary's Print goes to the default document's page (it doesn't print by itself). Reason: a tab opened after the PDF is made is blocked as a pop-up.
+- **The audit row is written before the PDF is made;** no row, no PDF. The row's template is a new column, `audit_log.document_template_id` (migration 00043), shown as "Printed or downloaded “Full POA”".
+- **No PDF without `PAPER_SIZE` from the config** (the page asks for a reload): no guessed paper.
+- **J14 reads the downloaded PDF with pypdf** (pinned in `e2e/requirements.txt`; run `make e2e-setup` once) instead of Playwright's `page.pdf()`, which would print the web page.
+- **Gotcha (React-PDF 4.9):** a `fixed` footer laid out as a row with the page number (`render`) is drawn far below the page. Keep the page number out of a row; J14 checks every page's footer is on the page.
+
+### 20 Nov 2026: S55's answers (Rahul, asked at the start of `/build-session S55`)
+
+([S55 answers](sessions/S55-printed-documents/answers.md))
+- **A document's PDF is a real PDF built in the browser with React-PDF (`@react-pdf/renderer`, MIT), not the browser's print of a web page.** *Not the brief's recommendation.* Reason (Rahul): "we don't want HTML in the PDF; it should be a proper PDF." The browser's Save as PDF prints the HTML page, may add its own date and web address, and Safari can't number pages "1 of 3". With React-PDF the file is the same in every browser, with the patient's header and the footer ("Page N of M") on every page. **Download PDF** saves it; **Print** opens the same PDF to print. No server; the library loads only on the document page. The cost: each block is drawn a second time for the PDF.
+- **D-3 agreed in that form:** the PDF is made in the browser; a server-side PDF (headless Chromium) stays for later, when PDFs must be stored or sent.
+- **The POA Summary's Print opens the hospital's default document** (the hospital setting `documents.default`; Preopsis's "Full POA" until an admin chooses one). The old print of the web page goes. Reason: the 24 Oct decision that the web page's print isn't good enough.
+- **One audit row per Print or Download PDF** (`document.print`: who, when, which episode and template), no General notes line. It means "asked to print". Reason: a printed document is patient data leaving the system.
+- **The paper size is country config** (`PAPER_SIZE`, A4 for the UK, sent by `GET /api/config`). Reason: A-20.
+
 ### 19 Nov 2026: "chronic health pathways", Buddy Healthcare, and the backlog (Claude's review; Rahul agreed the Jira changes)
 
 ([tender-research.md §6d](market/tender-research.md); the Jira stories named)
@@ -1596,6 +1647,10 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 
 ## 4. Environment gotchas
 
+- **React-PDF 4.9 page breaks (S55 test report 4):**
+  - `minPresenceAhead` on the **first** child of a box does nothing: React-PDF never breaks before the first thing in a box. Put an empty `<View minPresenceAhead={…} />` *before* the box instead (`Keep` in `apps/web/src/features/documents/DocumentPdf.tsx`).
+  - A `fixed` child (a table's repeated header row) counts as content, so a table whose first row moves on still starts on the page with only its header row.
+  - A split box loses its top border, and its part is as tall as the space left on the page: draw a table's frame on its rows.
 - **Jira's REST API names a Blocks link backwards** (found 19 Nov, twice).
   - In `POST /rest/api/3/issueLink` with type `Blocks`, **the blocker goes in `inwardIssue`** and the blocked story goes in `outwardIssue`.
   - The other way round, "A blocks B" shows as "A is blocked by B". Read the issue's `issuelinks` back after creating a link.

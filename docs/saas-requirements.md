@@ -38,7 +38,7 @@ Drafted 2 Oct 2026 with Rahul and revised the same day after his answers. Status
 | A-21 | Superadmin | **Only the owner (Rahul).** Created by hand in each deployment and environment: a Cognito user plus a `platform_admins` row. There's no screen for creating superadmins. | Agreed 8 Oct |
 | D-1 | Server-side form evaluation | A small **Node Lambda** runs `packages/clinical` to compute disclosures, ASA and triage when a patient submits (section 10). This **reverses the 30 Sep "no Node service" decision**. | **Agreed 2 Oct** |
 | D-2 | Database | **Plain Postgres throughout.**<ul><li>**Neon** (AWS London) until the first customer: free tier, sleeps when idle, wakes in under a second.</li><li>**RDS for PostgreSQL** in our own AWS account from the first customer.</li></ul>Both are plain Postgres, so the move is a dump and restore (section 13). | Agreed |
-| D-3 | PDF rendering | Browser print first; a headless-Chromium Lambda later. | Proposed |
+| D-3 | PDF rendering | **A real PDF built in the browser with React-PDF** (`@react-pdf/renderer`): no HTML is printed; the patient's header and the footer ("Page N of M") on every page; Download PDF saves it, Print opens it to print. A headless-Chromium Lambda later, when PDFs must be stored or sent. | **Agreed 20 Nov** (S55; not the browser's print of a web page, Rahul) |
 | D-4 | Lambda layout | **Four functions from one Go codebase**, split by audience and job: staff API, patient API, jobs, and evaluate (Node). Not one Lambda, and not one per route (section 13). | Agreed |
 | D-5 | Frontend | A **plain React SPA (React + Vite + React Router)** on **AWS Amplify Hosting**, replacing Next.js. The Mantine UI and `packages/clinical` stay (section 13). | Agreed |
 
@@ -340,7 +340,7 @@ Existing requirements still apply: PX-01 (phones from 320 px), PX-02 (WCAG 2.2 A
 | ASA-04 | **Test cases** (PRV-05) can expect a suggested ASA and the rules that fire, so changing the rules is caught before publishing. | Should |
 | ASA-05 | ASA can be used in clinician-view conditions, e.g. show the "Anaesthetic plan" capture block when ASA ≥ 3. | Should |
 | TSK-01 | **Episode tasks:** title, created by (a user or a rule), assigned role, done by and when. They're shown on the episode and as a worklist. | Must |
-| DOC-01 | **Custom POA document layouts.** Trust or hospital admins build templates (e.g. "Full POA", "Anaesthetist summary", "GP letter") by picking and ordering blocks from a fixed list:<ul><li>header;</li><li>patient details (choose the fields);</li><li>status and ASA;</li><li>observations;</li><li>assessments and scores;</li><li>tasks;</li><li>general notes;</li><li>each Question Set summary (validated or patient answers);</li><li>corrections;</li><li>files list;</li><li>sign-off footer.</li></ul> | Must |
+| DOC-01 | **Custom POA document layouts.** Trust or hospital admins build templates (e.g. "Full POA", "Anaesthetist summary", "GP letter") by picking and ordering blocks from a fixed list:<ul><li>header;</li><li>patient details (choose the fields);</li><li>status and ASA;</li><li>observations;</li><li>assessments and scores;</li><li>tasks;</li><li>general notes;</li><li>each Question Set summary (validated or patient answers);</li><li>corrections;</li><li>files list.</li></ul><i>The sign-off footer (lines to sign on paper) was removed 21 Nov 2026 (Rahul, S55): the app records who did what, and the PDF's footer says who made it and when.</i> | Must |
 | DOC-02 | Download any template as a **PDF**, showing the template name, generated date and who generated it. | Must |
 | DOC-03 | A platform default template is used when a trust has none. | Must |
 
@@ -350,7 +350,7 @@ Existing requirements still apply: PX-01 (phones from 320 px), PX-02 (WCAG 2.2 A
 - **ASA rules:** stored in the HQ version as JSON, e.g. `{rules: [{when: {asa: ">=3"}, then: ["task:Book anaesthetic review", "flag:anaesthetic_review", "require:anaesthetist_asa"]}]}`. The platform default is copied in when an HQ is created.
 - **Where rules run:** when the patient submits (section 10).
 - **Document templates:** `document_templates (org_id NULL = platform, hospital_id NULL, name, blocks jsonb)`, edited in a simple list editor (add, remove, reorder, per-block options), **not** a free-form designer. The renderer reuses today's POA Summary components.
-- **PDF (D-3):** browser print-to-PDF first. A headless-Chromium Lambda later, when PDFs must be stored or sent.
+- **PDF (D-3, agreed 20 Nov):** a real PDF built in the browser with React-PDF, not the browser's print of the web page. A headless-Chromium Lambda later, when PDFs must be stored or sent.
 
 ---
 
