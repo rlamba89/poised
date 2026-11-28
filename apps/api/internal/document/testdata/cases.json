@@ -1,6 +1,6 @@
 [
   { "name": "one block", "blocks": [{ "kind": "header" }], "ok": true },
-  { "name": "every block with no options", "blocks": [{ "kind": "header" }, { "kind": "patientDetails" }, { "kind": "statusAsa" }, { "kind": "observations" }, { "kind": "assessments" }, { "kind": "tasks" }, { "kind": "generalNotes" }, { "kind": "questionSet" }, { "kind": "corrections" }, { "kind": "files" }, { "kind": "signOff" }], "ok": true },
+  { "name": "every block with no options", "blocks": [{ "kind": "header" }, { "kind": "patientDetails" }, { "kind": "statusAsa" }, { "kind": "observations" }, { "kind": "assessments" }, { "kind": "tasks" }, { "kind": "generalNotes" }, { "kind": "questionSet" }, { "kind": "corrections" }, { "kind": "files" }], "ok": true },
   { "name": "options set", "blocks": [{ "kind": "patientDetails", "fields": ["name", "age"] }, { "kind": "questionSet", "answers": "both", "set": "Your heart" }], "ok": true },
   { "name": "the same block twice", "blocks": [{ "kind": "questionSet", "set": "A" }, { "kind": "questionSet", "set": "B" }], "ok": true },
   { "name": "an empty set name", "blocks": [{ "kind": "questionSet", "set": "" }], "ok": true },
@@ -13,6 +13,7 @@
   { "name": "no kind", "blocks": [{}], "ok": false },
   { "name": "a kind that isn't text", "blocks": [{ "kind": 3 }], "ok": false },
   { "name": "an unknown kind", "blocks": [{ "kind": "logo" }], "ok": false },
+  { "name": "the sign-off block, removed (21 Nov)", "blocks": [{ "kind": "header" }, { "kind": "signOff" }], "ok": false },
   { "name": "a kind in other capitals", "blocks": [{ "kind": "Header" }], "ok": false },
   { "name": "an unknown option", "blocks": [{ "kind": "header", "colour": "red" }], "ok": false },
   { "name": "another block's option", "blocks": [{ "kind": "tasks", "fields": ["name"] }], "ok": false },

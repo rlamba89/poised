@@ -84,11 +84,6 @@
       "kind": "files",
       "label": "Files list",
       "options": {}
-    },
-    {
-      "kind": "signOff",
-      "label": "Sign-off footer",
-      "options": {}
     }
   ]
 }

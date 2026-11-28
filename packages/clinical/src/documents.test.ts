@@ -31,10 +31,14 @@ const input = (over: Partial<DocInput> = {}): DocInput => ({
 const one = (block: TemplateBlock, over: Partial<DocInput> = {}): DocBlock => documentBlocks([block], input(over))[0];
 
 describe("the block list", () => {
-  it("holds DOC-01's eleven blocks", () => {
+  it("holds DOC-01's ten blocks", () => {
     expect(DOCUMENT_BLOCKS.map((b) => b.kind)).toEqual([
-      "header", "patientDetails", "statusAsa", "observations", "assessments", "tasks", "generalNotes", "questionSet", "corrections", "files", "signOff",
+      "header", "patientDetails", "statusAsa", "observations", "assessments", "tasks", "generalNotes", "questionSet", "corrections", "files",
     ]);
+  });
+  it("has no sign-off block any more (Rahul, 21 Nov: the app records who did what)", () => {
+    expect(checkTemplate([{ kind: "signOff" }])).toEqual(["Block 1: “signOff” isn't a block a document can hold."]);
+    expect(documentBlocks([{ kind: "signOff" } as unknown as TemplateBlock, { kind: "header" }], input()).map((b) => b.kind)).toEqual(["header"]);
   });
   it("is what Go checks against, and so are the platform's templates (regenerate with `npm run documents -w packages/clinical`)", () => {
     expect(readGo("list.json")).toEqual(JSON.parse(JSON.stringify(goBlockList())));
@@ -74,8 +78,8 @@ describe("checkTemplate", () => {
 
 describe("documentBlocks", () => {
   it("gives the blocks in the template's order, and no others", () => {
-    const got = documentBlocks([{ kind: "tasks" }, { kind: "header" }, { kind: "signOff" }], input());
-    expect(got.map((b) => b.kind)).toEqual(["tasks", "header", "signOff"]);
+    const got = documentBlocks([{ kind: "tasks" }, { kind: "header" }, { kind: "files" }], input());
+    expect(got.map((b) => b.kind)).toEqual(["tasks", "header", "files"]);
   });
   it("skips a block it doesn't know (a newer template in an older page)", () => {
     expect(documentBlocks([{ kind: "logo" } as unknown as TemplateBlock, { kind: "header" }], input()).map((b) => b.kind)).toEqual(["header"]);

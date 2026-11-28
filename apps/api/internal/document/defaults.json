@@ -47,9 +47,6 @@
       },
       {
         "kind": "files"
-      },
-      {
-        "kind": "signOff"
       }
     ]
   },
@@ -85,9 +82,6 @@
         "kind": "questionSet",
         "answers": "validated",
         "set": ""
-      },
-      {
-        "kind": "signOff"
       }
     ]
   },
@@ -115,9 +109,6 @@
       },
       {
         "kind": "observations"
-      },
-      {
-        "kind": "signOff"
       }
     ]
   }

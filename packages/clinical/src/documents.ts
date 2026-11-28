@@ -8,7 +8,7 @@ import type { PoaSet } from "./poa";
 
 export type BlockKind =
   | "header" | "patientDetails" | "statusAsa" | "observations" | "assessments" | "tasks" | "generalNotes" | "questionSet" | "corrections"
-  | "files" | "signOff";
+  | "files";
 
 /** A block as a template stores it: its kind, then its options by name. */
 export type TemplateBlock = { kind: BlockKind } & Record<string, unknown>;
@@ -75,7 +75,6 @@ export const DOCUMENT_BLOCKS: BlockDef[] = [
   },
   { kind: "corrections", label: "Corrections", description: "Every answer a clinician changed: what the patient said, and the answer now.", options: {} },
   { kind: "files", label: "Files list", description: "The episode's files, by name.", options: {} },
-  { kind: "signOff", label: "Sign-off footer", description: "Lines for a name, a signature and a date.", options: {} },
 ];
 
 export const blockDef = (kind: string): BlockDef | undefined => DOCUMENT_BLOCKS.find((b) => b.kind === kind);
@@ -200,7 +199,6 @@ export type DocBlock = { title: string; empty?: string } & (
   | { kind: "tasks" | "generalNotes" | "files"; items: DocItem[] }
   | { kind: "questionSet"; sections: DocSection[] }
   | { kind: "corrections"; changes: DocChange[] }
-  | { kind: "signOff" }
 );
 
 const none = (rows: unknown[] | null, nothing: string, off = ""): { empty?: string } =>
@@ -260,9 +258,6 @@ export function documentBlocks(blocks: TemplateBlock[], input: DocInput): DocBlo
         out.push({ kind: b.kind, title, changes, ...none(changes, "No answers were changed by a clinician.") });
         break;
       }
-      case "signOff":
-        out.push({ kind: b.kind, title });
-        break;
     }
   }
   return out;
@@ -303,14 +298,14 @@ const details = (...fields: DetailField[]): TemplateBlock => ({ kind: "patientDe
 export const PLATFORM_TEMPLATES: { name: string; blocks: TemplateBlock[] }[] = [
   {
     name: "Full POA",
-    blocks: all("header", "patientDetails", "statusAsa", "observations", "assessments", "generalNotes", "questionSet", "corrections", "tasks", "files", "signOff"),
+    blocks: all("header", "patientDetails", "statusAsa", "observations", "assessments", "generalNotes", "questionSet", "corrections", "tasks", "files"),
   },
   {
     name: "Anaesthetist summary",
     blocks: [
       newBlock("header"),
       details("name", "hospitalNumber", "nationalId", "dateOfBirth", "age", "procedure", "plannedDate", "anaesthetic"),
-      ...all("statusAsa", "observations", "assessments", "questionSet", "signOff"),
+      ...all("statusAsa", "observations", "assessments", "questionSet"),
     ],
   },
   {
@@ -318,7 +313,7 @@ export const PLATFORM_TEMPLATES: { name: string; blocks: TemplateBlock[] }[] = [
     blocks: [
       newBlock("header"),
       details("name", "nationalId", "dateOfBirth", "consultant", "procedure", "plannedDate"),
-      ...all("questionSet", "observations", "signOff"),
+      ...all("questionSet", "observations"),
     ],
   },
 ];

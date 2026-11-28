@@ -52,6 +52,10 @@ type Template struct {
 // "GP letter"), which the seed adds; a hospital with no template of its own is offered them.
 var Defaults = load[[]Template](defaultsJSON)
 
+// DefaultName is the platform template a hospital's default document is until an admin chooses
+// one, or when the one chosen is retired (S55 answers 2): Preopsis's first, "Full POA".
+var DefaultName = Defaults[0].Name
+
 func load[T any](b []byte) T {
 	var v T
 	if err := json.Unmarshal(b, &v); err != nil {

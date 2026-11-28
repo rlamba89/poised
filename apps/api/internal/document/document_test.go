@@ -54,8 +54,9 @@ func TestCheckSaysWhatIsWrongInPlainWords(t *testing.T) {
 	}
 }
 
-func TestTheListHoldsTheElevenBlocks(t *testing.T) {
-	if len(list.Blocks) != 11 || list.MaxBlocks != 40 {
+// Ten since 21 Nov: the sign-off block was removed (Rahul: the app records who did what).
+func TestTheListHoldsTheTenBlocks(t *testing.T) {
+	if len(list.Blocks) != 10 || list.MaxBlocks != 40 {
 		t.Errorf("%d blocks, at most %d", len(list.Blocks), list.MaxBlocks)
 	}
 }
@@ -80,5 +81,13 @@ func TestCheckName(t *testing.T) {
 	}
 	if CheckName("") == "" || CheckName(strings.Repeat("x", MaxName+1)) == "" {
 		t.Error("an empty or too-long name is allowed")
+	}
+}
+
+// S55 answers 2: the POA Summary's Print opens Preopsis's "Full POA" until an admin chooses a
+// hospital's default document.
+func TestTheDefaultDocumentIsFullPOA(t *testing.T) {
+	if DefaultName != "Full POA" {
+		t.Errorf("DefaultName = %q", DefaultName)
 	}
 }
