@@ -80,17 +80,6 @@ function Body({ block: b }: { block: Exclude<DocBlock, { kind: "header" }> }) {
           </Table.Tbody>
         </Table>
       );
-    case "signOff":
-      return (
-        <Stack gap="lg" mt="sm">
-          {["Name", "Signature", "Date"].map((label) => (
-            <Group key={label} gap="xs" wrap="nowrap" align="flex-end">
-              <Text size="sm" fw={600} w={90}>{label}</Text>
-              <div style={{ flex: 1, maxWidth: 360, borderBottom: "1px solid var(--mantine-color-gray-6)", height: 24 }} />
-            </Group>
-          ))}
-        </Stack>
-      );
   }
 }
 

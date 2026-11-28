@@ -12,12 +12,12 @@ import {
   Accordion, Alert, Anchor, Badge, Breadcrumbs, Button, Card, Center, Group, List, Loader, Select, SimpleGrid, Stack, Table, Tabs, Text,
   Title, Tooltip,
 } from "@mantine/core";
-import { IconPrinter } from "@tabler/icons-react";
 import {
   ageFrom, hqSuggestedAsa, poaSummary, prefillChoiceText, prefillSourceText, reportedBmi, startedFreshText, type PoaCapture, type PoaSet,
 } from "@poised/clinical";
 import { api } from "@/lib/api";
 import { DocumentsButton } from "@/features/documents/DocumentsButton";
+import { PrintButton } from "@/features/documents/PrintButton";
 import { FileDownload } from "@/features/fileQuestion/FileDownload";
 import { nationalIdLabel } from "@/lib/config";
 import { formatDate, formatDateTime, formatDay, formatOptionalDate } from "@/lib/format";
@@ -75,7 +75,7 @@ export default function PoaSummary({ base, episodeId }: { base: string; episodeI
 
   return (
     <Stack maw={960} mx="auto">
-      <Breadcrumbs className="sj-no-print">
+      <Breadcrumbs>
         <Anchor component={Link} to={`${base}/episodes`} size="sm">Episodes</Anchor>
         <Anchor component={Link} to={path} size="sm">Episode</Anchor>
         <Text size="sm" fw={600}>POA summary</Text>
@@ -89,15 +89,16 @@ export default function PoaSummary({ base, episodeId }: { base: string; episodeI
       </Group>
       <Group justify="space-between">
         <Title order={2}>POA Summary</Title>
-        <Group className="sj-no-print" gap="xs">
+        <Group gap="xs" align="flex-start">
           <DocumentsButton base={base} path={path} />
-          <Button leftSection={<IconPrinter size={16} />} onClick={() => window.print()}>Print</Button>
+          {/* S55: opens the hospital's default document, where its PDF is made. */}
+          <PrintButton base={base} path={path} />
         </Group>
       </Group>
 
       <Card withBorder padding="lg">
         <Stack>
-          <div className="sj-no-print">
+          <div>
             <StatusControl path={path} detail={data} onChanged={reload} />
           </div>
           <Tabs value={tab} onChange={(v) => setTab((v as Tab) ?? "validated")}>
@@ -154,10 +155,10 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
           {triageStamp(e)} by the rule “{e.triageRule}”. No clinician validated these answers, so this shows the patient&apos;s own.
         </Alert>
       ) : (
-        <Alert color="orange" className="sj-no-print">The HQ review isn&apos;t complete yet. This shows the answers as they stand.</Alert>
+        <Alert color="orange">The HQ review isn&apos;t complete yet. This shows the answers as they stand.</Alert>
       ))}
       {!validated && !e.patientSubmittedAt && (
-        <Alert color="orange" className="sj-no-print">The patient hasn&apos;t sent their answers yet. This shows what they have saved so far.</Alert>
+        <Alert color="orange">The patient hasn&apos;t sent their answers yet. This shows what they have saved so far.</Alert>
       )}
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" verticalSpacing={6}>
         <Stack gap={6}>
@@ -445,7 +446,7 @@ function AsaGrades({ episode, grades, path, onSaved, readOnly }: {
       <Group align="flex-end">
         {/* A cancelled (S20) or archived (S22) episode's grades are shown, not changed: the API refuses them. */}
         <Select label="Nurse ASA grade" placeholder="ASA grade" data={data} value={shown} onChange={setEditing} clearable w={180} disabled={readOnly} />
-        <Button className="sj-no-print" variant="default" onClick={save} disabled={readOnly || shown === saved}>Save</Button>
+        <Button variant="default" onClick={save} disabled={readOnly || shown === saved}>Save</Button>
       </Group>
       <AnaesthetistGrades path={path} revision={episode.revision} grades={grades} onChanged={onSaved} readOnly={readOnly} />
     </Stack>

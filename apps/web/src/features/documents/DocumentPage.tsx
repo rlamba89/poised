@@ -1,10 +1,10 @@
 // A document for one episode (S54 answers 4): the chosen template's blocks, in order, read-only,
 // at its own address (…/episodes/:eid/documents/:tid), so it can be reloaded or bookmarked. It
 // reads the episode through the routes the episode page uses (each an audit row), and only what
-// the template's blocks show. Print and PDF are S55's.
+// the template's blocks show. S55: Print and Download PDF make a real PDF of it (PdfButtons).
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Alert, Anchor, Breadcrumbs, Card, Center, Loader, Stack, Text } from "@mantine/core";
+import { Alert, Anchor, Breadcrumbs, Card, Center, Group, Loader, Stack, Text } from "@mantine/core";
 import { documentBlocks, hqSuggestedAsa, reportedBmi } from "@poised/clinical";
 import { api } from "@/lib/api";
 import { useHospital } from "@/lib/auth";
@@ -18,6 +18,7 @@ import { byLine } from "@/features/episodes/PoaSummary";
 import type { Task } from "@/features/episodes/tasks";
 import { patientName } from "@/features/episodes/types";
 import { DocumentView } from "./DocumentView";
+import { PdfButtons } from "./PdfButtons";
 import { assessmentRows, detailValues, docSets, fileItems, noteItems, observationRows, statusRows, taskItems } from "./input";
 import { needs, type OfferedTemplate } from "./templates";
 
@@ -105,11 +106,14 @@ function EpisodeDocument({ base, episodeId, template }: { base: string; episodeI
 
   return (
     <Stack maw={960} mx="auto">
-      <Breadcrumbs className="sj-no-print">
-        <Anchor component={Link} to={`${base}/episodes`} size="sm">Episodes</Anchor>
-        <Anchor component={Link} to={path} size="sm">{patientName(data.episode)}</Anchor>
-        <Text size="sm" fw={600}>{template.name}</Text>
-      </Breadcrumbs>
+      <Group justify="space-between" align="flex-start" wrap="wrap">
+        <Breadcrumbs>
+          <Anchor component={Link} to={`${base}/episodes`} size="sm">Episodes</Anchor>
+          <Anchor component={Link} to={path} size="sm">{patientName(data.episode)}</Anchor>
+          <Text size="sm" fw={600}>{template.name}</Text>
+        </Breadcrumbs>
+        <PdfButtons path={path} template={template} episode={data.episode} blocks={blocks} />
+      </Group>
       <Card withBorder padding="lg">
         <DocumentView blocks={blocks} />
       </Card>

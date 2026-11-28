@@ -50,7 +50,7 @@ describe("the list's small rules", () => {
 
 describe("needs: what a document must load for its blocks", () => {
   it("loads only what the template's blocks show", () => {
-    expect(needs([{ kind: "header" }, { kind: "signOff" }])).toEqual({ observations: false, assessments: false, tasks: false, files: false });
+    expect(needs([{ kind: "header" }, { kind: "corrections" }])).toEqual({ observations: false, assessments: false, tasks: false, files: false });
     expect(needs([{ kind: "observations" }, { kind: "tasks" }])).toEqual({ observations: true, assessments: false, tasks: true, files: false });
     expect(needs([{ kind: "assessments" }, { kind: "files" }])).toEqual({ observations: false, assessments: true, tasks: false, files: true });
   });

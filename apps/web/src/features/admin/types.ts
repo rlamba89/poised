@@ -8,7 +8,7 @@ export type SettingDef = {
   help?: string;
   group: string;
   level: "trust" | "hospital";
-  kind: "bool" | "int" | "dayList" | "text" | "url" | "email" | "phone" | "questionnaire" | "template" | "obsRanges";
+  kind: "bool" | "int" | "dayList" | "text" | "url" | "email" | "phone" | "questionnaire" | "template" | "obsRanges" | "documentTemplate";
   optIn: boolean;
   default: unknown;
   min?: number;

@@ -12,6 +12,7 @@ import {
 import { api } from "@/lib/api";
 import { canManageSettings, useHospital } from "@/lib/auth";
 import type { SettingDef } from "@/features/admin/types";
+import { documentChoices, documentName, type DocumentTemplateChoice } from "./documentChoices";
 import { LIMITS, rangesDraft, rangesForSave, sameRanges, withLimit, type Limit, type RangesValue } from "./obsRanges";
 
 type Values = Record<string, unknown>;
@@ -23,7 +24,12 @@ type View = {
   effective: Values; // the trust's, with Preopsis's defaults
   hospitals: HospitalSettings[];
   questionnaires: { id: string; name: string }[];
+  /** The default document's choices (S55): active templates, Preopsis's and the trust's. */
+  documentTemplates: DocumentTemplateChoice[];
 };
+
+/** What a field offers to choose from: the trust's questionnaires, and the templates the trust's or one hospital's default may name. */
+type Choices = { questionnaires: View["questionnaires"]; documents: DocumentTemplateChoice[]; hospitalId: string | null };
 
 const TRUST = "trust";
 const NOTHING = "Nothing has changed.";
@@ -99,6 +105,7 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onSaved }: {
   const effective = hospital ? hospital.effective : view.effective;
   const parent = (d: SettingDef) => (hospital ? view.effective[d.key] : d.default);
   const editable = (d: SettingDef) => !d.optIn && (!hospital || d.level === "hospital");
+  const choices: Choices = { questionnaires: view.questionnaires, documents: view.documentTemplates ?? [], hospitalId: hospital?.id ?? null };
 
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
     Object.fromEntries(view.defs.map((d) => [d.key, { follow: !(d.key in own), value: initial(d, effective[d.key]) }])),
@@ -157,7 +164,7 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onSaved }: {
                   {editable(d) ? (
                     <Stack gap={4}>
                       <Field def={d} value={drafts[d.key].follow ? initial(d, parent(d)) : drafts[d.key].value}
-                        disabled={drafts[d.key].follow} questionnaires={view.questionnaires} onChange={(value) => set(d.key, { value })} />
+                        disabled={drafts[d.key].follow} choices={choices} onChange={(value) => set(d.key, { value })} />
                       <Checkbox size="xs" label={followLabel} aria-label={`${followLabel}: ${d.label}`} checked={drafts[d.key].follow}
                         onChange={(e) => {
                           const follow = e.currentTarget.checked;
@@ -166,7 +173,7 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onSaved }: {
                         }} />
                     </Stack>
                   ) : (
-                    <ReadOnly def={d} value={effective[d.key]} hospital={!!hospital} questionnaires={view.questionnaires} />
+                    <ReadOnly def={d} value={effective[d.key]} hospital={!!hospital} choices={choices} />
                   )}
                 </div>
               ))}
@@ -193,7 +200,7 @@ function initial(d: SettingDef, value: unknown): unknown {
 }
 
 /** A setting shown but not editable here: an opt-in (Preopsis sets it), or a trust-only one at a hospital. */
-function ReadOnly({ def, value, hospital, questionnaires }: { def: SettingDef; value: unknown; hospital: boolean; questionnaires: View["questionnaires"] }) {
+function ReadOnly({ def, value, hospital, choices }: { def: SettingDef; value: unknown; hospital: boolean; choices: Choices }) {
   const why = def.optIn ? "Set by Preopsis's platform admin" : hospital ? "Set for the whole trust" : "";
   return (
     <Group justify="space-between" wrap="nowrap" aria-label={def.label}>
@@ -201,23 +208,24 @@ function ReadOnly({ def, value, hospital, questionnaires }: { def: SettingDef; v
         <Text size="sm" fw={500}>{def.label}</Text>
         <Text size="xs" c="dimmed">{why}</Text>
       </div>
-      <Badge variant="light" color={value === false ? "gray" : "blue"}>{show(def, value, questionnaires)}</Badge>
+      <Badge variant="light" color={value === false ? "gray" : "blue"}>{show(def, value, choices)}</Badge>
     </Group>
   );
 }
 
 /** A value in words, for read-only settings. */
-function show(def: SettingDef, value: unknown, questionnaires: View["questionnaires"]): string {
+function show(def: SettingDef, value: unknown, { questionnaires, documents }: Choices): string {
   if (def.kind === "bool") return value ? "On" : "Off";
   if (def.kind === "dayList") return daysText(value) || "None";
   if (def.kind === "questionnaire") return questionnaires.find((q) => q.id === value)?.name ?? "None";
+  if (def.kind === "documentTemplate") return documentName(documents, value);
   if (def.kind === "obsRanges") return same(rangesDraft(value, def.default), rangesDraft(def.default, def.default)) ? "Preopsis's defaults" : "The trust's own";
   return String(value ?? "") || "Not set";
 }
 
 /** The input for one setting, by its kind. */
-function Field({ def, value, disabled, questionnaires, onChange }: {
-  def: SettingDef; value: unknown; disabled: boolean; questionnaires: View["questionnaires"]; onChange: (v: unknown) => void;
+function Field({ def, value, disabled, choices: { questionnaires, documents, hospitalId }, onChange }: {
+  def: SettingDef; value: unknown; disabled: boolean; choices: Choices; onChange: (v: unknown) => void;
 }) {
   // A disabled field shows what it follows; "Not set" when that's empty.
   const common = { label: def.label, description: def.help, disabled, placeholder: disabled ? "Not set" : undefined };
@@ -247,6 +255,9 @@ function Field({ def, value, disabled, questionnaires, onChange }: {
       return <Select {...common} w={360} searchable nothingFoundMessage="No published questionnaire has that name" allowDeselect={false}
         data={data} value={id} onChange={(v) => onChange(v ?? "")} />;
     }
+    case "documentTemplate": // S55: the POA Summary's Print opens it
+      return <Select {...common} w={360} searchable nothingFoundMessage="No template has that name" allowDeselect={false}
+        data={documentChoices(documents, hospitalId, String(value ?? ""))} value={String(value ?? "")} onChange={(v) => onChange(v ?? "")} />;
     default: // url, email, phone
       return <TextInput {...common} value={String(value ?? "")} onChange={(e) => onChange(e.currentTarget.value)} />;
   }

@@ -62,7 +62,7 @@ export function AnaesthetistGrades({ path, revision, grades, onChanged, readOnly
         </Stack>
       )}
       {!readOnly && (
-        <Card withBorder component="form" onSubmit={add} noValidate bg="gray.0" className="sj-no-print" data-testid="asa-add">
+        <Card withBorder component="form" onSubmit={add} noValidate bg="gray.0" data-testid="asa-add">
           <Stack gap="sm">
             <Group align="flex-end">
               <Select label="Anaesthetist ASA grade" placeholder="ASA grade" data={CHOICES} value={grade} onChange={setGrade} w={200} />
@@ -126,7 +126,7 @@ function GradeEntry({ g, counts, path, revision, onChanged, readOnly }: {
         </div>
         {!g.errorAt && !readOnly && !showForm && (
           // Never squeezed by a wrapped line beside it (test report 1, F1).
-          <Button size="xs" variant="subtle" color="gray" className="sj-no-print" style={{ flexShrink: 0 }}
+          <Button size="xs" variant="subtle" color="gray" style={{ flexShrink: 0 }}
             onClick={() => { setOpen(true); setReason(""); setError(""); setStale(false); }}
             aria-label={`Mark ${label}, given on ${formatDateTime(g.givenAt)}, entered in error`}>
             Entered in error
@@ -134,7 +134,7 @@ function GradeEntry({ g, counts, path, revision, onChanged, readOnly }: {
         )}
       </Group>
       {showForm && (
-        <Card withBorder component="form" onSubmit={mark} noValidate mt="xs" bg="gray.0" className="sj-no-print" data-testid="asa-error-form">
+        <Card withBorder component="form" onSubmit={mark} noValidate mt="xs" bg="gray.0" data-testid="asa-error-form">
           <Stack gap="sm">
             <TextInput label="Why was it entered in error?" maxLength={1000} value={reason} onChange={(ev) => setReason(ev.currentTarget.value)} autoFocus />
             <SaveError error={error} stale={stale} onReload={() => { setError(""); setStale(false); onChanged(); }} />

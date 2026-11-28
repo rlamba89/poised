@@ -107,17 +107,6 @@
   color: var(--mantine-color-orange-9);
 }
 
-/* POA Summary: Print shows only the summary. */
-@media print {
-  .sj-no-print,
-  .mantine-AppShell-header {
-    display: none !important;
-  }
-  .mantine-AppShell-main {
-    padding-top: 0 !important;
-  }
-}
-
 /* On a staff page, a question brought to the top ("Everything is still correct", a jump) stops
    below the sticky top bar, its title showing (S28; S27 test report 2). Mantine sets the bar's
    height on the shell; the patient's own pages have no bar. */

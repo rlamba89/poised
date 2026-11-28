@@ -24,7 +24,7 @@ export function FileDownload({ name, link, size = "compact-sm" }: { name: string
   };
   return (
     <Stack gap={2} align="flex-end" style={{ flexShrink: 0 }}>
-      <Button className="sj-no-print" size={size} variant="default" onClick={download} loading={busy} aria-label={`Download ${name}`}>Download</Button>
+      <Button size={size} variant="default" onClick={download} loading={busy} aria-label={`Download ${name}`}>Download</Button>
       {error && <Text size="xs" c="red" role="alert">{error}</Text>}
     </Stack>
   );

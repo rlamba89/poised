@@ -15,6 +15,8 @@ export type AppConfig = {
   secondsPerQuestion?: number;
   /** The units observations show by measure (S46, A-20; Go's GLUCOSE_UNIT and TEMPERATURE_UNIT). */
   observationUnits?: Record<string, string>;
+  /** The paper a document's PDF is laid out for (S55, A-20; Go's PAPER_SIZE). */
+  paperSize?: "A4" | "LETTER";
 };
 
 let current: AppConfig | undefined;
@@ -51,6 +53,9 @@ export const secondsPerQuestion = () => current?.secondsPerQuestion;
 
 /** The unit the deployment shows a measure in (glucose, temperature), or undefined: then the stored unit. */
 export const observationUnit = (measure: string): string | undefined => current?.observationUnits?.[measure];
+
+/** The paper a document's PDF is laid out for, or undefined if the config couldn't be loaded: then no PDF is made. */
+export const paperSize = () => current?.paperSize;
 
 /** How staff sign in. Without the config (it couldn't be loaded), the dev login is tried. */
 export const staffSignIn = (): { devLogin: boolean; cognito: Cognito | null } =>

@@ -26,7 +26,11 @@ export type Template = {
 export type TemplateList = { templates: Template[]; hospitals: { id: string; name: string }[]; everyHospital: boolean };
 
 /** A template a clinician may open a document with (GET /api/o/<trust>/h/<hospital>/document-templates). */
-export type OfferedTemplate = { id: string; platform: boolean; name: string; blocks: TemplateBlock[] };
+export type OfferedTemplate = {
+  id: string; platform: boolean; name: string; blocks: TemplateBlock[];
+  /** The hospital's default document: what the POA Summary's Print opens (S55). Exactly one is. */
+  default: boolean;
+};
 
 /** The block at `index` moved one place up (-1) or down (1); the same list if it's already at that end. */
 export function moveBlock(blocks: TemplateBlock[], index: number, by: -1 | 1): TemplateBlock[] {

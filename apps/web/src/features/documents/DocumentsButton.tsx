@@ -35,7 +35,9 @@ export function DocumentsButton({ base, path }: { base: string; path: string }) 
             {!error && !list && <Text size="sm" c="dimmed">Loading…</Text>}
             {list?.length === 0 && <Text size="sm" c="dimmed">This hospital has no document templates yet.</Text>}
             {list?.map((t) => (
-              <Anchor key={t.id} component={Link} to={`${path}/documents/${t.id}`} size="sm">{t.name}</Anchor>
+              <Anchor key={t.id} component={Link} to={`${path}/documents/${t.id}`} size="sm">
+                {t.name}{t.default && <Text span size="xs" c="dimmed"> (default)</Text>}
+              </Anchor>
             ))}
           </Stack>
         </Paper>
