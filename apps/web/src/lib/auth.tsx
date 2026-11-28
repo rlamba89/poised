@@ -9,7 +9,11 @@ export type Role = "clinician" | "super_clinician" | "admin";
 /** A hospital the user can work in, with their role there. */
 export type Hospital = { id: string; name: string; timeZone: string; role: Role };
 /** A trust, its hospitals the user can work in, and their trust-wide role (null: some hospitals only). */
-export type Trust = { id: string; name: string; code: string; role: Role | null; hospitals: Hospital[] };
+export type Trust = {
+  id: string; name: string; code: string; role: Role | null; hospitals: Hospital[];
+  /** PROMs are on for the trust or one of its hospitals, and the user may see its PROMs page (S56); false otherwise. */
+  promsOn?: boolean;
+};
 export type Me = { user: { id: string; name: string; email: string }; platformAdmin: boolean; trusts: Trust[] };
 
 const rank: Record<Role, number> = { clinician: 1, super_clinician: 2, admin: 3 };
@@ -138,6 +142,13 @@ export const canManageContent = (trust: Trust) => atLeast(trust.role, "admin");
  * every hospital or one) or of this hospital (its own). The API checks the same.
  */
 export const canBuildTemplates = (here: Pick<Here, "role">) => atLeast(here.role, "admin");
+
+/**
+ * Whether the user opens the trust's PROMs page and makes check-ins (S56): a super clinician or
+ * admin of the whole trust, while PROMs are on for the trust or one of its hospitals. Go works it
+ * out (/api/me's promsOn) and checks the same.
+ */
+export const canSeeProms = (trust: Trust) => atLeast(trust.role, "super_clinician") && !!trust.promsOn;
 
 export function useHospital(): Here {
   const here = useContext(HospitalContext);

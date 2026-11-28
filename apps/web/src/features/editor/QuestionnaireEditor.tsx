@@ -33,8 +33,10 @@ type Detail = {
   // hospitalId null: the trust's questionnaire, for every hospital.
   questionnaire: {
     id: string; hospitalId: string | null; name: string; description: string; versionId: string; versionNo: number; status: string;
-    /** The version's ASA rules (S40), as stored; null for a version published before rules existed. */
+    /** The version's ASA rules (S40), as stored; null for a version published before rules existed, and for a check-in. */
     rules: unknown;
+    /** A trust's recovery check-in (S56): patients only, no ASA rules. */
+    checkin: boolean;
   };
   chapters: Chapter[];
 };
@@ -420,6 +422,7 @@ export function QuestionnaireEditor({ base, questionnaireId }: { base: string; q
           <Badge variant="light" color={q.status === "published" ? "green" : "gray"} size="sm">
             v{q.versionNo} · {q.status}
           </Badge>
+          {q.checkin && <Badge variant="outline" color="grape" size="sm">Check-in: for patients only</Badge>}
           {readOnly && <Badge variant="outline" color="gray" size="sm">Read only</Badge>}
           {!readOnly && <Text size="sm" c={status.color} data-testid="save-status">{status.text}</Text>}
         </Group>
@@ -474,10 +477,12 @@ export function QuestionnaireEditor({ base, questionnaireId }: { base: string; q
               Translate
             </Button>
           )}
-          {/* The HQ's ASA rules (S40): read-only for those who can't change it, and once published. */}
-          <Button size="xs" variant="default" leftSection={<IconListCheck size={14} />} component={Link} to={`${base}/questionnaires/${questionnaireId}/rules`}>
-            Rules
-          </Button>
+          {/* The HQ's ASA rules (S40): read-only for those who can't change it, and once published. A check-in has none (S56). */}
+          {!q.checkin && (
+            <Button size="xs" variant="default" leftSection={<IconListCheck size={14} />} component={Link} to={`${base}/questionnaires/${questionnaireId}/rules`}>
+              Rules
+            </Button>
+          )}
           {q.status === "draft" && author && (
             <Button size="xs" leftSection={<IconSend size={14} />} onClick={() => setPublishing(true)}>
               Publish
@@ -600,6 +605,7 @@ export function QuestionnaireEditor({ base, questionnaireId }: { base: string; q
         versionNo={q.versionNo}
         sets={data.chapters.every((c) => store.get(c.id)) ? data.chapters.map((c) => ({ name: c.name, doc: store.get(c.id)!.doc, audience: c.audience })) : null}
         rules={ruleSetOf(q.rules)}
+        checkIn={q.checkin}
         procedures={procedures}
         unsaved={store.overall !== "saved"}
         keyProblems={keysCurrent ? (keys?.problems ?? []) : null}

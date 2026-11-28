@@ -143,6 +143,19 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/pages/hospital/Document")).Document }),
           },
           {
+            // The trust's PROMs (S56): the licensed instruments, who may use each, and the trust's
+            // check-ins; whole-trust super clinicians and admins, while PROMs are on.
+            id: "proms",
+            path: `${h}/proms`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/Proms")).Proms }),
+          },
+          {
+            // One instrument's preview (S56): fill it in and see the score.
+            id: "proms-preview",
+            path: `${h}/proms/:pid`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/Proms")).PromsPreview }),
+          },
+          {
             // Staff filling in the patient's HQ for them (PAT-09, S14).
             id: "patient-form",
             path: `${h}/episodes/:eid/patient-form`,

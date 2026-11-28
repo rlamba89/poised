@@ -22,8 +22,12 @@ type Row = {
   status: string;
   updatedAt: string;
   updatedByName: string;
+  /** A trust's recovery check-in (S56), not an HQ. */
+  checkin: boolean;
 };
-type ListResponse = { items: Row[]; total: number; page: number; pageSize: number };
+/** newCheckIn: PROMs are on for the trust and the user may make one (S56). */
+type ListResponse = { items: Row[]; total: number; page: number; pageSize: number; newCheckIn?: boolean };
+type Kind = "hq" | "checkin";
 
 export function QuestionnaireList({ base }: { base: string }) {
   const me = useMe();
@@ -34,7 +38,7 @@ export function QuestionnaireList({ base }: { base: string }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<ListResponse | null>(null);
   const [error, setError] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<Kind | null>(null);
   const [deleting, setDeleting] = useState<Row | null>(null);
   // New questionnaires are the trust's, so creating one needs a whole-trust role.
   const isAuthor = canChange(here, null, "super_clinician");
@@ -57,7 +61,12 @@ export function QuestionnaireList({ base }: { base: string }) {
     <Stack>
       <Group justify="space-between">
         <Title order={3}>Questionnaires</Title>
-        {isAuthor && <Button leftSection={<IconPlus size={16} />} onClick={() => setCreating(true)}>New Questionnaire</Button>}
+        <Group gap="xs">
+          {isAuthor && data?.newCheckIn && (
+            <Button variant="light" leftSection={<IconPlus size={16} />} onClick={() => setCreating("checkin")}>New check-in</Button>
+          )}
+          {isAuthor && <Button leftSection={<IconPlus size={16} />} onClick={() => setCreating("hq")}>New Questionnaire</Button>}
+        </Group>
       </Group>
       <TextInput
         leftSection={<IconSearch size={16} />}
@@ -89,7 +98,10 @@ export function QuestionnaireList({ base }: { base: string }) {
               return (
                 <Table.Tr key={q.id} onClick={open} style={{ cursor: "pointer" }}>
                   <Table.Td>
-                    <Text fw={700}>{q.name}</Text>
+                    <Group gap="xs">
+                      <Text fw={700}>{q.name}</Text>
+                      {q.checkin && <Badge variant="outline" color="grape" size="sm">Check-in</Badge>}
+                    </Group>
                     {q.description && <Text size="sm" c="dimmed">{q.description}</Text>}
                   </Table.Td>
                   <Table.Td>{q.versionNo}</Table.Td>
@@ -128,8 +140,8 @@ export function QuestionnaireList({ base }: { base: string }) {
       )}
 
       <CreateModal
-        opened={creating}
-        onClose={() => setCreating(false)}
+        kind={creating}
+        onClose={() => setCreating(null)}
         base={base}
         onCreated={(id) => navigate(`${base}/questionnaires/${id}`)}
       />
@@ -146,7 +158,10 @@ export function QuestionnaireList({ base }: { base: string }) {
   );
 }
 
-function CreateModal(props: { opened: boolean; onClose: () => void; base: string; onCreated: (id: string) => void }) {
+function CreateModal(props: { kind: Kind | null; onClose: () => void; base: string; onCreated: (id: string) => void }) {
+  // The kind stays while the drawer slides away, so its title doesn't change on the way out.
+  const [kind, setKind] = useState<Kind>("hq");
+  if (props.kind && props.kind !== kind) setKind(props.kind);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
@@ -159,7 +174,7 @@ function CreateModal(props: { opened: boolean; onClose: () => void; base: string
     try {
       const res = await api<{ id: string }>(`${props.base}/questionnaires`, {
         method: "POST",
-        body: JSON.stringify({ name, description }),
+        body: JSON.stringify({ name, description, kind }),
       });
       props.onCreated(res.id);
     } catch (err) {
@@ -170,9 +185,15 @@ function CreateModal(props: { opened: boolean; onClose: () => void; base: string
   };
 
   return (
-    <Drawer opened={props.opened} onClose={props.onClose} position="right" title="New Questionnaire">
+    <Drawer opened={props.kind !== null} onClose={props.onClose} position="right" title={kind === "checkin" ? "New check-in" : "New Questionnaire"}>
       <form onSubmit={submit}>
         <Stack>
+          {kind === "checkin" && (
+            <Text size="sm" c="dimmed">
+              A recovery check-in: the trust's own questions for patients after their operation. Built like a health
+              questionnaire, for patients only, with no ASA rules. A score is optional.
+            </Text>
+          )}
           {error && <Alert color="red">{error}</Alert>}
           <TextInput label="Name" required value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
           <Textarea label="Description" required value={description} onChange={(e) => setDescription(e.currentTarget.value)} />

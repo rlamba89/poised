@@ -17,6 +17,8 @@ export type AppConfig = {
   observationUnits?: Record<string, string>;
   /** The paper a document's PDF is laid out for (S55, A-20; Go's PAPER_SIZE). */
   paperSize?: "A4" | "LETTER";
+  /** EQ-5D-5L's value set id (S56, A-20; Go's EQ5D5L_VALUE_SET), "" for none: then no index. */
+  eq5d5lValueSet?: string;
 };
 
 let current: AppConfig | undefined;
@@ -56,6 +58,9 @@ export const observationUnit = (measure: string): string | undefined => current?
 
 /** The paper a document's PDF is laid out for, or undefined if the config couldn't be loaded: then no PDF is made. */
 export const paperSize = () => current?.paperSize;
+
+/** EQ-5D-5L's value set id (S56), or "" (none, or no config): then the profile and scale are shown without an index. */
+export const eq5d5lValueSet = () => current?.eq5d5lValueSet ?? "";
 
 /** How staff sign in. Without the config (it couldn't be loaded), the dev login is tried. */
 export const staffSignIn = (): { devLogin: boolean; cognito: Cognito | null } =>

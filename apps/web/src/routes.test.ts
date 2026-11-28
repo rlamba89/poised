@@ -43,6 +43,8 @@ describe("routes", () => {
     ["/o/o1/h/h1/document-templates", "document-templates", { orgId: "o1", hospitalId: "h1" }],
     ["/o/o1/h/h1/document-templates/t1", "document-template", { orgId: "o1", hospitalId: "h1", tid: "t1" }],
     ["/o/o1/h/h1/episodes/e1/documents/t1", "document", { orgId: "o1", hospitalId: "h1", eid: "e1", tid: "t1" }],
+    ["/o/o1/h/h1/proms", "proms", { orgId: "o1", hospitalId: "h1" }],
+    ["/o/o1/h/h1/proms/eq5d5l", "proms-preview", { orgId: "o1", hospitalId: "h1", pid: "eq5d5l" }],
     ["/admin/document-templates", "admin-document-templates", {}],
     ["/admin/document-templates/t1", "admin-document-template", { tid: "t1" }],
     ["/admin", "admin-trusts", {}],

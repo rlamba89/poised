@@ -5,7 +5,7 @@
 // shows them from GET …/question-keys (fetched again as it opens), and Publish's own 422 the same way.
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Group, List, Modal, Stack, Text } from "@mantine/core";
-import { autoTriageSummary, codesIn, publishProblems, publishWarnings, ruleNames, type AsaChoice, type ChapterJson, type PublishProblem, type RuleSet } from "@poised/clinical";
+import { autoTriageSummary, checkInProblems, codesIn, publishProblems, publishWarnings, ruleNames, type AsaChoice, type ChapterJson, type PublishProblem, type RuleSet } from "@poised/clinical";
 import { asaChoicesOf } from "@/features/outputs/CodePicker";
 import type { OfferedProcedure } from "@/features/procedures/procedures";
 import { api, ApiError } from "@/lib/api";
@@ -27,9 +27,11 @@ type Props = {
   /** The version's ASA rules (S40): their problems and failing whole-HQ test cases block publishing. */
   rules: RuleSet | null;
   procedures: OfferedProcedure[];
+  /** A trust's recovery check-in (S56): patients only, so its clinician-only content blocks Publish too. */
+  checkIn?: boolean;
 };
 
-export function PublishModal({ opened, onClose, onPublished, path, versionId, versionNo, sets, unsaved, keyProblems, onOpen, rules, procedures }: Props) {
+export function PublishModal({ opened, onClose, onPublished, path, versionId, versionNo, sets, unsaved, keyProblems, onOpen, rules, procedures, checkIn }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Go's own problems from its last refusal (422), until the dialog is opened again.
@@ -56,7 +58,11 @@ export function PublishModal({ opened, onClose, onPublished, path, versionId, ve
   // The problems are worked out while the dialog is open, and the last ones kept while it fades out,
   // so Cancel doesn't flash the "ready to publish" text (S08 test report 2).
   const shown = useRef<ReturnType<typeof publishProblems>>([]);
-  if (opened) shown.current = sets && keyProblems ? [...publishProblems(sets, rules), ...keyProblems] : [];
+  // A check-in's own rule (S56) is Go's too; worked out here so the window shows it and blocks before
+  // the click: Go's 422 alone is replaced by the key problems fetched again (S56 test report 1, F-1).
+  if (opened) {
+    shown.current = sets && keyProblems ? [...publishProblems(sets, rules), ...(checkIn ? checkInProblems(sets) : []), ...keyProblems] : [];
+  }
   const problems = shown.current.length ? shown.current : refused;
   // S44a: the ASA guide's examples for every code in the HQ, fetched as the window opens, so a code
   // it grades left without a grade can be named. Until they arrive (or if they can't be fetched),

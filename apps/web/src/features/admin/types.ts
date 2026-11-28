@@ -8,14 +8,22 @@ export type SettingDef = {
   help?: string;
   group: string;
   level: "trust" | "hospital";
-  kind: "bool" | "int" | "dayList" | "text" | "url" | "email" | "phone" | "questionnaire" | "template" | "obsRanges" | "documentTemplate";
+  kind: "bool" | "int" | "dayList" | "text" | "url" | "email" | "phone" | "questionnaire" | "template" | "obsRanges" | "documentTemplate" | "licence";
   optIn: boolean;
   default: unknown;
   min?: number;
   max?: number;
   /** An obsRanges setting's measures (S46), for its editor. */
   measures?: { key: string; label: string; unit: string; decimals: number }[];
+  /** A licence note's instrument opt-in (S56), e.g. "instrument.eq5d5l". */
+  for?: string;
 };
+
+/** A licence note (S56 answers 4): who holds an instrument's licence and until when (YYYY-MM-DD); expired only warns. */
+export type LicenceNote = { holder: string; until: string; expired: boolean };
+
+/** Licence notes by key, e.g. { "licence.eq5d5l": {…} }. */
+export type Licences = Record<string, LicenceNote>;
 
 /** A trust in the list. */
 export type TrustRow = { id: string; name: string; code: string; status: Status; hospitalCount: number; createdAt: string };
@@ -37,6 +45,8 @@ export type AdminHospital = {
   logoUrl: string;
   optIns: OptIns; // set for this hospital; a missing key follows the trust
   effectiveOptIns: OptIns;
+  licences: Licences; // set for this hospital; a missing key follows the trust
+  effectiveLicences: Licences;
 };
 
 export type AdminTrust = {
@@ -54,5 +64,8 @@ export type AdminTrust = {
   hospitals: AdminHospital[];
   admins: { userId: string; name: string; email: string; status: "active" | "invited" | "expired"; inviteExpiresAt: string | null }[];
   optInDefs: SettingDef[];
+  licences: Licences; // set for the trust: its hospitals' default
+  effectiveLicences: Licences;
+  licenceDefs: SettingDef[];
   existingAccount?: boolean; // after inviting an admin: they already had an account
 };

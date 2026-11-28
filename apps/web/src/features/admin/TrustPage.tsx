@@ -10,9 +10,9 @@ import {
 import { IconPlus } from "@tabler/icons-react";
 import { api } from "@/lib/api";
 import { deploymentTimeZone } from "@/lib/config";
-import { formatShortDate } from "@/lib/format";
+import { formatDate, formatShortDate } from "@/lib/format";
 import { StatusBadge } from "./TrustList";
-import type { AdminHospital, AdminTrust } from "./types";
+import type { AdminHospital, AdminTrust, LicenceNote } from "./types";
 
 /** What a confirmation or form dialog is open for. */
 type Dialog =
@@ -27,7 +27,7 @@ type Dialog =
  * Where a change's message is shown: by the part of the page it came from, so it's where the user
  * is looking (S10 test report 1, F2).
  */
-type Place = "top" | "hospitals" | "optIns";
+type Place = "top" | "hospitals" | "optIns" | "licences";
 type Notice = { text: string; at: Place };
 
 export function TrustPage({ orgId }: { orgId: string }) {
@@ -208,6 +208,7 @@ export function TrustPage({ orgId }: { orgId: string }) {
       )}
 
       <OptInTable trust={trust} change={change} notice={noticeAt("optIns")} />
+      <LicenceTable trust={trust} change={change} notice={noticeAt("licences")} />
 
       <Modal opened={!!dialog} onClose={close} title={shown && titleOf(shown, trust)} size={shown?.kind === "addHospital" || shown?.kind === "editHospital" || shown?.kind === "editTrust" ? "lg" : "md"}>
         {shown?.kind === "suspendTrust" && (
@@ -332,6 +333,124 @@ function OptInTable({ trust, change, notice }: { trust: AdminTrust; change: Chan
         </Table>
       </Table.ScrollContainer>
     </Stack>
+  );
+}
+
+/**
+ * The licence notes (S56 answers 4, PRM-08): beside each licensed instrument's opt-in, who holds the
+ * licence and until when, for the trust (its hospitals' default) and each hospital (its own, or
+ * following the trust). A past date only warns: it never switches the instrument off.
+ */
+function LicenceTable({ trust, change, notice }: { trust: AdminTrust; change: Change; notice: React.ReactNode }) {
+  const path = `/admin/orgs/${trust.id}`;
+  // The note being edited: the licence key and where (null: the trust).
+  const [editing, setEditing] = useState<{ key: string; hospital: AdminHospital | null } | null>(null);
+  const save = async (key: string, hospital: AdminHospital | null, value: { holder: string; until: string } | null, what: string) => {
+    const msg = await change("PATCH", hospital ? `${path}/hospitals/${hospital.id}` : path, { licences: { [key]: value } }, what, true, "licences");
+    if (!msg) setEditing(null);
+    return msg;
+  };
+  return (
+    <Stack gap="xs" mt="md">
+      <Title order={4}>Licence notes</Title>
+      <Text size="sm" c="dimmed">
+        Who holds each licensed instrument's licence, and until when. The trust's note is its hospitals' default. A date
+        that has passed shows a warning; the instrument keeps working.
+      </Text>
+      {notice}
+      <Table.ScrollContainer minWidth={480 + 220 * trust.hospitals.length}>
+        <Table verticalSpacing="xs" layout="fixed">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Instrument</Table.Th>
+              <Table.Th>Trust default</Table.Th>
+              {trust.hospitals.map((h) => <Table.Th key={h.id}>{h.name}</Table.Th>)}
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {trust.licenceDefs.map((d) => {
+              const cell = (hospital: AdminHospital | null) => {
+                const own = hospital ? hospital.licences[d.key] : trust.licences[d.key];
+                const shown = hospital ? hospital.effectiveLicences[d.key] : trust.licences[d.key];
+                const where = hospital ? hospital.name : trust.name;
+                if (editing?.key === d.key && editing.hospital?.id === hospital?.id) {
+                  return (
+                    <LicenceForm initial={own} label={`${d.label} at ${where}`} onCancel={() => setEditing(null)}
+                      onSave={(v) => save(d.key, hospital, v, !v.holder.trim() && !v.until
+                        ? (hospital ? `${d.label} at ${where} follows the trust.` : `${d.label} for ${where} cleared.`)
+                        : `${d.label} for ${where} saved.`)} />
+                  );
+                }
+                return (
+                  <Stack gap={4}>
+                    <LicenceText note={shown} following={!!hospital && !own} />
+                    <Group gap={4}>
+                      <Button size="compact-xs" variant="subtle" aria-label={`Edit ${d.label} at ${where}`}
+                        onClick={() => setEditing({ key: d.key, hospital })}>Edit</Button>
+                      {own && (
+                        <Button size="compact-xs" variant="subtle" color="gray" aria-label={`Clear ${d.label} at ${where}`}
+                          onClick={() => save(d.key, hospital, null, hospital ? `${d.label} at ${where} follows the trust.` : `${d.label} for ${where} cleared.`)}>
+                          {hospital ? "Follow trust" : "Clear"}
+                        </Button>
+                      )}
+                    </Group>
+                  </Stack>
+                );
+              };
+              return (
+                <Table.Tr key={d.key} aria-label={d.label} style={{ verticalAlign: "top" }}>
+                  <Table.Td>{d.label}</Table.Td>
+                  <Table.Td>{cell(null)}</Table.Td>
+                  {trust.hospitals.map((h) => <Table.Td key={h.id}>{cell(h)}</Table.Td>)}
+                </Table.Tr>
+              );
+            })}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
+    </Stack>
+  );
+}
+
+function LicenceText({ note, following }: { note: LicenceNote | undefined; following: boolean }) {
+  if (!note) return <Text size="sm" c="dimmed">{following ? "Follows the trust: none" : "None"}</Text>;
+  return (
+    <Stack gap={2}>
+      <Text size="sm">{note.holder || "Holder not noted"}</Text>
+      <Group gap={4}>
+        <Text size="xs" c={note.expired ? "orange.8" : "dimmed"}>{note.until ? `Until ${formatDate(note.until)}` : "No end date"}</Text>
+        {note.expired && <Badge color="orange" variant="light" size="sm">Expired</Badge>}
+      </Group>
+      {following && <Text size="xs" c="dimmed">Follows the trust</Text>}
+    </Stack>
+  );
+}
+
+function LicenceForm({ initial, label, onSave, onCancel }: {
+  initial: LicenceNote | undefined; label: string; onSave: (v: { holder: string; until: string }) => Promise<string>; onCancel: () => void;
+}) {
+  const [holder, setHolder] = useState(initial?.holder ?? "");
+  const [until, setUntil] = useState(initial?.until ?? "");
+  const [error, setError] = useState("");
+  // A form, so Enter in either box saves (S56 test report 1).
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(await onSave({ holder, until }));
+  };
+  return (
+    <form onSubmit={submit}>
+      <Stack gap={4} miw={200}>
+        {error && <Alert color="red" p="xs">{error}</Alert>}
+        <TextInput size="xs" label="Licence holder" aria-label={`${label}: licence holder`} value={holder} maxLength={200}
+          onChange={(e) => setHolder(e.currentTarget.value)} />
+        <TextInput size="xs" type="date" label="Until" aria-label={`${label}: until`} value={until}
+          onChange={(e) => setUntil(e.currentTarget.value)} />
+        <Group gap={4}>
+          <Button size="compact-xs" type="submit">Save</Button>
+          <Button size="compact-xs" variant="default" onClick={onCancel}>Cancel</Button>
+        </Group>
+      </Stack>
+    </form>
   );
 }
 
