@@ -24,6 +24,8 @@ STAGES = ("qa", "training", "production")
 # until a country needs another and its conversion is built.
 GLUCOSE_UNITS = ("mmol/L",)
 TEMPERATURE_UNITS = ("°C",)
+# The paper a document's PDF is laid out for (S55; the Go API's config.PaperSizes).
+PAPER_SIZES = ("A4", "LETTER")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -40,6 +42,8 @@ class Environment:
     # temperature in. Nothing converts yet, so only the stored units (Go's internal/observation).
     glucose_unit: str
     temperature_unit: str
+    # PAPER_SIZE (S55): the paper a document's PDF is laid out for, as the PDF names it.
+    paper_size: str
     # The web address. None until there's a domain: then it's Amplify's own address,
     # https://main.<app id>.amplifyapp.com, which is known only once the app exists.
     app_url: str | None = None
@@ -90,6 +94,7 @@ class Environment:
         check(bool(re.fullmatch(r"[a-z]+", self.national_id_type)), "national_id_type", "a scheme name, e.g. nhs")
         check(self.glucose_unit in GLUCOSE_UNITS, "glucose_unit", f"one of {GLUCOSE_UNITS} (nothing converts yet)")
         check(self.temperature_unit in TEMPERATURE_UNITS, "temperature_unit", f"one of {TEMPERATURE_UNITS} (nothing converts yet)")
+        check(self.paper_size in PAPER_SIZES, "paper_size", f"one of {PAPER_SIZES}")
         check(
             self.app_url is None or bool(re.fullmatch(r"https://[a-z0-9.-]+", self.app_url)),
             "app_url",
@@ -137,6 +142,7 @@ ENVIRONMENTS: list[Environment] = [
         national_id_type="nhs",
         glucose_unit="mmol/L",
         temperature_unit="°C",
+        paper_size="A4",
         app_url=None,  # no domain yet: Amplify's own address
         # S17: still captured, and also really sent to the test recipients in SSM (Rahul's own, in
         # SES's and SMS's sandbox). Remove the parameter to send to no one.

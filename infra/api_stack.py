@@ -103,6 +103,7 @@ class ApiStack(cdk.Stack):
             "PHONE_COUNTRY": env.phone_country,
             "NATIONAL_ID_TYPE": env.national_id_type,
             "GLUCOSE_UNIT": env.glucose_unit,
+            "PAPER_SIZE": env.paper_size,
             "TEMPERATURE_UNIT": env.temperature_unit,
             "MESSAGING": env.messaging,
             "FORWARDED_HOPS": str(FORWARDED_HOPS),

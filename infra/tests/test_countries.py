@@ -21,6 +21,7 @@ GOOD = dict(
     national_id_type="nhs",
     glucose_unit="mmol/L",
     temperature_unit="°C",
+    paper_size="LETTER",
 )
 
 
@@ -59,6 +60,9 @@ def test_get_an_unknown_entry():
         # S46: the observations' display units; nothing converts yet, so only the stored ones.
         ("glucose_unit", "mg/dL"),
         ("temperature_unit", "°F"),
+        # S55: the documents' paper, as the PDF names it.
+        ("paper_size", "a4"),
+        ("paper_size", "A3"),
         ("app_url", "http://ca.example.test"),
         ("app_url", "https://ca.example.test/"),
         ("budget_usd", 0),

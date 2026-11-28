@@ -17,6 +17,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -163,7 +164,13 @@ type Country struct {
 	// built, these must be the stored ones (mmol/L, °C).
 	GlucoseUnit     string
 	TemperatureUnit string
+	// PAPER_SIZE: the paper a document's PDF is laid out for (S55 answers 4): A4 or LETTER, the
+	// names the PDF library knows (PaperSizes).
+	PaperSize string
 }
+
+// PaperSizes are the PAPER_SIZE values a document's PDF can be laid out for.
+var PaperSizes = []string{"A4", "LETTER"}
 
 // NationalID is the deployment's patient identifier scheme. Load has checked it exists.
 func (c Country) NationalID() nationalid.Scheme {
@@ -182,6 +189,8 @@ type Public struct {
 	SecondsPerQuestion int `json:"secondsPerQuestion"`
 	// ObservationUnits are the country's display units by measure (S46): glucose and temperature.
 	ObservationUnits map[string]string `json:"observationUnits"`
+	// PaperSize is the paper a document's PDF is laid out for (S55): "A4" or "LETTER".
+	PaperSize string `json:"paperSize"`
 }
 
 // PublicSignIn is how staff sign in here (S12): the dev login (local only), Cognito's managed
@@ -213,7 +222,8 @@ func (c Config) Public() Public {
 	p := Public{Locale: c.Country.Locale, TimeZone: c.Country.TimeZone,
 		NationalID:  PublicNationalID{Type: id.Type, Label: id.Label},
 		StaffSignIn: PublicSignIn{DevLogin: c.DevLogin}, SecondsPerQuestion: c.SecondsPerQuestion,
-		ObservationUnits: map[string]string{"glucose": c.Country.GlucoseUnit, "temperature": c.Country.TemperatureUnit}}
+		ObservationUnits: map[string]string{"glucose": c.Country.GlucoseUnit, "temperature": c.Country.TemperatureUnit},
+		PaperSize:        c.Country.PaperSize}
 	if c.Cognito.Enabled() {
 		p.StaffSignIn.Cognito = &PublicCognito{
 			AuthorizeURL: c.Cognito.Domain + "/oauth2/authorize",
@@ -235,6 +245,7 @@ var localDefaults = map[string]string{
 	"NATIONAL_ID_TYPE":  "nhs",
 	"GLUCOSE_UNIT":      "mmol/L",
 	"TEMPERATURE_UNIT":  "°C",
+	"PAPER_SIZE":        "A4",
 }
 
 var (
@@ -305,6 +316,7 @@ func Load(getenv func(string) string) (Config, error) {
 			NationalIDType:  country("NATIONAL_ID_TYPE"),
 			GlucoseUnit:     country("GLUCOSE_UNIT"),
 			TemperatureUnit: country("TEMPERATURE_UNIT"),
+			PaperSize:       country("PAPER_SIZE"),
 		},
 	}
 	if c.Addr == "" {
@@ -526,6 +538,9 @@ func (c Country) validate() []error {
 	}
 	if c.TemperatureUnit != "" && !observation.DisplayUnitOK("temperature", c.TemperatureUnit) {
 		errs = append(errs, fmt.Errorf("TEMPERATURE_UNIT must be °C (nothing converts to other units yet), not %q", c.TemperatureUnit))
+	}
+	if c.PaperSize != "" && !slices.Contains(PaperSizes, c.PaperSize) {
+		errs = append(errs, fmt.Errorf("PAPER_SIZE must be one of %s, not %q", strings.Join(PaperSizes, ", "), c.PaperSize))
 	}
 	return errs
 }
