@@ -452,7 +452,7 @@ In the incumbent, the eight assessments in the screenshot are hardcoded SurveyJS
   - results are shown as change from baseline.
 - **The incumbent** has a recovery diary instead: weekly hospital-authored check-ins for 6 weeks after discharge.
 
-### Requirements (*Proposed*)
+### Requirements (*Agreed 28 Nov 2026*, S56 answers 1)
 
 | ID | Requirement | Priority |
 | --- | --- | --- |
@@ -462,13 +462,13 @@ In the incumbent, the eight assessments in the screenshot are hardcoded SurveyJS
 | PRM-04 | The patient can opt out of PROMs follow-ups. | Must |
 | PRM-05 | The episode shows each instrument's score per time point and the **change from baseline**. A follow-up much worse than baseline (a drop beyond a set threshold) adds a task for clinician review. | Should |
 | PRM-06 | A per-procedure report: completion rate and average change, per hospital and consultant. CSV export. | Should |
-| PRM-07 | Instruments are **platform library items with locked wording and scoring**, and each records its owner and licence. Trusts can also author their own **recovery check-ins** (free, no licence), like the incumbent's diary. | Must |
+| PRM-07 | Instruments are **platform library items with locked wording and scoring**, and each records its owner and licence. Trusts can also author their own **recovery check-ins** (free, no licence), like the incumbent's diary, built like an HQ, with an optional score (S56 answers 5). | Must |
 | PRM-08 | **Each licensed instrument is opt-in** (ORG-05). A platform admin sets it when adding a trust or hospital, or later: the trust opts in or out, and each hospital follows the trust or decides for itself. The admin can note who holds the licence and until when. A hospital that hasn't opted in can't add or send the instrument, and the opt-in can be sold as an add-on. | Must |
 
 **What we build and ship:**
-- **EQ-5D-5L** (5 questions + the visual analogue scale, scored with the UK value set), **Oxford Hip Score** and **Oxford Knee Score** (12 questions each, scored 0–48).
+- **EQ-5D-5L** (5 questions + the visual analogue scale, scored with the **UK EQ-5D-5L value set**, Rowen et al. 2026, NICE's preferred approach since 27 Aug 2026; the set is country config), **Oxford Hip Score** and **Oxford Knee Score** (12 questions each, scored 0–48).
 - Default plans: hip or knee replacement → EQ-5D-5L + the Oxford score at **baseline** and **6 months**; any procedure → a free **recovery check-in** at 7 days and 6 weeks.
-- These are built now. A hospital can use each one only once it has opted in (PRM-08). The free check-ins need no opt-in.
+- These are built now. A hospital can use each one only once it has opted in (PRM-08). The free check-ins need no instrument opt-in, only PROMs switched on (`feature.proms`, S56 brief).
 
 **Approach:** PROMs instruments are questionnaires of kind `proms`, attached as `episode_forms` with `due_at` and `closes_at`. The `jobs` table sends them. The episode is `recovery` while any form is open, and auto-archive waits for the last one.
 

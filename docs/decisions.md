@@ -33,6 +33,35 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 28 Nov 2026: S56 test report 1 (20 of 22 passed; both failures fixed; test report 2 all passed, 11 of 11)
+
+([test report 1](sessions/S56-proms-instruments/test-report-1.md); [build notes](sessions/S56-proms-instruments/build-notes.md))
+- **A check-in's publish rule runs in the browser too** (`checkInProblems`, `packages/clinical/src/checkIn.ts`), with Go's `chapter.CheckInProblems` as the guard; one cases file (`apps/api/internal/chapter/testdata/checkin.json`) keeps both in step. Reason: the Publish window replaced Go's 422 problems with the key problems it fetched again, so a refused check-in showed nothing (F-1).
+- **A PROMs instrument's survey reports its answers as typed and shows its errors at once** (`promsSurvey` in `proms.ts`); EQ-5D-5L's scale needs a whole number. Reason: SurveyJS keeps the old value when a number is out of range, so the result showed a number the box no longer held (F-2). S57's patient form should use `promsSurvey`.
+- **Gotcha (SurveyJS 3.1):** a `text` number box with `min`/`max` *refuses* an out-of-range value (the model keeps the old one, no value-changed event) and shows the error only in `checkErrorsMode: "onValueChanged"`; `onValidateQuestion` still sees the typed value.
+
+### 28 Nov 2026: S56 built (the PROMs library; builder's choices; for manual testing)
+
+([build notes](sessions/S56-proms-instruments/build-notes.md); [test plan](sessions/S56-proms-instruments/test-plan.md))
+- **The instruments are `packages/clinical`'s `proms.ts`** (wording, options, owner, licence, source, scoring), written to Go's `internal/proms` by `npm run proms -w packages/clinical`; Go never scores them. Reason: as the assessments (S47): one definition, the key rule.
+- **The wording was checked word for word on 28 Nov:** EQ-5D-5L against EuroQol's sample UK (English) v1.3; the Oxford scores against an NHS trust's published copy of the forms (the two differ slightly on purpose, kept as printed). The value set against the paper's Table 4 (open access), whose worked examples are the tests.
+- **Oxford scores: any item missing is Incomplete,** until the owner's manual is read (pending.md). Reason: the brief's fallback; never a wrong number.
+- **`proms.Allowed`** is the one opt-in check (S57 and S58 call it): `feature.proms` and the instrument's opt-in, at the hospital (its own value wins); a check-in needs only `feature.proms`.
+- **"PROMs on for the trust" means on for the trust or any of its hospitals;** the PROMs page, its top-bar link (`/api/me`'s `promsOn`) and New check-in follow it. Reason: a hospital opted in on its own needs them too.
+- **The PROMs page is for whole-trust super clinicians and admins,** with the licence notes; not audited (no patient data).
+- **The licence note is a setting of kind `licence` per instrument** (`licence.eq5d5l`…), set only in the console like the opt-in, following trust → hospital; an empty note is removed. Reason: it follows ORG-05's rule with no new table.
+- **`EQ5D5L_VALUE_SET` is required country config** (`uk-5l-2026` or `none`). Reason: A-20; a new country must choose.
+- **Check-ins:** `questionnaires.checkin` (and `questionnaires.proms` for S57's platform instruments: one column each, not a `kind` column replacing `assessment`). A check-in has no ASA rules (NULL), is never offered as an HQ, and Publish refuses its clinician-only content except a Calculation (Rahul's answer 5).
+
+### 28 Nov 2026: S56's answers (Rahul, asked at the start of `/build-session S56`)
+
+([S56 answers](sessions/S56-proms-instruments/answers.md))
+- **§11's PROMs requirements (PRM-01–08) are agreed as written,** with PRM-05 and PRM-06 as Shoulds. Reason: the instruments and timing are the NHS national PROMs programme's (EQ-5D and the Oxford score before surgery and about 6 months after); the one reminder, the 28-day window and the task for a large drop are our proposal, settable per plan later. Rahul: "if it's industry standard, then yes go ahead."
+- **EQ-5D-5L and the Oxford Hip and Knee Scores go in with their real wording, locked, off until a hospital is opted in;** the licences are sorted before production (go-live items in pending.md). Reason: as C7's instruments; the scoring can only be checked against real items.
+- **EQ-5D-5L's index uses the new UK EQ-5D-5L value set** (Rowen et al., Value in Health 2026), with EuroQol's published weights (`UK-5L-Rowen-TTO-2026`; 11111 = 1, 55555 = −0.567); the set is country config (A-20). Reason: NICE made it its preferred approach on 27 Aug 2026 (interim methods statement, PMG51), replacing the 2017 position (map to the 3L set). The paper's Table 4 and EuroQol's scoring file agree (checked 28 Nov); its worked examples are the tests.
+- **The licence note:** an optional holder and "until" date beside each instrument's opt-in; a past date warns and never switches the instrument off. Reason: switching off a follow-up a patient is waiting for is worse than a late renewal.
+- **A trust's recovery check-in is built like an HQ, and may have a score** (the editor's Calculation, optional, as in an HQ). *Not the brief's recommendation (no score).* Still patients' questions only: no clinician-only content, no ASA rules.
+
 ### 27 Nov 2026: S55 test reports 4 and 5 (table and heading faults fixed)
 
 ([test report 4](sessions/S55-printed-documents/test-report-4.md), [build notes](sessions/S55-printed-documents/build-notes.md))

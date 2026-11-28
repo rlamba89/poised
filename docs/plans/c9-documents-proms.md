@@ -65,7 +65,12 @@ Not started. **Split 19 Nov 2026** into six sessions ([sessions](../sessions/REA
 - the POA Summary's Print opens the hospital's default document (`documents.default`, else Preopsis's "Full POA"), which is always offered at the hospital; each Print or Download PDF is an audit row naming the template; the paper size is country config (`PAPER_SIZE`);
 - **the sign-off block is removed** (Rahul, 21 Nov, after test report 1): DOC-01's list is ten blocks; migration 00044 took it out of saved templates.
 
+**S56 built 28 Nov 2026, tested 28 Nov** ([build notes](../sessions/S56-proms-instruments/build-notes.md)): test report 1 found two faults (the Publish window didn't show a check-in's refusal; a stale health-today value), fixed; test report 2 all passed (11 of 11); **verified 28 Nov** ([verification 1](../sessions/S56-proms-instruments/verify.md)). Differences from this plan:
+- EQ-5D-5L's index uses **the new UK EQ-5D-5L value set** (Rowen et al. 2026; NICE's preferred approach since 27 Aug 2026), named by country config `EQ5D5L_VALUE_SET` (S56 answers 3);
+- a trust's **recovery check-in may have a score** (an optional Calculation, as in an HQ; answers 5); it's a questionnaire marked `checkin`, built in the HQ editor, patients only, no ASA rules;
+- an Oxford score with any item missing is Incomplete until the owner's manual is read (pending.md).
+
 Each brief's questions may change this plan; the differences are recorded here as the sessions are built. The ones that would:
-- S56 asks which EQ-5D-5L value set to use, after checking EuroQol's and NICE's current guidance (this plan says "the UK value set");
+- **S56 answered 28 Nov:** the EQ-5D-5L index uses the new UK EQ-5D-5L value set (NICE, 27 Aug 2026), as country config; a trust's check-in may have an optional score, like an HQ; PRM-01–08 agreed;
 - S58 recommends no new `recovery` status (the episode stays Discharged, marked, and auto-archive waits);
 - S59 recommends the report per hospital only, because an episode's consultant is free text.

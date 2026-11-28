@@ -57,6 +57,28 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S56's build (28 Nov; [build notes](sessions/S56-proms-instruments/build-notes.md); go-live items, none blocking now)
+
+- **The PROMs licences, before any hospital uses one for real** (Rahul, S56 answers 2: "we will have it when we go to prod"):
+  - **EQ-5D-5L:** EuroQol. Free for non-commercial users after registration; commercial use pays (about €7,000 for the UK English digital version, §11). EuroQol supplies the **digital version's wording**: today the visual scale uses the paper version's text with "mark an X on the line" replaced by "write the number" (`proms.ts`). Swap in the licensed digital wording.
+  - **Oxford Hip and Knee Scores:** Oxford University Innovation. Free for publicly funded healthcare; commercial use has an unpublished fee. The wording is from an NHS trust's published copy of the forms, checked word for word (28 Nov); check it against OUI's licensed copy.
+  - **Ask both:** can a trust's own licence cover use through Preopsis (§11)?
+- **The Oxford scores' rule for missing answers.** Today any item missing makes the score Incomplete. The owner's guidance drops a score with more than two missing; what it says for one or two (often quoted as "use the mean of the others") is in the user manual (£150). Buy it with the licence and follow it (`promsResult` in `packages/clinical/src/proms.ts`).
+- **EQ-5D-5L's value set** is the UK EQ-5D-5L value set (Rowen et al. 2026), NICE's preferred approach since 27 Aug 2026, in its **interim** methods statement. Check it's still current when NICE's manuals are updated (PMG36, PMG20; due later in 2026). A new set is one entry in `EQ5D5L_VALUE_SETS` plus `EQ5D5L_VALUE_SET`.
+- **The check-in editor's Add bar still offers clinician-only elements** (Clinical Summary, Signature…), and its pages say "Clinical Page". Publish lists and blocks them up front (S56 test report 1). Hide them for a check-in if authors trip on it.
+- **The Publish window drops any Go 422 problem that isn't a key problem** once it fetches the key problems again. Today every such check also runs in the browser (`publishProblems`, `checkInProblems`), so nothing is lost; a new Go-only publish check must do the same.
+- **From test report 2 (28 Nov, all passed; for S57, when patients see these boxes):**
+  - **"1e2" typed in a number box becomes 12** (the browser drops the "e", as it drops a minus sign), with no message. The box and the result agree, so no wrong number shows, but a patient's odd typing silently becomes another number. Consider a text box with the whole-number rule for "Your health today" in S57's patient form.
+  - **A Calculation with no formula publishes** (in a check-in; the tester didn't check an HQ). Decide whether an empty Calculation should be a publish problem everywhere.
+- **A check-in's new version can be made and published with PROMs off for the trust** (builder's choice; it reaches no patient until S57's plans, which check `proms.Allowed`).
+- **From S56's verification 1 (28 Nov; [verify.md](sessions/S56-proms-instruments/verify.md); minor):**
+  - **The console's Clear and Follow trust on a licence note fail silently.** If the PATCH fails, no error shows (`TrustPage.tsx`'s `LicenceTable` calls `change` with `inForm = true` and ignores the message it gets back).
+  - **A suspended hospital's opt-in still counts as "PROMs on for the trust"** (`trustPlaces` in `httpapi/proms.go` reads suspended hospitals too), for the PROMs page, its link, New check-in and the preview. Decide in S57 whether a suspended hospital counts.
+  - **EQ-5D-5L's wording is the UK English version for every deployment.** Only the value set is country config. A new country needs EuroQol's version for that country (a new-country item, with the licence).
+  - **Question for Rahul (before S57):** may a check-in's patient question carry disclosures (flags and codes for staff)? Publish allows them today. They're like the optional score: the patient never sees them.
+  - **`/api/me` reads each whole-trust role's trust and hospital settings** (`promsOnInTrust`). A hospital settings row that won't decode would make `/api/me` return 500 for that trust's super clinicians and admins.
+  - **Cleanup:** `settings.IsOptIn` has no callers outside its test, and its comment counts licence notes as opt-ins. `adminTrust.effectiveLicences` always equals `licences`. `trustPlaces` is a fourth copy of the "trust plus hospitals → effective settings" logic.
+
 ### From S55's test reports (21 and 27 Nov; [report 2](sessions/S55-printed-documents/test-report-2.md), [report 4](sessions/S55-printed-documents/test-report-4.md); none blocking)
 
 - **A PDF prints a script its font lacks as one "�"** (Chinese, Japanese, Korean, Arabic, Hindi…: DejaVu Sans covers Latin, Greek and Cyrillic). A name such as "王小明" prints as "�", with no warning; the screen shows it. *Accepted for now (Rahul, 27 Nov: UK records almost always hold names in Latin letters).* **Go-live or a new country:** embed fallback fonts (e.g. Noto Sans for the scripts needed; the CJK one is about 16 MB per weight, so loaded only when a document needs it), or warn on the document page.
@@ -856,7 +878,7 @@ docker compose up -d --force-recreate db
   - **The admin check happens before the staff lock** (in `requireOrg`), so a request already past it can still commit just after the caller is demoted. A very narrow race.
 - **From S10's build, 13 Oct** (minor; details in [S10 build-notes.md](sessions/S10-superadmin-console/build-notes.md)):
   - **Trusts and hospitals can't be deleted** (suspend them instead). *Editing their details was built in S10 round 1 (Rahul, 13 Oct).*
-  - **No licence-holder note per instrument** (PRM-08: "the admin can note who holds the licence and until when").
+  - ~~**No licence-holder note per instrument** (PRM-08: "the admin can note who holds the licence and until when").~~ *Built in S56 (the console's Licence notes).*
   - **The console can't promote someone who already has another whole-trust role** to admin (409 "already has that access"); the trust's own admin must change it on Staff. Matters only when recovering a trust with no working admin.
   - **Every `make e2e` run adds three or four "E2E Trust …" trusts** (and their "Zoe E2E …" accounts) to the console and the sign-in list. Reset the local database when they get long.
   - **From S10's test report 2** (minor; [test-report-2.md](sessions/S10-superadmin-console/test-report-2.md), "Found while exploring"):
