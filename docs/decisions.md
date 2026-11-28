@@ -33,6 +33,10 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 28 Nov 2026: S56 verification 1, finding 4 (Rahul)
+
+- **A check-in's patient questions may carry disclosures** (flags and codes for staff; e.g. "How is your wound?" → "Leaking" flags "Wound problem"). Publish keeps allowing them; only clinician-only *elements* are refused (`chapter.CheckInProblems`, `checkInProblems`), so answer 5's "no clinician-only content" means elements. Reason: warning staff when a recovery answer needs attention is what a check-in is for, as with HQ answers; the patient never sees them, like the optional score. The PROMs sessions (S57–S59) show them to staff with the check-in's results. ([verify.md](sessions/S56-proms-instruments/verify.md), finding 4.)
+
 ### 28 Nov 2026: S56 test report 1 (20 of 22 passed; both failures fixed; test report 2 all passed, 11 of 11)
 
 ([test report 1](sessions/S56-proms-instruments/test-report-1.md); [build notes](sessions/S56-proms-instruments/build-notes.md))

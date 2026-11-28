@@ -75,7 +75,7 @@ docker compose up -d --force-recreate db
   - **The console's Clear and Follow trust on a licence note fail silently.** If the PATCH fails, no error shows (`TrustPage.tsx`'s `LicenceTable` calls `change` with `inForm = true` and ignores the message it gets back).
   - **A suspended hospital's opt-in still counts as "PROMs on for the trust"** (`trustPlaces` in `httpapi/proms.go` reads suspended hospitals too), for the PROMs page, its link, New check-in and the preview. Decide in S57 whether a suspended hospital counts.
   - **EQ-5D-5L's wording is the UK English version for every deployment.** Only the value set is country config. A new country needs EuroQol's version for that country (a new-country item, with the licence).
-  - **Question for Rahul (before S57):** may a check-in's patient question carry disclosures (flags and codes for staff)? Publish allows them today. They're like the optional score: the patient never sees them.
+  - ~~**Question for Rahul (before S57):** may a check-in's patient question carry disclosures (flags and codes for staff)?~~ *Answered 28 Nov (Rahul): yes, allowed as built; S57–S59 show them to staff with the check-in's results (decisions.md).*
   - **`/api/me` reads each whole-trust role's trust and hospital settings** (`promsOnInTrust`). A hospital settings row that won't decode would make `/api/me` return 500 for that trust's super clinicians and admins.
   - **Cleanup:** `settings.IsOptIn` has no callers outside its test, and its comment counts licence notes as opt-ins. `adminTrust.effectiveLicences` always equals `licences`. `trustPlaces` is a fourth copy of the "trust plus hospitals → effective settings" logic.
 
