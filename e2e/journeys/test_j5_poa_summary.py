@@ -1,5 +1,6 @@
 """J5 POA Summary: both tabs. The corrected answer is marked on the validated tab. Change the
-episode status; a comment is added to General notes. The Print button exists.
+episode status; a comment is added to General notes. The Print button (S55: it opens the default
+document) exists.
 
 Its second test (S27): each answer is a link. A disclosure on the validated tab, the clinician's
 change and the patient's answer each open Validate for that Question Set at the question,
