@@ -369,6 +369,13 @@ func seedTemplates(ctx context.Context, tx pgx.Tx) error {
 			return fmt.Errorf("document template %s: %w", d.Name, err)
 		}
 	}
+	// Preopsis's default document (S55 verification 1, V-2): "Full POA", marked once. A mark
+	// already there stays, though a platform admin renamed that template.
+	if _, err := tx.Exec(ctx, `UPDATE document_templates SET platform_default = true
+		WHERE org_id IS NULL AND lower(name) = lower($1)
+		  AND NOT EXISTS (SELECT 1 FROM document_templates WHERE platform_default)`, document.DefaultName); err != nil {
+		return fmt.Errorf("the default document: %w", err)
+	}
 	fmt.Printf("document templates: %d\n", len(document.Defaults))
 	return nil
 }

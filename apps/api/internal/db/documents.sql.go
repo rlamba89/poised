@@ -79,21 +79,128 @@ func (q *Queries) GetDocumentTemplate(ctx context.Context, arg GetDocumentTempla
 	return i, err
 }
 
+const getPlatformDefaultTemplate = `-- name: GetPlatformDefaultTemplate :one
+SELECT id, name, blocks, true::boolean AS platform
+FROM document_templates
+WHERE org_id IS NULL AND platform_default AND NOT retired
+`
+
+type GetPlatformDefaultTemplateRow struct {
+	ID       uuid.UUID       `json:"id"`
+	Name     string          `json:"name"`
+	Blocks   json.RawMessage `json:"blocks"`
+	Platform bool            `json:"platform"`
+}
+
+// Preopsis's default document, if it's active: the fallback when a hospital has chosen none (S55;
+// marked, not found by name: verification 1, V-2).
+func (q *Queries) GetPlatformDefaultTemplate(ctx context.Context) (GetPlatformDefaultTemplateRow, error) {
+	row := q.db.QueryRow(ctx, getPlatformDefaultTemplate)
+	var i GetPlatformDefaultTemplateRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Blocks,
+		&i.Platform,
+	)
+	return i, err
+}
+
+const getUsableTemplate = `-- name: GetUsableTemplate :one
+SELECT id, name, blocks, (org_id IS NULL)::boolean AS platform
+FROM document_templates
+WHERE id = $1 AND NOT retired
+  AND (org_id IS NULL
+       OR (org_id = $2::uuid AND (hospital_id IS NULL OR hospital_id = $3::uuid)))
+`
+
+type GetUsableTemplateParams struct {
+	ID         uuid.UUID     `json:"id"`
+	OrgID      uuid.UUID     `json:"orgId"`
+	HospitalID uuid.NullUUID `json:"hospitalId"`
+}
+
+type GetUsableTemplateRow struct {
+	ID       uuid.UUID       `json:"id"`
+	Name     string          `json:"name"`
+	Blocks   json.RawMessage `json:"blocks"`
+	Platform bool            `json:"platform"`
+}
+
+// A template a hospital may use if it's chosen as its default (S55): active, and Preopsis's, or the
+// trust's for every hospital or for this one. No row: retired, another hospital's, another trust's.
+func (q *Queries) GetUsableTemplate(ctx context.Context, arg GetUsableTemplateParams) (GetUsableTemplateRow, error) {
+	row := q.db.QueryRow(ctx, getUsableTemplate, arg.ID, arg.OrgID, arg.HospitalID)
+	var i GetUsableTemplateRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Blocks,
+		&i.Platform,
+	)
+	return i, err
+}
+
+const listDefaultDocumentChoices = `-- name: ListDefaultDocumentChoices :many
+SELECT t.id, t.name, (t.org_id IS NULL)::boolean AS platform, t.hospital_id, t.platform_default
+FROM document_templates t
+WHERE NOT t.retired AND (t.org_id IS NULL OR t.org_id = $1::uuid)
+ORDER BY (t.org_id IS NOT NULL), lower(t.name), t.id
+`
+
+type ListDefaultDocumentChoicesRow struct {
+	ID              uuid.UUID     `json:"id"`
+	Name            string        `json:"name"`
+	Platform        bool          `json:"platform"`
+	HospitalID      uuid.NullUUID `json:"hospitalId"`
+	PlatformDefault bool          `json:"platformDefault"`
+}
+
+// What the Settings page offers for the default document (S55): Preopsis's active templates, then
+// the trust's (each for every hospital or one).
+func (q *Queries) ListDefaultDocumentChoices(ctx context.Context, orgID uuid.UUID) ([]ListDefaultDocumentChoicesRow, error) {
+	rows, err := q.db.Query(ctx, listDefaultDocumentChoices, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDefaultDocumentChoicesRow{}
+	for rows.Next() {
+		var i ListDefaultDocumentChoicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Platform,
+			&i.HospitalID,
+			&i.PlatformDefault,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHospitalTemplates = `-- name: ListHospitalTemplates :many
 SELECT t.id, (t.org_id IS NULL)::boolean AS platform, t.name, t.blocks
 FROM document_templates t
 WHERE NOT t.retired
-  AND ((t.org_id = $1::uuid AND (t.hospital_id IS NULL OR t.hospital_id = $2::uuid))
+  AND (t.id = $1::uuid
+       OR (t.org_id = $2::uuid AND (t.hospital_id IS NULL OR t.hospital_id = $3::uuid))
        OR (t.org_id IS NULL AND NOT EXISTS (
              SELECT 1 FROM document_templates o
-             WHERE o.org_id = $1::uuid AND NOT o.retired
-               AND (o.hospital_id IS NULL OR o.hospital_id = $2::uuid))))
+             WHERE o.org_id = $2::uuid AND NOT o.retired
+               AND (o.hospital_id IS NULL OR o.hospital_id = $3::uuid))))
 ORDER BY lower(t.name), t.id
 `
 
 type ListHospitalTemplatesParams struct {
-	OrgID      uuid.UUID `json:"orgId"`
-	HospitalID uuid.UUID `json:"hospitalId"`
+	DefaultID  uuid.NullUUID `json:"defaultId"`
+	OrgID      uuid.UUID     `json:"orgId"`
+	HospitalID uuid.UUID     `json:"hospitalId"`
 }
 
 type ListHospitalTemplatesRow struct {
@@ -105,9 +212,10 @@ type ListHospitalTemplatesRow struct {
 
 // What a clinician at the hospital may open a document with: the trust's active templates for
 // every hospital and this hospital's own; Preopsis's active ones only while it has none of those
-// (DOC-03).
+// (DOC-03); and the hospital's default document (S55), always, in the same order (verification 1,
+// V-4).
 func (q *Queries) ListHospitalTemplates(ctx context.Context, arg ListHospitalTemplatesParams) ([]ListHospitalTemplatesRow, error) {
-	rows, err := q.db.Query(ctx, listHospitalTemplates, arg.OrgID, arg.HospitalID)
+	rows, err := q.db.Query(ctx, listHospitalTemplates, arg.DefaultID, arg.OrgID, arg.HospitalID)
 	if err != nil {
 		return nil, err
 	}

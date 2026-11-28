@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/rlamba89/poised/apps/api/internal/apitest"
@@ -134,6 +135,24 @@ func TestSeedTwice(t *testing.T) {
 	}
 	if templates != 3 || kept != 2 {
 		t.Errorf("%d platform document templates, %d of the 2 changed ones kept; want 3 and 2", templates, kept)
+	}
+	// S55 verification 1, V-2: "Full POA" is marked Preopsis's default document, once (the mark
+	// stays on it though it's retired: Print then falls back to the first template offered).
+	var marked []string
+	rows, err := c.DB.Query(ctx, `SELECT name FROM document_templates WHERE platform_default`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		marked = append(marked, n)
+	}
+	rows.Close()
+	if !slices.Equal(marked, []string{"Full POA"}) {
+		t.Errorf("marked as the default document: %q, want Full POA", marked)
 	}
 
 	// S19: each trust has a published demo HQ and a few procedures, most with it as their default

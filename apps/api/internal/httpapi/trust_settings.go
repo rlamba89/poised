@@ -42,12 +42,24 @@ type questionnaireChoice struct {
 	Name string    `json:"name"`
 }
 
+// documentChoice is a template the default document may name (S55): Preopsis's, or the trust's for
+// every hospital (HospitalID nil) or for one. PlatformDefault marks Preopsis's default document, the
+// one used while none is chosen (verification 1, V-2), so the page names it.
+type documentChoice struct {
+	ID              uuid.UUID  `json:"id"`
+	Name            string     `json:"name"`
+	Platform        bool       `json:"platform"`
+	HospitalID      *uuid.UUID `json:"hospitalId"`
+	PlatformDefault bool       `json:"platformDefault"`
+}
+
 type settingsView struct {
-	Defs           []settings.Def         `json:"defs"`
-	Trust          settings.Values        `json:"trust"`     // set for the trust
-	Effective      settings.Values        `json:"effective"` // the trust's, with the platform's defaults
-	Hospitals      []settingsHospitalView `json:"hospitals"`
-	Questionnaires []questionnaireChoice  `json:"questionnaires"` // the choices for the default HQ
+	Defs              []settings.Def         `json:"defs"`
+	Trust             settings.Values        `json:"trust"`     // set for the trust
+	Effective         settings.Values        `json:"effective"` // the trust's, with the platform's defaults
+	Hospitals         []settingsHospitalView `json:"hospitals"`
+	Questionnaires    []questionnaireChoice  `json:"questionnaires"`    // the choices for the default HQ
+	DocumentTemplates []documentChoice       `json:"documentTemplates"` // the choices for the default document (S55)
 }
 
 // settingsAdmin answers 403 unless the caller is an admin of the whole trust.
@@ -81,7 +93,7 @@ func (s *server) settingsView(ctx context.Context, org uuid.UUID) (settingsView,
 	}
 	platform := settings.Platform()
 	out := settingsView{Defs: settings.Defs, Trust: trust, Effective: settings.Effective(platform, trust, nil),
-		Hospitals: []settingsHospitalView{}, Questionnaires: []questionnaireChoice{}}
+		Hospitals: []settingsHospitalView{}, Questionnaires: []questionnaireChoice{}, DocumentTemplates: []documentChoice{}}
 	hospitals, err := s.q.ListOrgHospitals(ctx, org)
 	if err != nil {
 		return settingsView{}, err
@@ -101,6 +113,17 @@ func (s *server) settingsView(ctx context.Context, org uuid.UUID) (settingsView,
 	}
 	for _, q := range hqs {
 		out.Questionnaires = append(out.Questionnaires, questionnaireChoice{ID: q.ID, Name: q.Name})
+	}
+	docs, err := s.q.ListDefaultDocumentChoices(ctx, org)
+	if err != nil {
+		return settingsView{}, err
+	}
+	for _, d := range docs {
+		c := documentChoice{ID: d.ID, Name: d.Name, Platform: d.Platform, PlatformDefault: d.PlatformDefault}
+		if d.HospitalID.Valid {
+			c.HospitalID = &d.HospitalID.UUID
+		}
+		out.DocumentTemplates = append(out.DocumentTemplates, c)
 	}
 	return out, nil
 }
@@ -205,6 +228,34 @@ func checkQuestionnaires(w http.ResponseWriter, r *http.Request, q *db.Queries, 
 	return true
 }
 
+// checkDocumentTemplates answers 400 unless each document template setting being set names a
+// template there may use (S55): an active one of Preopsis's, or of the trust's for every hospital,
+// or (set for one hospital) for that hospital.
+func checkDocumentTemplates(w http.ResponseWriter, r *http.Request, q *db.Queries, changes map[string]json.RawMessage, hospital uuid.NullUUID) bool {
+	for k, v := range changes {
+		d, _ := settings.Lookup(k)
+		var id string
+		if d.Kind != settings.DocumentTemplate || v == nil || json.Unmarshal(v, &id) != nil || id == "" {
+			continue
+		}
+		where := "every hospital of the trust"
+		if hospital.Valid {
+			where = "this hospital"
+		}
+		tid, _ := uuid.Parse(id) // settings.Validate has checked it's an id
+		_, err := q.GetUsableTemplate(r.Context(), db.GetUsableTemplateParams{ID: tid, OrgID: orgID(r), HospitalID: hospital})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusBadRequest, d.Label+": choose a template "+where+" may use.")
+			return false
+		}
+		if err != nil {
+			serverError(w, "document template", err)
+			return false
+		}
+	}
+	return true
+}
+
 func (s *server) patchTrustSettings(w http.ResponseWriter, r *http.Request) {
 	if !settingsAdmin(w, r) {
 		return
@@ -225,7 +276,7 @@ func (s *server) patchTrustSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, org := r.Context(), orgID(r)
 	ok = s.inTx(w, r, func(q *db.Queries) bool {
-		if !checkQuestionnaires(w, r, q, changes) {
+		if !checkQuestionnaires(w, r, q, changes) || !checkDocumentTemplates(w, r, q, changes, hospital) {
 			return false
 		}
 		var stored json.RawMessage

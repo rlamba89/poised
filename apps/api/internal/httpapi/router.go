@@ -297,6 +297,10 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/files/{fid}/download", hosp(s.audited("file.download", s.downloadFile)))
 	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/files/{fid}/visibility", hosp(s.audited("file.visibility", s.changeFileVisibility)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/files/{fid}/remove", hosp(s.audited("file.remove", s.removeFile)))
+	// A document's Print or Download PDF (S55 answers 3): one row naming the episode and template;
+	// the browser makes the PDF itself (document_templates.go).
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/documents/{tid}/printed",
+		hosp(s.audited("document.print", s.documentPrinted)))
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/hq", hosp(s.audited("answers.view", s.episodeHQ)))
 	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/answers/{cid}", hosp(s.audited("answers.save", s.saveClinicianAnswers)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/complete-review", hosp(s.audited("review.complete", s.completeReview)))

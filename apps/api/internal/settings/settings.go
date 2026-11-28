@@ -60,7 +60,10 @@ const (
 	Email         Kind = "email"         // "" or an email address, kept in lower case
 	Phone         Kind = "phone"         // "" or a phone number: digits, spaces, + ( ) -
 	Questionnaire Kind = "questionnaire" // "" or the id of one of the trust's questionnaires
-	Template      Kind = "template"      // patient message text with {{placeholders}}; must hold {{link}} unless LinkOptional
+	// DocumentTemplate is "" or the id of a document template the hospital may use (S55): which ones,
+	// the settings route checks.
+	DocumentTemplate Kind = "documentTemplate"
+	Template         Kind = "template" // patient message text with {{placeholders}}; must hold {{link}} unless LinkOptional
 	// ObsRanges is the observations' soft ranges and hard limits by measure (S46), checked by
 	// internal/observation: the measures not given keep the platform's.
 	ObsRanges Kind = "obsRanges"
@@ -101,6 +104,7 @@ const (
 	gStatus    = "Messages when the status changes"
 	gFiles     = "Message when a file is shared"
 	gObs       = "Observations"
+	gDocs      = "Documents"
 )
 
 // fileLinkFor is why the file message needs {{link}} (S51 test report 1).
@@ -213,6 +217,10 @@ var Defs = []Def{
 	{Key: "templates.fileSharedEmail", Label: "File shared email", Group: gFiles, Level: Hospital, Kind: Template,
 		Help: templateHelp + " It opens the patient's sign-in page.", Max: 5000, LinkFor: fileLinkFor,
 		Default: j("Hello {{firstName}},\n\n{{hospital}} has shared a document with you. To see it, sign in here:\n{{link}}\n\nIf you have any questions, please contact the hospital.")},
+	// S55 answers 2: what the POA Summary's Print opens.
+	{Key: "documents.default", Label: "Default document", Group: gDocs, Level: Hospital, Kind: DocumentTemplate,
+		Help:    "What the POA Summary's Print opens. Until you choose one, or if the one chosen is retired, it's Preopsis's default document.",
+		Default: j("")},
 }
 
 func j(v any) json.RawMessage {
@@ -350,6 +358,12 @@ func Validate(key string, raw json.RawMessage) (json.RawMessage, string) {
 		if s != "" {
 			if _, err := uuid.Parse(s); err != nil {
 				return nil, d.Label + ": choose one of the trust's questionnaires."
+			}
+		}
+	case DocumentTemplate:
+		if s != "" {
+			if _, err := uuid.Parse(s); err != nil {
+				return nil, d.Label + ": choose one of the document templates."
 			}
 		}
 	case Template:

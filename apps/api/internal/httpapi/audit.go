@@ -73,6 +73,7 @@ var auditActions = map[string]string{
 	"file.download":       "Downloaded a file",
 	"file.visibility":     "Shared or stopped sharing a file",
 	"file.remove":         "Removed a file",
+	"document.print":      "Printed or downloaded a document", // S55; the row names the template: printedLabel
 	"answers.view":        "Opened the answers",
 	"answers.save":        "Saved the clinician's answers",
 	"review.complete":     "Completed the HQ review",
@@ -119,6 +120,10 @@ var auditActions = map[string]string{
 	"prefill.read":         "Patient's answers read to pre-fill their HQ at another trust",
 }
 
+// printedLabel is a document.print row's action, naming the template (S55): its name now, as the
+// log holds only its id.
+func printedLabel(template string) string { return "Printed or downloaded “" + template + "”" }
+
 // The "Who" filter's value for staff of another trust (?user=trust:<id>), and how a row names them
 // (S28): the trust only, never the person.
 const auditTrustPrefix = "trust:"
@@ -135,6 +140,8 @@ type auditEntry struct {
 	hospital uuid.UUID // uuid.Nil: a trust route
 	patients idSet
 	episodes idSet
+	// template is the document template printed (document.print, S55), or uuid.Nil.
+	template uuid.UUID
 	// more are the request's further rows: a patient's request can read or change records in
 	// several trusts and hospitals (their home, a contact change, S15), and each trust's log
 	// gets its own row.
@@ -247,6 +254,7 @@ func (s *server) writeAudit(r *http.Request, e *auditEntry, status int) error {
 		At: s.clock.Now(), OrgID: e.org, HospitalID: uuid.NullUUID{UUID: e.hospital, Valid: e.hospital != uuid.Nil},
 		Actor: "patient", Action: e.action, Route: r.Pattern, Status: int16(status),
 		PatientIds: e.patients.list(), EpisodeIds: e.episodes.list(),
+		DocumentTemplateID: uuid.NullUUID{UUID: e.template, Valid: e.template != uuid.Nil},
 	}
 	if u := currentUser(r); u.ID != uuid.Nil {
 		arg.Actor, arg.UserID = "staff", uuid.NullUUID{UUID: u.ID, Valid: true}
@@ -533,6 +541,9 @@ func (s *server) auditListRows(ctx context.Context, org uuid.UUID, rows []db.Lis
 		}
 		if l.ActionLabel == "" {
 			l.ActionLabel = row.Action
+		}
+		if row.TemplateName != nil {
+			l.ActionLabel = printedLabel(*row.TemplateName)
 		}
 		if row.UserName != nil {
 			l.UserName, l.UserEmail = *row.UserName, *row.UserEmail

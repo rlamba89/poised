@@ -256,6 +256,9 @@ type Querier interface {
 	GetOrgForAdmin(ctx context.Context, id uuid.UUID) (GetOrgForAdminRow, error)
 	// One file the patient may download: shared with them and not removed (else no row: 404).
 	GetPatientFile(ctx context.Context, arg GetPatientFileParams) (GetPatientFileRow, error)
+	// Preopsis's default document, if it's active: the fallback when a hospital has chosen none (S55;
+	// marked, not found by name: verification 1, V-2).
+	GetPlatformDefaultTemplate(ctx context.Context) (GetPlatformDefaultTemplateRow, error)
 	// One of the trust's procedures, as stored, for a change.
 	GetProcedure(ctx context.Context, arg GetProcedureParams) (GetProcedureRow, error)
 	// MESSAGING=capture only: how far ahead of real time the jobs timer runs, and its last run.
@@ -264,6 +267,9 @@ type Querier interface {
 	// One person's rows of ListStaff.
 	GetStaffMember(ctx context.Context, arg GetStaffMemberParams) ([]GetStaffMemberRow, error)
 	GetTask(ctx context.Context, arg GetTaskParams) (GetTaskRow, error)
+	// A template a hospital may use if it's chosen as its default (S55): active, and Preopsis's, or the
+	// trust's for every hospital or for this one. No row: retired, another hospital's, another trust's.
+	GetUsableTemplate(ctx context.Context, arg GetUsableTemplateParams) (GetUsableTemplateRow, error)
 	GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
 	// The staff member a Cognito sign-in is for (S12), once their first sign-in stored the sub.
 	GetUserByCognitoSub(ctx context.Context, cognitoSub *string) (GetUserByCognitoSubRow, error)
@@ -319,7 +325,8 @@ type Querier interface {
 	ListAssessmentForms(ctx context.Context, episodeID uuid.UUID) ([]ListAssessmentFormsRow, error)
 	// One trust's log, newest first, with the filters that are set: someone (a staff member, staff of
 	// another trust (actor_org_id, S28), or patients_only for the patient's link), a time range
-	// [from_at, to_at), and patients (any of patient_ids, when by_patient).
+	// [from_at, to_at), and patients (any of patient_ids, when by_patient). template_name: the document
+	// printed (S55), read now, as the log holds only its id.
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAuditRow, error)
 	// The other trusts whose staff appear in a trust's log, named only by the trust (S28), for the
 	// "Who" filter.
@@ -330,6 +337,9 @@ type Querier interface {
 	ListCategories(ctx context.Context) ([]Category, error)
 	// Every chapter lookup joins up to the questionnaire, so it is scoped to the trust and hospital.
 	ListChapters(ctx context.Context, versionID uuid.UUID) ([]ListChaptersRow, error)
+	// What the Settings page offers for the default document (S55): Preopsis's active templates, then
+	// the trust's (each for every hospital or one).
+	ListDefaultDocumentChoices(ctx context.Context, orgID uuid.UUID) ([]ListDefaultDocumentChoicesRow, error)
 	// One form's answers, both actors', with where the patient's pre-filled answers came from (S25),
 	// and who pressed the pre-fill card's button when staff did it for the patient (S26).
 	ListEpisodeAnswers(ctx context.Context, episodeFormID uuid.UUID) ([]ListEpisodeAnswersRow, error)
@@ -361,7 +371,8 @@ type Querier interface {
 	ListHome(ctx context.Context, accountID uuid.NullUUID) ([]ListHomeRow, error)
 	// What a clinician at the hospital may open a document with: the trust's active templates for
 	// every hospital and this hospital's own; Preopsis's active ones only while it has none of those
-	// (DOC-03).
+	// (DOC-03); and the hospital's default document (S55), always, in the same order (verification 1,
+	// V-4).
 	ListHospitalTemplates(ctx context.Context, arg ListHospitalTemplatesParams) ([]ListHospitalTemplatesRow, error)
 	// The question library (S24): the platform's starter set (org_id NULL) and each trust's own.
 	// The platform's library and this trust's, matching the search (in the title or a tag, any case;

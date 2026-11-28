@@ -58,23 +58,26 @@ func (q *Queries) AuditPatientNames(ctx context.Context, arg AuditPatientNamesPa
 
 const insertAudit = `-- name: InsertAudit :exec
 
-INSERT INTO audit_log (at, org_id, hospital_id, actor, user_id, actor_org_id, action, route, status, patient_ids, episode_ids)
+INSERT INTO audit_log (at, org_id, hospital_id, actor, user_id, actor_org_id, action, route, status, patient_ids, episode_ids,
+                       document_template_id)
 VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10::uuid[], $11::uuid[])
+        $7, $8, $9, $10::uuid[], $11::uuid[],
+        $12)
 `
 
 type InsertAuditParams struct {
-	At         time.Time     `json:"at"`
-	OrgID      uuid.UUID     `json:"orgId"`
-	HospitalID uuid.NullUUID `json:"hospitalId"`
-	Actor      string        `json:"actor"`
-	UserID     uuid.NullUUID `json:"userId"`
-	ActorOrgID uuid.NullUUID `json:"actorOrgId"`
-	Action     string        `json:"action"`
-	Route      string        `json:"route"`
-	Status     int16         `json:"status"`
-	PatientIds []uuid.UUID   `json:"patientIds"`
-	EpisodeIds []uuid.UUID   `json:"episodeIds"`
+	At                 time.Time     `json:"at"`
+	OrgID              uuid.UUID     `json:"orgId"`
+	HospitalID         uuid.NullUUID `json:"hospitalId"`
+	Actor              string        `json:"actor"`
+	UserID             uuid.NullUUID `json:"userId"`
+	ActorOrgID         uuid.NullUUID `json:"actorOrgId"`
+	Action             string        `json:"action"`
+	Route              string        `json:"route"`
+	Status             int16         `json:"status"`
+	PatientIds         []uuid.UUID   `json:"patientIds"`
+	EpisodeIds         []uuid.UUID   `json:"episodeIds"`
+	DocumentTemplateID uuid.NullUUID `json:"documentTemplateId"`
 }
 
 // The audit log (plan C1, session S11; STF-06). Rows are only ever inserted (00009_audit_log.sql).
@@ -93,6 +96,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 		arg.Status,
 		arg.PatientIds,
 		arg.EpisodeIds,
+		arg.DocumentTemplateID,
 	)
 	return err
 }
@@ -100,11 +104,12 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 const listAudit = `-- name: ListAudit :many
 SELECT a.id, a.at, a.hospital_id, h.name AS hospital_name, a.actor, a.user_id,
        u.name AS user_name, u.email AS user_email, a.actor_org_id, o.name AS actor_org_name,
-       a.action, a.route, a.status, a.patient_ids, a.episode_ids
+       a.action, a.route, a.status, a.patient_ids, a.episode_ids, dt.name AS template_name
 FROM audit_log a
 LEFT JOIN hospitals h ON h.id = a.hospital_id
 LEFT JOIN users u ON u.id = a.user_id
 LEFT JOIN orgs o ON o.id = a.actor_org_id
+LEFT JOIN document_templates dt ON dt.id = a.document_template_id
 WHERE a.org_id = $1
   AND ($2::uuid IS NULL OR a.user_id = $2)
   AND ($3::uuid IS NULL OR a.actor_org_id = $3)
@@ -144,11 +149,13 @@ type ListAuditRow struct {
 	Status       int16         `json:"status"`
 	PatientIds   []uuid.UUID   `json:"patientIds"`
 	EpisodeIds   []uuid.UUID   `json:"episodeIds"`
+	TemplateName *string       `json:"templateName"`
 }
 
 // One trust's log, newest first, with the filters that are set: someone (a staff member, staff of
 // another trust (actor_org_id, S28), or patients_only for the patient's link), a time range
-// [from_at, to_at), and patients (any of patient_ids, when by_patient).
+// [from_at, to_at), and patients (any of patient_ids, when by_patient). template_name: the document
+// printed (S55), read now, as the log holds only its id.
 func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAuditRow, error) {
 	rows, err := q.db.Query(ctx, listAudit,
 		arg.OrgID,
@@ -184,6 +191,7 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAud
 			&i.Status,
 			&i.PatientIds,
 			&i.EpisodeIds,
+			&i.TemplateName,
 		); err != nil {
 			return nil, err
 		}

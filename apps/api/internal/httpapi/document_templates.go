@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/document"
 	"github.com/rlamba89/poised/apps/api/internal/role"
+	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
 
 // Document templates (plan C9, session S54; DOC-01, DOC-03): a POA document's layout, an ordered
@@ -140,24 +143,108 @@ func (s *server) listTrustTemplates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// offeredTemplate is a template a clinician at the hospital may open a document with.
+type offeredTemplate struct {
+	ID       uuid.UUID       `json:"id"`
+	Platform bool            `json:"platform"`
+	Name     string          `json:"name"`
+	Blocks   json.RawMessage `json:"blocks"`
+	Default  bool            `json:"default"` // the hospital's default document: what the POA Summary's Print opens (S55)
+}
+
 // listHospitalTemplates is what anyone at the hospital may open a document with (DOC-03).
 func (s *server) listHospitalTemplates(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.q.ListHospitalTemplates(r.Context(), db.ListHospitalTemplatesParams{OrgID: orgID(r), HospitalID: hospitalID(r)})
+	out, err := s.hospitalTemplates(r.Context(), orgID(r), hospitalID(r))
 	if err != nil {
 		serverError(w, "list hospital templates", err)
 		return
 	}
-	type offered struct {
-		ID       uuid.UUID       `json:"id"`
-		Platform bool            `json:"platform"`
-		Name     string          `json:"name"`
-		Blocks   json.RawMessage `json:"blocks"`
-	}
-	out := []offered{}
-	for _, t := range rows {
-		out = append(out, offered{ID: t.ID, Platform: t.Platform, Name: t.Name, Blocks: t.Blocks})
-	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// hospitalTemplates is what anyone at the hospital may open a document with, by name: the trust's
+// active templates for it, or Preopsis's while it has none of those (S54), and always its default
+// document (S55), marked.
+func (s *server) hospitalTemplates(ctx context.Context, org, hid uuid.UUID) ([]offeredTemplate, error) {
+	def, err := s.defaultDocument(ctx, org, hid)
+	if err != nil {
+		return nil, err
+	}
+	// The default comes in the list, in the database's order, even where Preopsis's aren't offered.
+	params := db.ListHospitalTemplatesParams{OrgID: org, HospitalID: hid}
+	if def != nil {
+		params.DefaultID = uuid.NullUUID{UUID: def.ID, Valid: true}
+	}
+	rows, err := s.q.ListHospitalTemplates(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := []offeredTemplate{}
+	for _, t := range rows {
+		out = append(out, offeredTemplate{ID: t.ID, Platform: t.Platform, Name: t.Name, Blocks: t.Blocks, Default: def != nil && t.ID == def.ID})
+	}
+	if def == nil && len(out) > 0 {
+		out[0].Default = true // Preopsis's default retired too: the first offered, so Print still opens something
+	}
+	return out, nil
+}
+
+// defaultDocument is the hospital's default document (S55 answers 2): the template its
+// documents.default names (its own, else its trust's) while the hospital may use it, else
+// Preopsis's "Full POA"; nil if neither is there.
+func (s *server) defaultDocument(ctx context.Context, org, hid uuid.UUID) (*offeredTemplate, error) {
+	st, err := s.hospitalSettings(ctx, org, hid)
+	if err != nil {
+		return nil, err
+	}
+	var chosen string
+	_ = settings.Get(st, defaultDocumentKey, &chosen) // not text: as if nothing were chosen
+	if id, err := uuid.Parse(chosen); err == nil {
+		t, err := s.q.GetUsableTemplate(ctx, db.GetUsableTemplateParams{ID: id, OrgID: org, HospitalID: uuid.NullUUID{UUID: hid, Valid: true}})
+		if err == nil {
+			return &offeredTemplate{ID: t.ID, Platform: t.Platform, Name: t.Name, Blocks: t.Blocks}, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+	}
+	t, err := s.q.GetPlatformDefaultTemplate(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &offeredTemplate{ID: t.ID, Platform: t.Platform, Name: t.Name, Blocks: t.Blocks}, nil
+}
+
+const defaultDocumentKey = "documents.default"
+
+// documentPrinted records that a clinician pressed Print or Download PDF on a document (S55
+// answers 3): the audited wrapper writes the row (document.print), naming the episode and the
+// template. Nothing else is written: no General notes line. The browser makes the PDF itself, so
+// the row means "asked to print" (a print dialog may still be cancelled). A template the hospital
+// may not use is a 404, as if it weren't there.
+func (s *server) documentPrinted(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.loadEpisode(w, r); !ok {
+		return
+	}
+	tid, err := uuid.Parse(r.PathValue("tid"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, templateNotFound)
+		return
+	}
+	offered, err := s.hospitalTemplates(r.Context(), orgID(r), hospitalID(r))
+	if err != nil {
+		serverError(w, "list hospital templates", err)
+		return
+	}
+	if !slices.ContainsFunc(offered, func(t offeredTemplate) bool { return t.ID == tid }) {
+		writeError(w, http.StatusNotFound, templateNotFound)
+		return
+	}
+	auditOf(r).template = tid
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // checkTemplate trims the name and checks it and the blocks; it returns a plain-language problem, or "".

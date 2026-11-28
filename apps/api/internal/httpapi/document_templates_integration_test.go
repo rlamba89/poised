@@ -52,19 +52,24 @@ type docWorld struct {
 	cara, val      *apitest.Client // a clinician at A1; a clinician at A2
 	bAdmin         *apitest.Client // trust B's admin
 	adaUser        apitest.User
+	fx             *apitest.Fixtures
+	caraUser       apitest.User
+	alexUser       apitest.User
 }
 
 func newDocWorld(t *testing.T) *docWorld {
 	t.Helper()
 	c, fx := apitest.New(t)
-	w := &docWorld{c: c, a1: fx.Hospital(t), b1: fx.Hospital(t)}
+	w := &docWorld{c: c, a1: fx.Hospital(t), b1: fx.Hospital(t), fx: fx}
 	w.a2 = fx.HospitalIn(t, w.a1.Org)
 	w.sam = c.LoginAs(t, fx.PlatformAdmin(t))
 	w.adaUser = fx.TrustUser(t, w.a1.Org, "admin")
 	w.ada = c.LoginAs(t, w.adaUser)
-	w.alex = c.LoginAs(t, fx.TrustUser(t, w.a1.Org, "super_clinician"))
+	w.alexUser = fx.TrustUser(t, w.a1.Org, "super_clinician")
+	w.alex = c.LoginAs(t, w.alexUser)
 	w.hank = c.LoginAs(t, fx.User(t, w.a1, "admin"))
-	w.cara = c.LoginAs(t, fx.User(t, w.a1, "clinician"))
+	w.caraUser = fx.User(t, w.a1, "clinician")
+	w.cara = c.LoginAs(t, w.caraUser)
 	w.val = c.LoginAs(t, fx.User(t, w.a2, "clinician"))
 	w.bAdmin = c.LoginAs(t, fx.TrustUser(t, w.b1.Org, "admin"))
 	return w
@@ -160,12 +165,12 @@ func TestAdminDocumentTemplates(t *testing.T) {
 		}
 
 		r := w.sam.Do("PATCH", adminTemplates+"/"+id.String(), map[string]any{
-			"name": "Full POA document", "blocks": []map[string]any{{"kind": "signOff"}, {"kind": "header"}, {"kind": "tasks"}}, "revision": 1,
+			"name": "Full POA document", "blocks": []map[string]any{{"kind": "files"}, {"kind": "header"}, {"kind": "tasks"}}, "revision": 1,
 		})
 		r.Want(t, http.StatusOK)
 		var saved struct{ Revision int }
 		r.Decode(t, &saved)
-		if name, kinds, rev, _ := templateRow(t, w.c, id); saved.Revision != 2 || name != "Full POA document" || !slices.Equal(kinds, []string{"signOff", "header", "tasks"}) || rev != 2 {
+		if name, kinds, rev, _ := templateRow(t, w.c, id); saved.Revision != 2 || name != "Full POA document" || !slices.Equal(kinds, []string{"files", "header", "tasks"}) || rev != 2 {
 			t.Errorf("after the change: answered %d; row %q %v rev %d", saved.Revision, name, kinds, rev)
 		}
 		w.sam.Do("PATCH", adminTemplates+"/"+id.String(), map[string]any{"retired": true, "revision": 2}).Want(t, http.StatusOK)
@@ -398,9 +403,8 @@ func TestHospitalDocumentTemplates(t *testing.T) {
 	t.Parallel()
 	w := newDocWorld(t)
 	path := templatesPath(w.a1.Org, "")
-	for _, name := range []string{"Full POA", "GP letter"} {
-		addTemplate(t, w.sam, adminTemplates, template(name, nil))
-	}
+	markPlatformDefault(t, w, addTemplate(t, w.sam, adminTemplates, template("Full POA", nil))) // as the seed does
+	addTemplate(t, w.sam, adminTemplates, template("GP letter", nil))
 	old := addTemplate(t, w.sam, adminTemplates, template("Old platform", nil))
 	w.sam.Do("PATCH", adminTemplates+"/"+old.String(), map[string]any{"retired": true, "revision": 1}).Want(t, http.StatusOK)
 
@@ -415,20 +419,21 @@ func TestHospitalDocumentTemplates(t *testing.T) {
 			t.Errorf("a template comes with its blocks: %+v", first[0])
 		}
 
-		// One for Hospital A1 only: A1 sees its own; A2 still has none, so Preopsis's.
+		// One for Hospital A1 only: A1 sees its own, and its default document, Preopsis's Full POA
+		// until one is chosen (S55 answers 2); A2 still has none, so Preopsis's.
 		a1Only := addTemplate(t, w.hank, path, template("A1 anaesthetist summary", &w.a1.ID))
-		if got := offered(t, w.cara, w.a1); !slices.Equal(got, []string{"A1 anaesthetist summary"}) {
+		if got := offered(t, w.cara, w.a1); !slices.Equal(got, []string{"A1 anaesthetist summary", "Full POA"}) {
 			t.Errorf("A1 is offered %q", got)
 		}
 		if got := offered(t, w.val, w.a2); !slices.Equal(got, []string{"Full POA", "GP letter"}) {
 			t.Errorf("A2 is offered %q", got)
 		}
-		// One for every hospital: both see it; A2 no longer sees Preopsis's.
+		// One for every hospital: both see it; A2 no longer sees Preopsis's, but for its default.
 		everywhere := addTemplate(t, w.ada, path, template("Trust letter", nil))
-		if got := offered(t, w.cara, w.a1); !slices.Equal(got, []string{"A1 anaesthetist summary", "Trust letter"}) {
+		if got := offered(t, w.cara, w.a1); !slices.Equal(got, []string{"A1 anaesthetist summary", "Full POA", "Trust letter"}) {
 			t.Errorf("A1 is offered %q", got)
 		}
-		if got := offered(t, w.val, w.a2); !slices.Equal(got, []string{"Trust letter"}) {
+		if got := offered(t, w.val, w.a2); !slices.Equal(got, []string{"Full POA", "Trust letter"}) {
 			t.Errorf("A2 is offered %q", got)
 		}
 		// Trust B never sees trust A's.

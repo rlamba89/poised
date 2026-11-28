@@ -25,18 +25,19 @@ type AnaesthetistAsaGrade struct {
 }
 
 type AuditLog struct {
-	ID         int64         `json:"id"`
-	At         time.Time     `json:"at"`
-	OrgID      uuid.UUID     `json:"orgId"`
-	HospitalID uuid.NullUUID `json:"hospitalId"`
-	Actor      string        `json:"actor"`
-	UserID     uuid.NullUUID `json:"userId"`
-	Action     string        `json:"action"`
-	Route      string        `json:"route"`
-	Status     int16         `json:"status"`
-	PatientIds []uuid.UUID   `json:"patientIds"`
-	EpisodeIds []uuid.UUID   `json:"episodeIds"`
-	ActorOrgID uuid.NullUUID `json:"actorOrgId"`
+	ID                 int64         `json:"id"`
+	At                 time.Time     `json:"at"`
+	OrgID              uuid.UUID     `json:"orgId"`
+	HospitalID         uuid.NullUUID `json:"hospitalId"`
+	Actor              string        `json:"actor"`
+	UserID             uuid.NullUUID `json:"userId"`
+	Action             string        `json:"action"`
+	Route              string        `json:"route"`
+	Status             int16         `json:"status"`
+	PatientIds         []uuid.UUID   `json:"patientIds"`
+	EpisodeIds         []uuid.UUID   `json:"episodeIds"`
+	ActorOrgID         uuid.NullUUID `json:"actorOrgId"`
+	DocumentTemplateID uuid.NullUUID `json:"documentTemplateId"`
 }
 
 type Category struct {
@@ -86,17 +87,18 @@ type ContentItem struct {
 }
 
 type DocumentTemplate struct {
-	ID         uuid.UUID       `json:"id"`
-	OrgID      uuid.NullUUID   `json:"orgId"`
-	HospitalID uuid.NullUUID   `json:"hospitalId"`
-	Name       string          `json:"name"`
-	Blocks     json.RawMessage `json:"blocks"`
-	Revision   int32           `json:"revision"`
-	Retired    bool            `json:"retired"`
-	CreatedBy  uuid.NullUUID   `json:"createdBy"`
-	CreatedAt  time.Time       `json:"createdAt"`
-	UpdatedBy  uuid.NullUUID   `json:"updatedBy"`
-	UpdatedAt  time.Time       `json:"updatedAt"`
+	ID              uuid.UUID       `json:"id"`
+	OrgID           uuid.NullUUID   `json:"orgId"`
+	HospitalID      uuid.NullUUID   `json:"hospitalId"`
+	Name            string          `json:"name"`
+	Blocks          json.RawMessage `json:"blocks"`
+	Revision        int32           `json:"revision"`
+	Retired         bool            `json:"retired"`
+	CreatedBy       uuid.NullUUID   `json:"createdBy"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	UpdatedBy       uuid.NullUUID   `json:"updatedBy"`
+	UpdatedAt       time.Time       `json:"updatedAt"`
+	PlatformDefault bool            `json:"platformDefault"`
 }
 
 type Episode struct {

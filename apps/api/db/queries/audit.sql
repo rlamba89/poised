@@ -3,21 +3,25 @@
 -- name: InsertAudit :exec
 -- at is the server's clock (Deps.Clock), so tests can place rows in time. actor_org_id: staff of
 -- another trust, named only by their trust (S28), with no user_id.
-INSERT INTO audit_log (at, org_id, hospital_id, actor, user_id, actor_org_id, action, route, status, patient_ids, episode_ids)
+INSERT INTO audit_log (at, org_id, hospital_id, actor, user_id, actor_org_id, action, route, status, patient_ids, episode_ids,
+                       document_template_id)
 VALUES (sqlc.arg(at), sqlc.arg(org_id), sqlc.narg(hospital_id), sqlc.arg(actor), sqlc.narg(user_id), sqlc.narg(actor_org_id),
-        sqlc.arg(action), sqlc.arg(route), sqlc.arg(status), sqlc.arg(patient_ids)::uuid[], sqlc.arg(episode_ids)::uuid[]);
+        sqlc.arg(action), sqlc.arg(route), sqlc.arg(status), sqlc.arg(patient_ids)::uuid[], sqlc.arg(episode_ids)::uuid[],
+        sqlc.narg(document_template_id));
 
 -- name: ListAudit :many
 -- One trust's log, newest first, with the filters that are set: someone (a staff member, staff of
 -- another trust (actor_org_id, S28), or patients_only for the patient's link), a time range
--- [from_at, to_at), and patients (any of patient_ids, when by_patient).
+-- [from_at, to_at), and patients (any of patient_ids, when by_patient). template_name: the document
+-- printed (S55), read now, as the log holds only its id.
 SELECT a.id, a.at, a.hospital_id, h.name AS hospital_name, a.actor, a.user_id,
        u.name AS user_name, u.email AS user_email, a.actor_org_id, o.name AS actor_org_name,
-       a.action, a.route, a.status, a.patient_ids, a.episode_ids
+       a.action, a.route, a.status, a.patient_ids, a.episode_ids, dt.name AS template_name
 FROM audit_log a
 LEFT JOIN hospitals h ON h.id = a.hospital_id
 LEFT JOIN users u ON u.id = a.user_id
 LEFT JOIN orgs o ON o.id = a.actor_org_id
+LEFT JOIN document_templates dt ON dt.id = a.document_template_id
 WHERE a.org_id = sqlc.arg(org_id)
   AND (sqlc.narg(user_id)::uuid IS NULL OR a.user_id = sqlc.narg(user_id))
   AND (sqlc.narg(actor_org_id)::uuid IS NULL OR a.actor_org_id = sqlc.narg(actor_org_id))

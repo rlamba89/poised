@@ -126,6 +126,9 @@ func TestValidate(t *testing.T) {
 		{"contact.email", `""`, `""`},
 		{"defaultHq", `""`, `""`},
 		{"defaultHq", `"6f1c2c1e-1111-4a6b-9c1d-000000000001"`, `"6f1c2c1e-1111-4a6b-9c1d-000000000001"`},
+		// S55: the default document; "" is Preopsis's Full POA. Which templates it may name is the route's check.
+		{"documents.default", `""`, `""`},
+		{"documents.default", `" 6f1c2c1e-1111-4a6b-9c1d-000000000002 "`, `"6f1c2c1e-1111-4a6b-9c1d-000000000002"`},
 		{"reminders.days", "[5, 2]", "[2,5]"},
 		{"reminders.days", "[]", "[]"},
 		{"reminders.notRespondingDay", "7", "7"},
@@ -157,6 +160,8 @@ func TestValidate(t *testing.T) {
 		{"branding.logoUrl", `"logo.png"`},
 		{"branding.logoUrl", `"https://` + strings.Repeat("a", 2000) + `"`},
 		{"contact.phone", `"call us"`},
+		{"documents.default", `"Full POA"`},
+		{"documents.default", "7"},
 		{"contact.phone", "123"},
 		{"contact.email", `"not-an-email"`},
 		{"defaultHq", `"not-a-uuid"`},
@@ -391,5 +396,18 @@ func TestObservationsPrecedence(t *testing.T) {
 	var on bool
 	if err := Get(Effective(Platform(), Values{"observations.precedence": raw(`false`)}, nil), "observations.precedence", &on); err != nil || on {
 		t.Errorf("the trust's value: %v, %v", on, err)
+	}
+}
+
+// S55 answers 2: the POA Summary's Print opens the hospital's default document, which each
+// hospital may choose; nothing set is Preopsis's default document. The help says so without naming
+// it: a platform admin may rename it, and the box itself names the one used (test report 4, X-1).
+func TestDefaultDocumentSetting(t *testing.T) {
+	d, ok := Lookup("documents.default")
+	if !ok || d.Kind != DocumentTemplate || d.Level != Hospital || d.OptIn || string(d.Default) != `""` {
+		t.Fatalf("documents.default = %+v, %v", d, ok)
+	}
+	if !strings.Contains(d.Help, "Preopsis's default document") || strings.Contains(d.Help, "Full POA") {
+		t.Errorf("help %q should say nothing chosen is Preopsis's default document, without naming it", d.Help)
 	}
 }

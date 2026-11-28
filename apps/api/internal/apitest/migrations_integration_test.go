@@ -3,6 +3,7 @@
 package apitest_test
 
 import (
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -703,4 +704,110 @@ VALUES ('00000000-0000-0000-0000-000000000013', '00000000-0000-0000-0000-0000000
 		}
 		m.Up(t)
 	})
+}
+
+// Migration 00044 (S55, test report 1; Rahul, 21 Nov): the sign-off block is gone from the block
+// list, so it's taken out of every saved template, keeping the other blocks, their order and
+// options; each changed template's revision goes up (a page open on it gets "stale"). One left
+// with no blocks is retired. Templates without it are left alone. Down can't put it back.
+func TestRemoveSignOffMigration(t *testing.T) {
+	t.Parallel()
+	m := apitest.NewMigrations(t, 43)
+	const setup = `
+INSERT INTO orgs (id, name, code) VALUES ('00000000-0000-0000-0000-00000000000a', 'Trust', 'MIG');
+INSERT INTO document_templates (id, org_id, name, blocks, revision) VALUES
+  ('00000000-0000-0000-0000-0000000000f1', NULL, 'Full POA', '[{"kind":"header"},{"kind":"signOff"}]', 1),
+  ('00000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-00000000000a', 'Letter',
+   '[{"kind":"signOff"},{"kind":"patientDetails","fields":["name","age"]},{"kind":"questionSet","answers":"both","set":"A"}]', 3),
+  ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-00000000000a', 'Only a sign-off', '[{"kind":"signOff"}]', 2),
+  ('00000000-0000-0000-0000-0000000000f4', '00000000-0000-0000-0000-00000000000a', 'No sign-off', '[{"kind":"tasks"}]', 5);
+`
+	if _, err := m.DB.Exec(t.Context(), setup); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	type row struct {
+		blocks   string
+		revision int
+		retired  bool
+	}
+	read := func(t *testing.T) map[string]row {
+		t.Helper()
+		rows, err := m.DB.Query(t.Context(), `SELECT name, blocks::text, revision, retired FROM document_templates`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]row{}
+		for rows.Next() {
+			var name string
+			var r row
+			if err := rows.Scan(&name, &r.blocks, &r.revision, &r.retired); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = r
+		}
+		return out
+	}
+	m.UpTo(t, 44)
+	want := map[string]row{
+		"Full POA":        {`[{"kind": "header"}]`, 2, false},
+		"Letter":          {`[{"kind": "patientDetails", "fields": ["name", "age"]}, {"set": "A", "kind": "questionSet", "answers": "both"}]`, 4, false},
+		"Only a sign-off": {`[]`, 3, true},
+		"No sign-off":     {`[{"kind": "tasks"}]`, 5, false},
+	}
+	if got := read(t); !maps.Equal(got, want) {
+		t.Errorf("after:\n got %v\nwant %v", got, want)
+	}
+	m.DownTo(t, 43)
+	if got := read(t); !maps.Equal(got, want) {
+		t.Errorf("down changed the templates: %v", got)
+	}
+}
+
+// Migration 00045 (S55 verification 1, V-2): Preopsis's default document is marked, not found by
+// the name "Full POA" (a platform admin may rename it). The migration marks Preopsis's "Full POA";
+// only one template is ever marked, and only one of Preopsis's. Down removes the mark.
+func TestPlatformDefaultMigration(t *testing.T) {
+	t.Parallel()
+	m := apitest.NewMigrations(t, 44)
+	const setup = `
+INSERT INTO orgs (id, name, code) VALUES ('00000000-0000-0000-0000-00000000000a', 'Trust', 'MIG');
+INSERT INTO document_templates (id, org_id, name, blocks) VALUES
+  ('00000000-0000-0000-0000-0000000000f1', NULL, 'Full POA', '[{"kind":"header"}]'),
+  ('00000000-0000-0000-0000-0000000000f2', NULL, 'GP letter', '[{"kind":"header"}]'),
+  ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-00000000000a', 'Full POA', '[{"kind":"header"}]');
+`
+	if _, err := m.DB.Exec(t.Context(), setup); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	m.UpTo(t, 45)
+	var marked []string
+	rows, err := m.DB.Query(t.Context(), `SELECT id::text FROM document_templates WHERE platform_default ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		marked = append(marked, id)
+	}
+	rows.Close()
+	if !slices.Equal(marked, []string{"00000000-0000-0000-0000-0000000000f1"}) {
+		t.Errorf("marked %v, want Preopsis's Full POA only", marked)
+	}
+	refused := map[string]string{
+		"a second default": `UPDATE document_templates SET platform_default = true WHERE id = '00000000-0000-0000-0000-0000000000f2'`,
+		"a trust's":        `UPDATE document_templates SET platform_default = true WHERE id = '00000000-0000-0000-0000-0000000000f3'`,
+	}
+	for name, sql := range refused {
+		if _, err := m.DB.Exec(t.Context(), sql); err == nil {
+			t.Errorf("refused: %s was allowed", name)
+		}
+	}
+	m.DownTo(t, 44)
+	if _, err := m.DB.Exec(t.Context(), `SELECT platform_default FROM document_templates`); err == nil {
+		t.Error("down: the column is still there")
+	}
 }
