@@ -28,6 +28,7 @@ CA_QA = Environment(
     glucose_unit="mmol/L",
     temperature_unit="°C",
     paper_size="LETTER",
+    eq5d5l_value_set="none",
 )
 
 UK_VALUES = ["eu-west-2", "Europe/London", "en-GB", "London", '"GB"']
@@ -109,6 +110,7 @@ def test_two_arm64_go_functions(lambda_code):
         assert env["GLUCOSE_UNIT"] == "mmol/L"  # S46: the observations' display units
         assert env["TEMPERATURE_UNIT"] == "°C"
         assert env["PAPER_SIZE"] == "LETTER"  # S55: the documents' paper
+        assert env["EQ5D5L_VALUE_SET"] == "none"  # S56: the made-up country has no value set
         assert "DEV_LOGIN" not in env  # S12: Cognito on AWS
         # The staff user pool, written by AuthStack (after WebStack: its callback needs the web
         # address), read at cold start.

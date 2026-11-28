@@ -104,6 +104,7 @@ class ApiStack(cdk.Stack):
             "NATIONAL_ID_TYPE": env.national_id_type,
             "GLUCOSE_UNIT": env.glucose_unit,
             "PAPER_SIZE": env.paper_size,
+            "EQ5D5L_VALUE_SET": env.eq5d5l_value_set,
             "TEMPERATURE_UNIT": env.temperature_unit,
             "MESSAGING": env.messaging,
             "FORWARDED_HOPS": str(FORWARDED_HOPS),

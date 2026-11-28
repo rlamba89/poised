@@ -1,0 +1,32 @@
+{
+  "name": "Recovery check-in",
+  "description": "A trust's own check-in after an operation, for tests (S56).",
+  "chapters": [
+    {
+      "name": "How are you?",
+      "audience": "patient",
+      "content": {
+        "pages": [
+          {
+            "name": "p_recovery",
+            "elements": [
+              {
+                "type": "radiogroup",
+                "name": "q_wound",
+                "title": "How is your wound?",
+                "choices": [
+                  { "value": "o_fine", "text": "Healing well", "score": 0 },
+                  { "value": "o_red", "text": "Red or sore", "score": 1 },
+                  { "value": "o_leak", "text": "Leaking", "score": 2 }
+                ]
+              },
+              { "type": "boolean", "name": "q_pain", "title": "Is your pain under control?" },
+              { "type": "comment", "name": "q_other", "title": "Anything else?" },
+              { "type": "expression", "name": "q_recovery_score", "title": "Recovery score", "clinicianOnly": true, "calcKind": "score", "expression": "score('q_wound')" }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

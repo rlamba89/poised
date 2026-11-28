@@ -31,3 +31,5 @@ export * from "./observations";
 export * from "./assessments";
 export * from "./files";
 export * from "./documents";
+export * from "./proms";
+export * from "./checkIn";

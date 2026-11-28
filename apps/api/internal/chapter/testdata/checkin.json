@@ -1,0 +1,49 @@
+[
+  {
+    "name": "clinician-only content at any depth, and a clinician-only page; a Calculation is allowed",
+    "audience": "patient",
+    "content": {"pages": [
+      {"name": "p_1", "elements": [
+        {"type": "radiogroup", "name": "q_wound", "title": "How is your wound?"},
+        {"type": "expression", "name": "q_score", "title": "Recovery score", "clinicianOnly": true},
+        {"type": "panel", "name": "g_1", "title": "More", "elements": [
+          {"type": "comment", "name": "q_note", "title": "Nurse's note", "clinicianOnly": true}
+        ]},
+        {"type": "clinicalsummary", "name": "cs_1", "clinicianOnly": true},
+        {"type": "paneldynamic", "name": "q_meds", "title": "Medicines", "templateElements": [
+          {"type": "text", "name": "q_dose", "clinicianOnly": true}
+        ]},
+        {"type": "boolean", "name": "q_checked", "title": {"default": "Wound checked?", "de": "Wunde geprüft?"}, "clinicianOnly": true}
+      ]},
+      {"name": "p_2", "title": "For the team", "clinicianOnly": true, "elements": []}
+    ]},
+    "problems": [
+      "“Nurse's note” is for clinicians only. A check-in is for patients: make it a patient question or remove it.",
+      "A Clinical Summary is for clinicians only. A check-in is for patients: remove it.",
+      "“q_dose” is for clinicians only. A check-in is for patients: make it a patient question or remove it.",
+      "“Wound checked?” is for clinicians only. A check-in is for patients: make it a patient question or remove it.",
+      "The page “For the team” is for clinicians only. A check-in is for patients: make it a patient page or remove it."
+    ]
+  },
+  {
+    "name": "a clinicians' Question Set",
+    "audience": "clinician",
+    "content": {"pages": []},
+    "problems": ["This Question Set is for clinicians. A check-in is for patients only: make it a patient Question Set or remove it."]
+  },
+  {
+    "name": "a clinicians' document Question Set",
+    "audience": "clinician_document",
+    "content": {"pages": []},
+    "problems": ["This Question Set is for clinicians. A check-in is for patients only: make it a patient Question Set or remove it."]
+  },
+  {
+    "name": "patients' questions and a score: nothing to fix",
+    "audience": "patient",
+    "content": {"pages": [{"name": "p", "elements": [
+      {"type": "text", "name": "q_a", "title": "A"},
+      {"type": "expression", "name": "q_s", "title": "Score", "clinicianOnly": true}
+    ]}]},
+    "problems": []
+  }
+]

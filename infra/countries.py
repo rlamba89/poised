@@ -26,6 +26,9 @@ GLUCOSE_UNITS = ("mmol/L",)
 TEMPERATURE_UNITS = ("°C",)
 # The paper a document's PDF is laid out for (S55; the Go API's config.PaperSizes).
 PAPER_SIZES = ("A4", "LETTER")
+# EQ-5D-5L's value sets Preopsis can score with (S56; the Go API's internal/proms/valuesets.json),
+# or "none": the profile and the visual scale without an index.
+EQ5D5L_VALUE_SETS = ("uk-5l-2026", "none")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -44,6 +47,8 @@ class Environment:
     temperature_unit: str
     # PAPER_SIZE (S55): the paper a document's PDF is laid out for, as the PDF names it.
     paper_size: str
+    # EQ5D5L_VALUE_SET (S56): the value set EQ-5D-5L's index is scored with, or "none".
+    eq5d5l_value_set: str
     # The web address. None until there's a domain: then it's Amplify's own address,
     # https://main.<app id>.amplifyapp.com, which is known only once the app exists.
     app_url: str | None = None
@@ -95,6 +100,7 @@ class Environment:
         check(self.glucose_unit in GLUCOSE_UNITS, "glucose_unit", f"one of {GLUCOSE_UNITS} (nothing converts yet)")
         check(self.temperature_unit in TEMPERATURE_UNITS, "temperature_unit", f"one of {TEMPERATURE_UNITS} (nothing converts yet)")
         check(self.paper_size in PAPER_SIZES, "paper_size", f"one of {PAPER_SIZES}")
+        check(self.eq5d5l_value_set in EQ5D5L_VALUE_SETS, "eq5d5l_value_set", f"one of {EQ5D5L_VALUE_SETS}")
         check(
             self.app_url is None or bool(re.fullmatch(r"https://[a-z0-9.-]+", self.app_url)),
             "app_url",
@@ -143,6 +149,7 @@ ENVIRONMENTS: list[Environment] = [
         glucose_unit="mmol/L",
         temperature_unit="°C",
         paper_size="A4",
+        eq5d5l_value_set="uk-5l-2026",  # NICE's preferred set since 27 Aug 2026 (S56 answers 3)
         app_url=None,  # no domain yet: Amplify's own address
         # S17: still captured, and also really sent to the test recipients in SSM (Rahul's own, in
         # SES's and SMS's sandbox). Remove the parameter to send to no one.

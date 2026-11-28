@@ -265,6 +265,7 @@ WITH e AS (
     WHERE p.id = $10 AND p.org_id = $1
       AND v.id = $11 AND v.status = 'published'
       AND q.org_id = $1::uuid AND (q.hospital_id IS NULL OR q.hospital_id = $2::uuid)
+      AND NOT q.checkin -- a check-in is never an episode's HQ (S56)
     RETURNING id
 ), hq AS (
     INSERT INTO episode_forms (episode_id, version_id, kind)
@@ -961,7 +962,7 @@ SELECT v.id AS version_id, v.version_no, q.name, q.id AS questionnaire_id
 FROM questionnaire_versions v
 JOIN questionnaires q ON q.id = v.questionnaire_id
 WHERE q.org_id = $1::uuid AND (q.hospital_id IS NULL OR q.hospital_id = $2::uuid)
-  AND v.status = 'published'
+  AND v.status = 'published' AND NOT q.checkin
 ORDER BY q.name
 `
 
@@ -979,7 +980,7 @@ type ListPublishedVersionsRow struct {
 
 // Patient records belong to the trust (org_id); an episode is at one of its hospitals. Every
 // episode lookup is scoped to the hospital, or to the hospitals the caller can see.
-// The HQs an episode can be given: each questionnaire's published version.
+// The HQs an episode can be given: each questionnaire's published version (never a check-in, S56).
 func (q *Queries) ListPublishedVersions(ctx context.Context, arg ListPublishedVersionsParams) ([]ListPublishedVersionsRow, error) {
 	rows, err := q.db.Query(ctx, listPublishedVersions, arg.OrgID, arg.HospitalID)
 	if err != nil {

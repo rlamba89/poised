@@ -429,6 +429,8 @@ type Questionnaire struct {
 	CreatedAt   time.Time     `json:"createdAt"`
 	OrgID       uuid.NullUUID `json:"orgId"`
 	Assessment  *string       `json:"assessment"`
+	Checkin     bool          `json:"checkin"`
+	Proms       *string       `json:"proms"`
 }
 
 type QuestionnaireVersion struct {

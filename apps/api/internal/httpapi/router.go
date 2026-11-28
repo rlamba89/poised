@@ -210,6 +210,11 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/o/{oid}/document-templates/{tid}", org(s.changeTrustTemplate))
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/document-templates", hosp(s.listHospitalTemplates))
 
+	// The trust's PROMs (S56, PRM-07/08): the licensed instruments, who may use each, a preview of
+	// each, and the trust's check-ins; whole-trust super clinicians and admins (proms.go).
+	mux.HandleFunc("GET /api/o/{oid}/proms", org(s.getProms))
+	mux.HandleFunc("GET /api/o/{oid}/proms/{pid}", org(s.getPromsInstrument))
+
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/questionnaires", hosp(s.listQuestionnaires))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/questionnaires", hosp(s.createQuestionnaire))
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/questionnaires/{qid}", hosp(s.getQuestionnaire))

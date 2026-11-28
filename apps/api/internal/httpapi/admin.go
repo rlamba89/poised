@@ -59,12 +59,44 @@ func requirePlatformAdmin(q PlatformAdmins, next http.HandlerFunc) http.HandlerF
 	}
 }
 
-// optInDefs are the features and licensed instruments (ORG-05), in the order screens show them.
-func optInDefs() []settings.Def {
-	var out []settings.Def
+// optInDefs are the features and licensed instruments (ORG-05), in the order screens show them:
+// the switches only, not the licence notes beside them (licenceDefs).
+func optInDefs() []settings.Def { return defsOf(func(d settings.Def) bool { return isSwitch(d.Key) }) }
+
+// licenceDefs are the licensed instruments' licence notes (S56 answers 4), each For its opt-in.
+func licenceDefs() []settings.Def {
+	return defsOf(func(d settings.Def) bool { return d.Kind == settings.Licence })
+}
+
+func defsOf(keep func(settings.Def) bool) []settings.Def {
+	out := []settings.Def{}
 	for _, d := range settings.Defs {
-		if d.OptIn {
+		if keep(d) {
 			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// isSwitch says whether key is an opt-in switch: a feature or licensed instrument, on or off.
+func isSwitch(key string) bool {
+	d, ok := settings.Lookup(key)
+	return ok && d.OptIn && d.Kind == settings.Bool
+}
+
+// licenceView is a licence note as screens show it: Expired when its date is before today at the
+// hospital (or, for the trust, in the deployment's time zone). It only warns (S56 answers 4).
+type licenceView struct {
+	settings.LicenceNote
+	Expired bool `json:"expired"`
+}
+
+// licenceNotes picks the licence notes out of settings values (empty ones are none), as views.
+func licenceNotes(v settings.Values, today string) map[string]licenceView {
+	out := map[string]licenceView{}
+	for _, d := range licenceDefs() {
+		if l, ok := settings.LicenceOf(v, d.Key); ok {
+			out[d.Key] = licenceView{LicenceNote: l, Expired: l.Expired(today)}
 		}
 	}
 	return out
@@ -112,6 +144,10 @@ type adminHospital struct {
 	LogoURL         string          `json:"logoUrl"`
 	OptIns          map[string]bool `json:"optIns"`          // set for this hospital
 	EffectiveOptIns map[string]bool `json:"effectiveOptIns"` // what applies there
+	// Licences are the licence notes set for this hospital, EffectiveLicences those that apply
+	// there (its own, else the trust's), by key (licence.eq5d5l; S56 answers 4).
+	Licences          map[string]licenceView `json:"licences"`
+	EffectiveLicences map[string]licenceView `json:"effectiveLicences"`
 }
 
 // adminAdmin is one of a trust's whole-trust admins.
@@ -139,13 +175,17 @@ type adminTrust struct {
 	Hospitals       []adminHospital `json:"hospitals"`
 	Admins          []adminAdmin    `json:"admins"`
 	OptInDefs       []settings.Def  `json:"optInDefs"`
+	// The licence notes (S56 answers 4): the trust's own (its default for its hospitals), and their definitions.
+	Licences          map[string]licenceView `json:"licences"`
+	EffectiveLicences map[string]licenceView `json:"effectiveLicences"`
+	LicenceDefs       []settings.Def         `json:"licenceDefs"`
 }
 
 // optIns picks the opt-ins out of settings values.
 func optIns(v settings.Values) map[string]bool {
 	out := map[string]bool{}
 	for k, raw := range v {
-		if settings.IsOptIn(k) {
+		if isSwitch(k) {
 			var on bool
 			_ = json.Unmarshal(raw, &on)
 			out[k] = on
@@ -180,6 +220,10 @@ func (s *server) adminTrust(ctx context.Context, q db.Querier, org uuid.UUID) (a
 		Hospitals:       []adminHospital{}, Admins: []adminAdmin{},
 	}
 	out.OptInDefs = optInDefs()
+	trustToday := s.today(nil).Format(time.DateOnly)
+	out.Licences = licenceNotes(orgValues, trustToday)
+	out.EffectiveLicences = licenceNotes(settings.Effective(platform, orgValues, nil), trustToday)
+	out.LicenceDefs = licenceDefs()
 	hospitals, err := q.ListOrgHospitals(ctx, org)
 	if err != nil {
 		return adminTrust{}, err
@@ -198,6 +242,10 @@ func (s *server) adminTrust(ctx context.Context, q db.Querier, org uuid.UUID) (a
 			Phone: text(own, "contact.phone"), Email: text(own, "contact.email"), LogoURL: text(own, "branding.logoUrl"),
 			OptIns: optIns(own), EffectiveOptIns: optIns(settings.Effective(platform, orgValues, own)),
 		})
+		today := s.today(h.Timezone).Format(time.DateOnly)
+		last := &out.Hospitals[len(out.Hospitals)-1]
+		last.Licences = licenceNotes(own, today)
+		last.EffectiveLicences = licenceNotes(settings.Effective(platform, orgValues, own), today)
 	}
 	admins, err := q.ListTrustAdmins(ctx, org)
 	if err != nil {
@@ -346,7 +394,7 @@ func textSettings(values map[string]*string) (map[string]json.RawMessage, string
 func optInChanges(in map[string]json.RawMessage, allowNull bool) (map[string]json.RawMessage, string) {
 	out := map[string]json.RawMessage{}
 	for _, k := range slices.Sorted(maps.Keys(in)) {
-		if !settings.IsOptIn(k) {
+		if !isSwitch(k) {
 			return nil, fmt.Sprintf("%q isn't a feature or opt-in.", k)
 		}
 		if allowNull && strings.TrimSpace(string(in[k])) == "null" {
@@ -532,25 +580,57 @@ func (s *server) adminAddHospital(w http.ResponseWriter, r *http.Request) {
 	s.writeAdminTrust(w, r, org, http.StatusCreated, nil)
 }
 
-// statusPatch is the part of a PATCH common to trusts and hospitals: the status and/or opt-ins
-// (null: back to following the trust, or for the trust, the platform's default).
+// statusPatch is the part of a PATCH common to trusts and hospitals: the status, opt-ins and/or
+// licence notes (null: back to following the trust, or for the trust, the platform's default).
 type statusPatch struct {
-	Status *string                    `json:"status"`
-	OptIns map[string]json.RawMessage `json:"optIns"`
+	Status   *string                    `json:"status"`
+	OptIns   map[string]json.RawMessage `json:"optIns"`
+	Licences map[string]json.RawMessage `json:"licences"` // S56 answers 4: by key, licence.eq5d5l
 }
 
-// validate checks the status and opt-ins; given says whether the PATCH changes anything else.
+// validate checks the status, opt-ins and licence notes; given says whether the PATCH changes
+// anything else.
 func (p *statusPatch) validate(given bool) (map[string]json.RawMessage, string) {
-	if p.Status == nil && p.OptIns == nil && !given {
+	if p.Status == nil && p.OptIns == nil && p.Licences == nil && !given {
 		return nil, "Nothing to change."
 	}
 	if p.Status != nil && *p.Status != "active" && *p.Status != "suspended" {
 		return nil, "The status must be active or suspended."
 	}
-	if p.OptIns != nil && len(p.OptIns) == 0 {
+	if (p.OptIns != nil && len(p.OptIns) == 0) || (p.Licences != nil && len(p.Licences) == 0) {
 		return nil, "Nothing to change."
 	}
-	return optInChanges(p.OptIns, true)
+	changes, msg := optInChanges(p.OptIns, true)
+	if msg != "" {
+		return nil, msg
+	}
+	notes, msg := licenceChanges(p.Licences)
+	maps.Copy(changes, notes)
+	return changes, msg
+}
+
+// licenceChanges checks a body's licence notes: each a licence note's key, and a holder and date,
+// or null. A note with neither (or null) is removed: the hospital follows the trust's again.
+func licenceChanges(in map[string]json.RawMessage) (map[string]json.RawMessage, string) {
+	out := map[string]json.RawMessage{}
+	for _, k := range slices.Sorted(maps.Keys(in)) {
+		if d, ok := settings.Lookup(k); !ok || d.Kind != settings.Licence {
+			return nil, fmt.Sprintf("%q isn't a licence note.", k)
+		}
+		if strings.TrimSpace(string(in[k])) == "null" {
+			out[k] = nil
+			continue
+		}
+		v, msg := settings.Validate(k, in[k])
+		if msg != "" {
+			return nil, msg
+		}
+		if _, ok := settings.LicenceOf(settings.Values{k: v}, k); !ok {
+			v = nil
+		}
+		out[k] = v
+	}
+	return out, ""
 }
 
 // orgPatch is a PATCH of a trust: any of its details, its logo, status and opt-ins. Only what is

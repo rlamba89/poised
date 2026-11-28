@@ -37,7 +37,8 @@ type CreateNextVersionParams struct {
 
 // A new draft copied from version `from_version_id` (LCY-06/07): same chapters, same content,
 // so stable IDs and test cases carry over. Chapters get new row ids. The ASA rules are copied too;
-// a version from before rules existed gives the new draft the platform's defaults (S40 answers 1).
+// a version from before rules existed gives the new draft the platform's defaults (S40 answers 1),
+// and a check-in's stay NULL (default_rules NULL, S56).
 func (q *Queries) CreateNextVersion(ctx context.Context, arg CreateNextVersionParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, createNextVersion, arg.UpdatedBy, arg.DefaultRules, arg.FromVersionID)
 	var id uuid.UUID
@@ -46,8 +47,8 @@ func (q *Queries) CreateNextVersion(ctx context.Context, arg CreateNextVersionPa
 }
 
 const createQuestionnaire = `-- name: CreateQuestionnaire :one
-INSERT INTO questionnaires (org_id, name, description, created_by)
-VALUES ($1::uuid, $2, $3, $4::uuid)
+INSERT INTO questionnaires (org_id, name, description, created_by, checkin)
+VALUES ($1::uuid, $2, $3, $4::uuid, $5)
 RETURNING id
 `
 
@@ -56,15 +57,17 @@ type CreateQuestionnaireParams struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	CreatedBy   uuid.UUID `json:"createdBy"`
+	Checkin     bool      `json:"checkin"`
 }
 
-// A new questionnaire is the trust's, for all its hospitals.
+// A new questionnaire is the trust's, for all its hospitals: an HQ, or a recovery check-in (S56).
 func (q *Queries) CreateQuestionnaire(ctx context.Context, arg CreateQuestionnaireParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, createQuestionnaire,
 		arg.OrgID,
 		arg.Name,
 		arg.Description,
 		arg.CreatedBy,
+		arg.Checkin,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
@@ -84,7 +87,8 @@ type CreateVersionParams struct {
 	Rules           json.RawMessage `json:"rules"`
 }
 
-// A new questionnaire's first draft, with the platform's default ASA rules (S40).
+// A new questionnaire's first draft, with the platform's default ASA rules (S40); a check-in's has
+// none (NULL, S56).
 func (q *Queries) CreateVersion(ctx context.Context, arg CreateVersionParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, createVersion,
 		arg.QuestionnaireID,
@@ -137,7 +141,7 @@ func (q *Queries) DraftNameExists(ctx context.Context, arg DraftNameExistsParams
 
 const getQuestionnaire = `-- name: GetQuestionnaire :one
 SELECT q.id, q.org_id::uuid AS org_id, q.hospital_id, q.name, q.description, q.created_by::uuid AS created_by, q.created_at,
-       v.id AS version_id, v.version_no, v.status, v.updated_at,
+       q.checkin, v.id AS version_id, v.version_no, v.status, v.updated_at,
        editor.name AS updated_by_name, v.rules, v.rules_revision
 FROM questionnaires q
 JOIN LATERAL (
@@ -164,6 +168,7 @@ type GetQuestionnaireRow struct {
 	Description   string          `json:"description"`
 	CreatedBy     uuid.UUID       `json:"createdBy"`
 	CreatedAt     time.Time       `json:"createdAt"`
+	Checkin       bool            `json:"checkin"`
 	VersionID     uuid.UUID       `json:"versionId"`
 	VersionNo     int32           `json:"versionNo"`
 	Status        string          `json:"status"`
@@ -184,6 +189,7 @@ func (q *Queries) GetQuestionnaire(ctx context.Context, arg GetQuestionnairePara
 		&i.Description,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Checkin,
 		&i.VersionID,
 		&i.VersionNo,
 		&i.Status,
@@ -211,7 +217,7 @@ func (q *Queries) HasNonDraftVersion(ctx context.Context, questionnaireID uuid.U
 const listQuestionnaires = `-- name: ListQuestionnaires :many
 
 SELECT q.id, q.hospital_id, q.name, q.description, q.created_by::uuid AS created_by, q.created_at,
-       creator.name AS created_by_name,
+       creator.name AS created_by_name, q.checkin,
        v.version_no, v.status, v.updated_at,
        editor.name AS updated_by_name,
        count(*) OVER () AS total
@@ -247,6 +253,7 @@ type ListQuestionnairesRow struct {
 	CreatedBy     uuid.UUID     `json:"createdBy"`
 	CreatedAt     time.Time     `json:"createdAt"`
 	CreatedByName string        `json:"createdByName"`
+	Checkin       bool          `json:"checkin"`
 	VersionNo     int32         `json:"versionNo"`
 	Status        string        `json:"status"`
 	UpdatedAt     time.Time     `json:"updatedAt"`
@@ -280,11 +287,59 @@ func (q *Queries) ListQuestionnaires(ctx context.Context, arg ListQuestionnaires
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.CreatedByName,
+			&i.Checkin,
 			&i.VersionNo,
 			&i.Status,
 			&i.UpdatedAt,
 			&i.UpdatedByName,
 			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTrustCheckIns = `-- name: ListTrustCheckIns :many
+SELECT q.id, q.name, q.hospital_id, v.version_no, v.status
+FROM questionnaires q
+JOIN LATERAL (
+    SELECT qv.version_no, qv.status FROM questionnaire_versions qv
+    WHERE qv.questionnaire_id = q.id
+    ORDER BY qv.version_no DESC LIMIT 1
+) v ON true
+WHERE q.org_id = $1::uuid AND q.checkin
+ORDER BY lower(q.name), q.id
+`
+
+type ListTrustCheckInsRow struct {
+	ID         uuid.UUID     `json:"id"`
+	Name       string        `json:"name"`
+	HospitalID uuid.NullUUID `json:"hospitalId"`
+	VersionNo  int32         `json:"versionNo"`
+	Status     string        `json:"status"`
+}
+
+// The trust's recovery check-ins (S56), each with its latest version, for the PROMs page.
+func (q *Queries) ListTrustCheckIns(ctx context.Context, orgID uuid.UUID) ([]ListTrustCheckInsRow, error) {
+	rows, err := q.db.Query(ctx, listTrustCheckIns, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTrustCheckInsRow{}
+	for rows.Next() {
+		var i ListTrustCheckInsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.HospitalID,
+			&i.VersionNo,
+			&i.Status,
 		); err != nil {
 			return nil, err
 		}

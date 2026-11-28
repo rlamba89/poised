@@ -133,6 +133,15 @@ func (f *Fixtures) PublishedHQ(t *testing.T, hospital Hospital, by User, file st
 	return f.hq(t, hospital, by, "published", file)
 }
 
+// CheckIn adds a trust's recovery check-in (S56) whose only version, 1, has the given status: a
+// questionnaire marked checkin, with no ASA rules.
+func (f *Fixtures) CheckIn(t *testing.T, hospital Hospital, by User, status, file string) HQ {
+	t.Helper()
+	hq := f.hq(t, hospital, by, status, file)
+	f.exec(t, `UPDATE questionnaires SET checkin = true WHERE id = $1`, hq.ID)
+	return hq
+}
+
 // hq reads testdata/<file>: {"name", "description", "chapters": [{"name", "audience", "content"}]},
 // where each content is a Question Set's SurveyJS JSON.
 func (f *Fixtures) hq(t *testing.T, hospital Hospital, by User, status, file string) HQ {

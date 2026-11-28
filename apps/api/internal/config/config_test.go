@@ -31,6 +31,8 @@ func country() env {
 	e["TEMPERATURE_UNIT"] = "°C"
 	// The documents' paper (S55 answers 4): Canada prints on Letter.
 	e["PAPER_SIZE"] = "LETTER"
+	// EQ-5D-5L's value set (S56 answers 3): Preopsis has none for Canada, so no index.
+	e["EQ5D5L_VALUE_SET"] = "none"
 	return e
 }
 
@@ -62,7 +64,7 @@ func TestLoadLocalDefaults(t *testing.T) {
 		t.Errorf("database URL and secret = %q, %q", c.DatabaseURL, c.TokenSecret)
 	}
 	want := config.Country{AppURL: "http://localhost:3000", TimeZone: "Europe/London", Locale: "en-GB", PhoneCountry: "GB", NationalIDType: "nhs",
-		GlucoseUnit: "mmol/L", TemperatureUnit: "°C", PaperSize: "A4"}
+		GlucoseUnit: "mmol/L", TemperatureUnit: "°C", PaperSize: "A4", Eq5d5lValueSet: "uk-5l-2026"}
 	if c.Country != want {
 		t.Errorf("country = %+v, want the local UK defaults %+v", c.Country, want)
 	}
@@ -99,7 +101,7 @@ func TestLoadReadsEveryValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := config.Country{AppURL: "https://ca.example.test", TimeZone: "America/Toronto", Locale: "en-CA", PhoneCountry: "CA", NationalIDType: "nhs",
-		GlucoseUnit: "mmol/L", TemperatureUnit: "°C", PaperSize: "LETTER"}
+		GlucoseUnit: "mmol/L", TemperatureUnit: "°C", PaperSize: "LETTER", Eq5d5lValueSet: "none"}
 	if c.Country != want {
 		t.Errorf("country = %+v, want %+v", c.Country, want)
 	}
@@ -178,7 +180,7 @@ func TestLoadStrict(t *testing.T) {
 		if err == nil {
 			t.Fatalf("no error; got %+v", c)
 		}
-		for _, name := range []string{"APP_URL", "DEFAULT_TIME_ZONE", "DEFAULT_LOCALE", "PHONE_COUNTRY", "NATIONAL_ID_TYPE", "GLUCOSE_UNIT", "TEMPERATURE_UNIT", "PAPER_SIZE"} {
+		for _, name := range []string{"APP_URL", "DEFAULT_TIME_ZONE", "DEFAULT_LOCALE", "PHONE_COUNTRY", "NATIONAL_ID_TYPE", "GLUCOSE_UNIT", "TEMPERATURE_UNIT", "PAPER_SIZE", "EQ5D5L_VALUE_SET"} {
 			if !strings.Contains(err.Error(), name) {
 				t.Errorf("error %q doesn't name %s", err, name)
 			}
@@ -222,6 +224,8 @@ func TestLoadRefusesBadValues(t *testing.T) {
 		{"TEMPERATURE_UNIT", "C"},
 		{"PAPER_SIZE", "a4"}, // S55: the names the PDF knows, as written
 		{"PAPER_SIZE", "A3"},
+		{"EQ5D5L_VALUE_SET", "UK-5L-2026"}, // S56: a value set Preopsis has, as written, or none
+		{"EQ5D5L_VALUE_SET", "uk-3l"},
 		{"APP_URL", "uk.example.test"},
 		{"APP_URL", "ftp://uk.example.test"},
 		{"APP_URL", "https://"},
@@ -255,7 +259,7 @@ func TestPublic(t *testing.T) {
 	want := config.Public{Locale: "en-CA", TimeZone: "America/Toronto",
 		NationalID:  config.PublicNationalID{Type: "nhs", Label: "NHS number"},
 		StaffSignIn: config.PublicSignIn{DevLogin: true}, SecondsPerQuestion: 15,
-		ObservationUnits: map[string]string{"glucose": "mmol/L", "temperature": "°C"}, PaperSize: "LETTER"}
+		ObservationUnits: map[string]string{"glucose": "mmol/L", "temperature": "°C"}, PaperSize: "LETTER"} // no value set: ""
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("public = %+v", got)
 	}
@@ -591,5 +595,16 @@ func TestLoadStorage(t *testing.T) {
 	e["STORAGE"] = "disk"
 	if _, err := config.Load(e.get); err == nil || !strings.Contains(err.Error(), "STORAGE must be") {
 		t.Errorf("STORAGE=disk: %v", err)
+	}
+}
+
+// S56 answers 3: the UK's EQ-5D-5L value set, sent to the browser, which scores the index.
+func TestEq5d5lValueSet(t *testing.T) {
+	c, err := config.Load(required().get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Public().Eq5d5lValueSet; got != "uk-5l-2026" {
+		t.Errorf("public value set = %q", got)
 	}
 }

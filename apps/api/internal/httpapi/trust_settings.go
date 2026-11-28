@@ -92,7 +92,8 @@ func (s *server) settingsView(ctx context.Context, org uuid.UUID) (settingsView,
 		return settingsView{}, fmt.Errorf("trust settings: %w", err)
 	}
 	platform := settings.Platform()
-	out := settingsView{Defs: settings.Defs, Trust: trust, Effective: settings.Effective(platform, trust, nil),
+	// The licence notes (S56) are shown on the PROMs page, not here: Settings draws a field per kind.
+	out := settingsView{Defs: defsOf(func(d settings.Def) bool { return d.Kind != settings.Licence }), Trust: trust, Effective: settings.Effective(platform, trust, nil),
 		Hospitals: []settingsHospitalView{}, Questionnaires: []questionnaireChoice{}, DocumentTemplates: []documentChoice{}}
 	hospitals, err := s.q.ListOrgHospitals(ctx, org)
 	if err != nil {

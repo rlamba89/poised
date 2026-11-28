@@ -23,6 +23,10 @@ func (s *server) saveRules(w http.ResponseWriter, r *http.Request) {
 	if !ok || !canEdit(w, r, q.HospitalID, q.Status) {
 		return
 	}
+	if q.Checkin { // a recovery check-in has no ASA rules (S56)
+		writeError(w, http.StatusBadRequest, "A check-in has no ASA rules.")
+		return
+	}
 	var in struct {
 		Rules     json.RawMessage `json:"rules"`
 		Revision  int32           `json:"revision"`

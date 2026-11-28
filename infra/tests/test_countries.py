@@ -22,6 +22,7 @@ GOOD = dict(
     glucose_unit="mmol/L",
     temperature_unit="°C",
     paper_size="LETTER",
+    eq5d5l_value_set="none",
 )
 
 
@@ -63,6 +64,8 @@ def test_get_an_unknown_entry():
         # S55: the documents' paper, as the PDF names it.
         ("paper_size", "a4"),
         ("paper_size", "A3"),
+        ("eq5d5l_value_set", "UK-5L-2026"),
+        ("eq5d5l_value_set", ""),
         ("app_url", "http://ca.example.test"),
         ("app_url", "https://ca.example.test/"),
         ("budget_usd", 0),

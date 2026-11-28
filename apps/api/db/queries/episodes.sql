@@ -2,12 +2,12 @@
 -- episode lookup is scoped to the hospital, or to the hospitals the caller can see.
 
 -- name: ListPublishedVersions :many
--- The HQs an episode can be given: each questionnaire's published version.
+-- The HQs an episode can be given: each questionnaire's published version (never a check-in, S56).
 SELECT v.id AS version_id, v.version_no, q.name, q.id AS questionnaire_id
 FROM questionnaire_versions v
 JOIN questionnaires q ON q.id = v.questionnaire_id
 WHERE q.org_id = sqlc.arg(org_id)::uuid AND (q.hospital_id IS NULL OR q.hospital_id = sqlc.arg(hospital_id)::uuid)
-  AND v.status = 'published'
+  AND v.status = 'published' AND NOT q.checkin
 ORDER BY q.name;
 
 -- name: CreateEpisode :one
@@ -23,6 +23,7 @@ WITH e AS (
     WHERE p.id = sqlc.arg(patient_id) AND p.org_id = sqlc.arg(org_id)
       AND v.id = sqlc.arg(version_id) AND v.status = 'published'
       AND q.org_id = sqlc.arg(org_id)::uuid AND (q.hospital_id IS NULL OR q.hospital_id = sqlc.arg(hospital_id)::uuid)
+      AND NOT q.checkin -- a check-in is never an episode's HQ (S56)
     RETURNING id
 ), hq AS (
     INSERT INTO episode_forms (episode_id, version_id, kind)

@@ -25,6 +25,7 @@ import (
 
 	"github.com/rlamba89/poised/apps/api/internal/nationalid"
 	"github.com/rlamba89/poised/apps/api/internal/observation"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 )
 
 // Config is everything the API reads from its environment.
@@ -167,7 +168,13 @@ type Country struct {
 	// PAPER_SIZE: the paper a document's PDF is laid out for (S55 answers 4): A4 or LETTER, the
 	// names the PDF library knows (PaperSizes).
 	PaperSize string
+	// EQ5D5L_VALUE_SET: the value set EQ-5D-5L's index is scored with (S56 answers 3): one
+	// packages/clinical has (proms.ValueSets; the UK's is uk-5l-2026), or "none": no index.
+	Eq5d5lValueSet string
 }
+
+// NoValueSet is EQ5D5L_VALUE_SET for a country Preopsis has no EQ-5D-5L value set for.
+const NoValueSet = "none"
 
 // PaperSizes are the PAPER_SIZE values a document's PDF can be laid out for.
 var PaperSizes = []string{"A4", "LETTER"}
@@ -191,6 +198,8 @@ type Public struct {
 	ObservationUnits map[string]string `json:"observationUnits"`
 	// PaperSize is the paper a document's PDF is laid out for (S55): "A4" or "LETTER".
 	PaperSize string `json:"paperSize"`
+	// Eq5d5lValueSet is the id of EQ-5D-5L's value set (S56), "" for none: no index is shown.
+	Eq5d5lValueSet string `json:"eq5d5lValueSet"`
 }
 
 // PublicSignIn is how staff sign in here (S12): the dev login (local only), Cognito's managed
@@ -224,6 +233,9 @@ func (c Config) Public() Public {
 		StaffSignIn: PublicSignIn{DevLogin: c.DevLogin}, SecondsPerQuestion: c.SecondsPerQuestion,
 		ObservationUnits: map[string]string{"glucose": c.Country.GlucoseUnit, "temperature": c.Country.TemperatureUnit},
 		PaperSize:        c.Country.PaperSize}
+	if c.Country.Eq5d5lValueSet != NoValueSet {
+		p.Eq5d5lValueSet = c.Country.Eq5d5lValueSet
+	}
 	if c.Cognito.Enabled() {
 		p.StaffSignIn.Cognito = &PublicCognito{
 			AuthorizeURL: c.Cognito.Domain + "/oauth2/authorize",
@@ -246,6 +258,7 @@ var localDefaults = map[string]string{
 	"GLUCOSE_UNIT":      "mmol/L",
 	"TEMPERATURE_UNIT":  "°C",
 	"PAPER_SIZE":        "A4",
+	"EQ5D5L_VALUE_SET":  "uk-5l-2026",
 }
 
 var (
@@ -317,6 +330,7 @@ func Load(getenv func(string) string) (Config, error) {
 			GlucoseUnit:     country("GLUCOSE_UNIT"),
 			TemperatureUnit: country("TEMPERATURE_UNIT"),
 			PaperSize:       country("PAPER_SIZE"),
+			Eq5d5lValueSet:  country("EQ5D5L_VALUE_SET"),
 		},
 	}
 	if c.Addr == "" {
@@ -541,6 +555,9 @@ func (c Country) validate() []error {
 	}
 	if c.PaperSize != "" && !slices.Contains(PaperSizes, c.PaperSize) {
 		errs = append(errs, fmt.Errorf("PAPER_SIZE must be one of %s, not %q", strings.Join(PaperSizes, ", "), c.PaperSize))
+	}
+	if v := c.Eq5d5lValueSet; v != "" && v != NoValueSet && !slices.Contains(proms.ValueSets, v) {
+		errs = append(errs, fmt.Errorf("EQ5D5L_VALUE_SET must be one of %s or %s, not %q", strings.Join(proms.ValueSets, ", "), NoValueSet, v))
 	}
 	return errs
 }

@@ -4,7 +4,7 @@
 
 -- name: ListQuestionnaires :many
 SELECT q.id, q.hospital_id, q.name, q.description, q.created_by::uuid AS created_by, q.created_at,
-       creator.name AS created_by_name,
+       creator.name AS created_by_name, q.checkin,
        v.version_no, v.status, v.updated_at,
        editor.name AS updated_by_name,
        count(*) OVER () AS total
@@ -38,20 +38,21 @@ SELECT EXISTS (
 );
 
 -- name: CreateQuestionnaire :one
--- A new questionnaire is the trust's, for all its hospitals.
-INSERT INTO questionnaires (org_id, name, description, created_by)
-VALUES (sqlc.arg(org_id)::uuid, sqlc.arg(name), sqlc.arg(description), sqlc.arg(created_by)::uuid)
+-- A new questionnaire is the trust's, for all its hospitals: an HQ, or a recovery check-in (S56).
+INSERT INTO questionnaires (org_id, name, description, created_by, checkin)
+VALUES (sqlc.arg(org_id)::uuid, sqlc.arg(name), sqlc.arg(description), sqlc.arg(created_by)::uuid, sqlc.arg(checkin))
 RETURNING id;
 
 -- name: CreateVersion :one
--- A new questionnaire's first draft, with the platform's default ASA rules (S40).
+-- A new questionnaire's first draft, with the platform's default ASA rules (S40); a check-in's has
+-- none (NULL, S56).
 INSERT INTO questionnaire_versions (questionnaire_id, version_no, status, updated_by, rules)
 VALUES (sqlc.arg(questionnaire_id), sqlc.arg(version_no), 'draft', sqlc.arg(updated_by)::uuid, sqlc.arg(rules)::jsonb)
 RETURNING id;
 
 -- name: GetQuestionnaire :one
 SELECT q.id, q.org_id::uuid AS org_id, q.hospital_id, q.name, q.description, q.created_by::uuid AS created_by, q.created_at,
-       v.id AS version_id, v.version_no, v.status, v.updated_at,
+       q.checkin, v.id AS version_id, v.version_no, v.status, v.updated_at,
        editor.name AS updated_by_name, v.rules, v.rules_revision
 FROM questionnaires q
 JOIN LATERAL (
@@ -100,7 +101,8 @@ SELECT count(*) FROM pub;
 -- name: CreateNextVersion :one
 -- A new draft copied from version `from_version_id` (LCY-06/07): same chapters, same content,
 -- so stable IDs and test cases carry over. Chapters get new row ids. The ASA rules are copied too;
--- a version from before rules existed gives the new draft the platform's defaults (S40 answers 1).
+-- a version from before rules existed gives the new draft the platform's defaults (S40 answers 1),
+-- and a check-in's stay NULL (default_rules NULL, S56).
 WITH v AS (
     INSERT INTO questionnaire_versions (questionnaire_id, version_no, status, updated_by, rules)
     SELECT prev.questionnaire_id, prev.version_no + 1, 'draft', sqlc.arg(updated_by)::uuid,
@@ -126,3 +128,15 @@ RETURNING rules_revision;
 
 -- name: VersionStatus :one
 SELECT status FROM questionnaire_versions WHERE id = $1;
+
+-- name: ListTrustCheckIns :many
+-- The trust's recovery check-ins (S56), each with its latest version, for the PROMs page.
+SELECT q.id, q.name, q.hospital_id, v.version_no, v.status
+FROM questionnaires q
+JOIN LATERAL (
+    SELECT qv.version_no, qv.status FROM questionnaire_versions qv
+    WHERE qv.questionnaire_id = q.id
+    ORDER BY qv.version_no DESC LIMIT 1
+) v ON true
+WHERE q.org_id = sqlc.arg(org_id)::uuid AND q.checkin
+ORDER BY lower(q.name), q.id;

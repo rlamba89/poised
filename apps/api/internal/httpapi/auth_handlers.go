@@ -187,6 +187,9 @@ type meTrust struct {
 	Code      string       `json:"code"`
 	Role      *string      `json:"role"`
 	Hospitals []meHospital `json:"hospitals"`
+	// PromsOn: PROMs are on for the trust or one of its hospitals, and the user may see its PROMs
+	// page (a whole-trust super clinician or admin, S56); the header's PROMs link and New check-in.
+	PromsOn bool `json:"promsOn"`
 }
 
 // me returns the signed-in user, whether they're a platform admin, and their trusts with the
@@ -212,7 +215,16 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "list hospitals", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": u, "platformAdmin": admin, "trusts": s.myTrusts(rows)})
+	trusts := s.myTrusts(rows)
+	for i := range trusts {
+		if t := &trusts[i]; t.Role != nil && role.Highest(*t.Role).AtLeast(role.SuperClinician) {
+			if t.PromsOn, err = s.promsOnInTrust(ctx, t.ID); err != nil {
+				serverError(w, "proms on", err)
+				return
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": u, "platformAdmin": admin, "trusts": trusts})
 }
 
 // myTrusts folds the membership rows (ordered by trust, then hospital) into trusts and their

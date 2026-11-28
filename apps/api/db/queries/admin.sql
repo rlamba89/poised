@@ -64,9 +64,10 @@ WHERE m.org_id = $1 AND m.hospital_id IS NULL AND m.role = 'admin'
 ORDER BY lower(u.name), u.id;
 
 -- name: PublishedQuestionnairesInOrg :many
--- The trust's questionnaires that have a published version: the choices for its default HQ.
+-- The trust's questionnaires that have a published version: the choices for its default HQ, and a
+-- procedure's. Never a check-in (S56).
 SELECT q.id, q.name FROM questionnaires q
-WHERE q.org_id = sqlc.arg(org_id)::uuid AND q.hospital_id IS NULL
+WHERE q.org_id = sqlc.arg(org_id)::uuid AND q.hospital_id IS NULL AND NOT q.checkin
   AND EXISTS (SELECT 1 FROM questionnaire_versions v WHERE v.questionnaire_id = q.id AND v.status = 'published')
 ORDER BY lower(q.name), q.id;
 

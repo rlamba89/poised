@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/asarules"
+	"github.com/rlamba89/poised/apps/api/internal/chapter"
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
 	"github.com/rlamba89/poised/apps/api/internal/keys"
@@ -39,7 +40,16 @@ func (s *server) listQuestionnaires(w http.ResponseWriter, r *http.Request) {
 	if len(rows) > 0 {
 		total = rows[0].Total
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "total": total, "page": page, "pageSize": pageSize})
+	// New check-in (S56): for those who may create the trust's questionnaires, while PROMs are on for
+	// the trust or one of its hospitals.
+	newCheckIn := false
+	if canChange(r, uuid.NullUUID{}, role.SuperClinician) {
+		if newCheckIn, err = s.promsOnInTrust(r.Context(), orgID(r)); err != nil {
+			serverError(w, "proms on", err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "total": total, "page": page, "pageSize": pageSize, "newCheckIn": newCheckIn})
 }
 
 // pageNumber reads ?page=. Anything that isn't a page number is page 1, and a huge one is
@@ -52,6 +62,7 @@ func pageNumber(s string) int {
 type questionnaireInput struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Kind        string `json:"kind"` // "" or "hq": an HQ; "checkin": a recovery check-in (S56)
 }
 
 // validate trims the fields and returns a plain-language problem, or "".
@@ -59,6 +70,8 @@ func (in *questionnaireInput) validate() string {
 	in.Name = strings.TrimSpace(in.Name)
 	in.Description = strings.TrimSpace(in.Description)
 	switch {
+	case in.Kind != "" && in.Kind != "hq" && in.Kind != "checkin":
+		return "Choose a health questionnaire or a check-in."
 	case in.Name == "":
 		return "Enter a name for the questionnaire."
 	case in.Description == "":
@@ -66,6 +79,9 @@ func (in *questionnaireInput) validate() string {
 	}
 	return ""
 }
+
+// noCheckIns refuses a new check-in while PROMs are off for the whole trust (S56).
+const noCheckIns = "PROMs aren't switched on for this trust, so it can't have check-ins. Ask Preopsis's platform admin."
 
 const draftNameTaken = "A draft questionnaire with this name already exists."
 
@@ -89,6 +105,20 @@ func (s *server) createQuestionnaire(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, oid, uid := r.Context(), orgID(r), currentUser(r).ID
+	checkIn := in.Kind == "checkin"
+	rules := asarules.Defaults()
+	if checkIn {
+		on, err := s.promsOnInTrust(ctx, oid)
+		if err != nil {
+			serverError(w, "proms on", err)
+			return
+		}
+		if !on {
+			writeError(w, http.StatusForbidden, noCheckIns)
+			return
+		}
+		rules = nil // a check-in has no ASA rules
+	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -110,12 +140,12 @@ func (s *server) createQuestionnaire(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, draftNameTaken)
 		return
 	}
-	id, err := q.CreateQuestionnaire(ctx, db.CreateQuestionnaireParams{OrgID: oid, Name: in.Name, Description: in.Description, CreatedBy: uid})
+	id, err := q.CreateQuestionnaire(ctx, db.CreateQuestionnaireParams{OrgID: oid, Name: in.Name, Description: in.Description, CreatedBy: uid, Checkin: checkIn})
 	if err != nil {
 		serverError(w, "create questionnaire", err)
 		return
 	}
-	if _, err := q.CreateVersion(ctx, db.CreateVersionParams{QuestionnaireID: id, VersionNo: 1, UpdatedBy: uid, Rules: asarules.Defaults()}); err != nil {
+	if _, err := q.CreateVersion(ctx, db.CreateVersionParams{QuestionnaireID: id, VersionNo: 1, UpdatedBy: uid, Rules: rules}); err != nil {
 		serverError(w, "create version", err)
 		return
 	}
@@ -267,6 +297,13 @@ func (s *server) publishQuestionnaire(w http.ResponseWriter, r *http.Request) {
 	for _, p := range found {
 		problems = append(problems, keys.Problem{Set: p.Set, Message: p.Message})
 	}
+	if row.Checkin { // a recovery check-in is for patients only (S56)
+		for _, c := range rows {
+			for _, msg := range chapter.CheckInProblems(c.Audience, c.Content) {
+				problems = append(problems, keys.Problem{Set: c.Name, Message: msg})
+			}
+		}
+	}
 	if problems = append(problems, keyProblems(draft, versions)...); len(problems) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"error":    "This version can't be published until these problems are fixed.",
@@ -316,7 +353,11 @@ func (s *server) createVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, draftNameTaken)
 		return
 	}
-	id, err := s.q.CreateNextVersion(ctx, db.CreateNextVersionParams{FromVersionID: row.VersionID, UpdatedBy: currentUser(r).ID, DefaultRules: asarules.Defaults()})
+	defaults := asarules.Defaults()
+	if row.Checkin {
+		defaults = nil // a check-in has no ASA rules (S56)
+	}
+	id, err := s.q.CreateNextVersion(ctx, db.CreateNextVersionParams{FromVersionID: row.VersionID, UpdatedBy: currentUser(r).ID, DefaultRules: defaults})
 	if err != nil {
 		serverError(w, "create version", err)
 		return

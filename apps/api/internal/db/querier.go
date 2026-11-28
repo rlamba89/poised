@@ -140,14 +140,15 @@ type Querier interface {
 	CreateLibraryQuestion(ctx context.Context, arg CreateLibraryQuestionParams) (uuid.UUID, error)
 	// A new draft copied from version `from_version_id` (LCY-06/07): same chapters, same content,
 	// so stable IDs and test cases carry over. Chapters get new row ids. The ASA rules are copied too;
-	// a version from before rules existed gives the new draft the platform's defaults (S40 answers 1).
+	// a version from before rules existed gives the new draft the platform's defaults (S40 answers 1),
+	// and a check-in's stay NULL (default_rules NULL, S56).
 	CreateNextVersion(ctx context.Context, arg CreateNextVersionParams) (uuid.UUID, error)
 	CreateOptionList(ctx context.Context, arg CreateOptionListParams) (uuid.UUID, error)
 	// Nothing is returned when the code is taken (any case).
 	CreateOrg(ctx context.Context, arg CreateOrgParams) ([]uuid.UUID, error)
 	CreatePatient(ctx context.Context, arg CreatePatientParams) (uuid.UUID, error)
 	CreateProcedure(ctx context.Context, arg CreateProcedureParams) (uuid.UUID, error)
-	// A new questionnaire is the trust's, for all its hospitals.
+	// A new questionnaire is the trust's, for all its hospitals: an HQ, or a recovery check-in (S56).
 	CreateQuestionnaire(ctx context.Context, arg CreateQuestionnaireParams) (uuid.UUID, error)
 	// A task a rule made on a send (S43), naming its rule. No row: the episode already has this rule's
 	// task for this team open (the rule fired again on a later send), so it isn't added twice. The
@@ -157,7 +158,8 @@ type Querier interface {
 	CreateTask(ctx context.Context, arg CreateTaskParams) (uuid.UUID, error)
 	// Nothing is returned when the email is already taken (by an invite running at the same time).
 	CreateUserIfNew(ctx context.Context, arg CreateUserIfNewParams) ([]uuid.UUID, error)
-	// A new questionnaire's first draft, with the platform's default ASA rules (S40).
+	// A new questionnaire's first draft, with the platform's default ASA rules (S40); a check-in's has
+	// none (NULL, S56).
 	CreateVersion(ctx context.Context, arg CreateVersionParams) (uuid.UUID, error)
 	DeleteAccount(ctx context.Context, id uuid.UUID) error
 	// Its links to confirm a new contact (PAT-10).
@@ -441,7 +443,7 @@ type Querier interface {
 	ListProceduresOffered(ctx context.Context, arg ListProceduresOfferedParams) ([]ListProceduresOfferedRow, error)
 	// Patient records belong to the trust (org_id); an episode is at one of its hospitals. Every
 	// episode lookup is scoped to the hospital, or to the hospitals the caller can see.
-	// The HQs an episode can be given: each questionnaire's published version.
+	// The HQs an episode can be given: each questionnaire's published version (never a check-in, S56).
 	ListPublishedVersions(ctx context.Context, arg ListPublishedVersionsParams) ([]ListPublishedVersionsRow, error)
 	// A questionnaire shows its latest version: the draft if there is one, else the last published.
 	// Questionnaires belong to a trust (org_id). hospital_id NULL means every hospital of the trust
@@ -464,6 +466,8 @@ type Querier interface {
 	// The trust's whole-trust admins, for the platform admin, with each account's latest open
 	// invite (set while it waits for its first sign-in).
 	ListTrustAdmins(ctx context.Context, orgID uuid.UUID) ([]ListTrustAdminsRow, error)
+	// The trust's recovery check-ins (S56), each with its latest version, for the PROMs page.
+	ListTrustCheckIns(ctx context.Context, orgID uuid.UUID) ([]ListTrustCheckInsRow, error)
 	// The trust's library page: its own items, retired ones included, then Preopsis's active ones.
 	ListTrustContent(ctx context.Context, orgID uuid.NullUUID) ([]ListTrustContentRow, error)
 	// Every Question Set of the trust's published and retired versions (S23): where each question
@@ -580,7 +584,8 @@ type Querier interface {
 	// Publishes the draft and retires the version published before it (LCY-01), in one statement.
 	// Returns 0 when the version is no longer a draft.
 	PublishVersion(ctx context.Context, arg PublishVersionParams) (int64, error)
-	// The trust's questionnaires that have a published version: the choices for its default HQ.
+	// The trust's questionnaires that have a published version: the choices for its default HQ, and a
+	// procedure's. Never a check-in (S56).
 	PublishedQuestionnairesInOrg(ctx context.Context, orgID uuid.UUID) ([]PublishedQuestionnairesInOrgRow, error)
 	// A text or email sent to the patient about the episode (S17): failed_at is set when it
 	// couldn't be sent at all.
