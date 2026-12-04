@@ -210,7 +210,24 @@ func TestInfraAgrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(ts), `OP_NAMES = ["evaluate", "publish-problems", "shown"]`) {
-		t.Error("apps/evaluate/src/handler.ts's OP_NAMES aren't evaluate, publish-problems, shown")
+	if !strings.Contains(string(ts), `OP_NAMES = ["evaluate", "publish-problems", "shown", "proms"]`) {
+		t.Error("apps/evaluate/src/handler.ts's OP_NAMES aren't evaluate, publish-problems, shown, proms")
+	}
+}
+
+func TestLambdaProms(t *testing.T) {
+	var fx promsFixture
+	read(t, "proms.json", &fx)
+	var in evaluate.PromsInput
+	if err := json.Unmarshal(fx.Cases[0].Input, &in); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeLambda{reply: answers(json.RawMessage(`{"evaluator":"test","result":` + string(fx.Cases[0].Result) + `}`))}
+	res, err := evaluate.Lambda{Client: fake, Function: "f"}.Proms(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(fake.payloads[0]["op"]) != `"proms"` || !sameJSON(t, fake.payloads[0]["input"], fx.Cases[0].Input) || !sameJSON(t, res.Result, fx.Cases[0].Result) {
+		t.Errorf("payload = %s, result %+v", fake.calls[0].Payload, res)
 	}
 }

@@ -33,3 +33,4 @@ export * from "./files";
 export * from "./documents";
 export * from "./proms";
 export * from "./checkIn";
+export * from "./promsPlan";

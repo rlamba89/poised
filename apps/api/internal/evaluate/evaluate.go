@@ -36,6 +36,23 @@ type Evaluator interface {
 	Evaluate(ctx context.Context, in Input) (Result, error)
 	PublishProblems(ctx context.Context, in PublishInput) ([]Problem, error)
 	Shown(ctx context.Context, in ShownInput) ([]uuid.UUID, error)
+	Proms(ctx context.Context, in PromsInput) (PromsResult, error)
+}
+
+// PromsInput is a sent PROMs form (S57): the instrument (internal/proms), the patient's answers as
+// frozen, and the deployment's EQ-5D-5L value set (EQ5D5L_VALUE_SET).
+type PromsInput struct {
+	FormID     uuid.UUID                  `json:"formId"`
+	Instrument string                     `json:"instrument"`
+	Answers    map[string]json.RawMessage `json:"answers"`
+	ValueSet   string                     `json:"valueSet"`
+}
+
+// PromsResult is packages/clinical's promsResult for the form, kept whole: Go stores it
+// (form_outputs) and sends it to the episode's PROMs panel, never reading inside it.
+type PromsResult struct {
+	Evaluator string          `json:"evaluator"`
+	Result    json.RawMessage `json:"result"`
 }
 
 // Set is one Question Set of the published version, as stored (clinician-only parts too).
@@ -205,8 +222,14 @@ func (h HTTP) Shown(ctx context.Context, in ShownInput) ([]uuid.UUID, error) {
 	return shownVia(ctx, h.post, h.Timeout, in)
 }
 
+// Proms is a sent PROMs form's result (S57).
+func (h HTTP) Proms(ctx context.Context, in PromsInput) (PromsResult, error) {
+	return promsVia(ctx, h.post, h.Timeout, in)
+}
+
 // The operations, by name: the HTTP service's paths (/evaluate…) and the Lambda's op (S45).
 const (
+	opProms           = "proms"
 	opEvaluate        = "evaluate"
 	opPublishProblems = "publish-problems"
 	opShown           = "shown"
@@ -250,6 +273,18 @@ func shownVia(ctx context.Context, call caller, timeout time.Duration, in ShownI
 		return nil, errors.New("evaluate: shown: the reply isn't a list of sets")
 	}
 	return *out.Shown, nil
+}
+
+func promsVia(ctx context.Context, call caller, timeout time.Duration, in PromsInput) (PromsResult, error) {
+	raw, err := call(ctx, opProms, cmpDuration(timeout, EvaluateTimeout), in)
+	if err != nil {
+		return PromsResult{}, err
+	}
+	var out PromsResult
+	if json.Unmarshal(raw, &out) != nil || out.Evaluator == "" || len(out.Result) == 0 || string(out.Result) == "null" {
+		return PromsResult{}, errors.New("evaluate: proms: the reply isn't a result")
+	}
+	return out, nil
 }
 
 // decodeResult checks the reply is a result (it names its evaluator) and keeps it whole.
@@ -322,6 +357,27 @@ type Recorder struct {
 	hidden    []uuid.UUID
 	unshown   map[uuid.UUID][]string // HideAnswers: a set's keys left out of Sent; nil: all of them
 	err       error
+	promsIn   []PromsInput
+}
+
+// PromsInputs are the PROMs forms sent to Proms, in order (S57).
+func (r *Recorder) PromsInputs() []PromsInput {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.promsIn)
+}
+
+// Proms records the form and answers a stand-in result naming the instrument and how many answers
+// it had: the recorder never scores (packages/clinical does, tested on its own).
+func (r *Recorder) Proms(_ context.Context, in PromsInput) (PromsResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.promsIn = append(r.promsIn, in)
+	if r.err != nil {
+		return PromsResult{}, r.err
+	}
+	raw, err := json.Marshal(map[string]any{"fake": in.Instrument, "answered": len(in.Answers)})
+	return PromsResult{Evaluator: FakeVersion, Result: raw}, err
 }
 
 // HideAnswers makes Evaluate leave these keys of a set out of what was sent (S44a), as if a

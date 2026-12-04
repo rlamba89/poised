@@ -11,6 +11,7 @@
 import type { SuggestedAsa } from "./asa";
 import type { ChapterJson } from "./doc";
 import type { ProducedOutput, ScoreResult } from "./outputs";
+import { promsResult, type PromsAnswers, type PromsResult } from "./proms";
 import { publishProblems, type PublishProblem } from "./publish";
 import { hqResult, hqSets, isSetComplete, shownAnswers, shownSets, type Answers } from "./respondent";
 import { firedLine, firedRules, isPatientSet, ruleSetOf, type HeldReason, type RuleAction } from "./rules";
@@ -170,4 +171,17 @@ export function checkPublish(input: PublishInput): { problems: PublishProblem[] 
   checkSets(input.sets, false);
   const sets = input.sets.map((s) => ({ name: s.name, doc: s.content, audience: s.audience }));
   return { problems: publishProblems(sets, ruleSetOf(input.rules)) };
+}
+
+/** What Go sends when a PROMs form is sent (S57): the instrument, the patient's answers and the deployment's EQ-5D-5L value set. */
+export type PromsInput = { formId?: string; instrument: string; answers: PromsAnswers; valueSet: string };
+
+/** A sent PROMs form's result (proms.ts's promsResult), as the episode's PROMs panel shows it. */
+export function evaluateProms(input: PromsInput, version: string): { evaluator: string; result: PromsResult } {
+  if (!isObject(input) || !isObject(input.answers) || typeof input.valueSet !== "string" || typeof input.instrument !== "string") {
+    throw new EvaluateInputError("the input must be an instrument, its answers and a value set");
+  }
+  const result = promsResult(input.instrument, input.answers, input.valueSet);
+  if (!result) throw new EvaluateInputError("there's no such instrument");
+  return { evaluator: version, result };
 }

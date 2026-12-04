@@ -19,7 +19,7 @@ type LambdaClient interface {
 }
 
 // Lambda invokes the evaluate Lambda (S45, D-4) named by Function (EVALUATE_FUNCTION), synchronously,
-// with the payload {"op": "evaluate" | "publish-problems" | "shown", "input": …}. It answers
+// with the payload {"op": "evaluate" | "publish-problems" | "shown" | "proms", "input": …}. It answers
 // {"status": 200, "body": …}, the body being what the HTTP service's reply would be
 // (apps/evaluate/src/lambda.ts). A failed invoke, a function error (it threw, timed out or ran out
 // of memory), or a status other than 200 is an error, so the send fails safe as with HTTP.
@@ -40,6 +40,11 @@ func (l Lambda) PublishProblems(ctx context.Context, in PublishInput) ([]Problem
 // Shown is the sets shown, in order, for the answers that count now (S44).
 func (l Lambda) Shown(ctx context.Context, in ShownInput) ([]uuid.UUID, error) {
 	return shownVia(ctx, l.invoke, l.Timeout, in)
+}
+
+// Proms is a sent PROMs form's result (S57).
+func (l Lambda) Proms(ctx context.Context, in PromsInput) (PromsResult, error) {
+	return promsVia(ctx, l.invoke, l.Timeout, in)
 }
 
 // invoke runs one operation and returns its 200 reply's body. Its errors never hold the payload or

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -354,5 +355,46 @@ func TestStoredLeavesOutSent(t *testing.T) {
 	plain := evaluate.Result{Raw: json.RawMessage(`{"evaluator":"x"}`)}
 	if got := string(plain.Stored()); got != `{"evaluator":"x"}` {
 		t.Errorf("Stored = %s", got)
+	}
+}
+
+type promsFixture struct {
+	Cases []struct {
+		Input  json.RawMessage `json:"input"`
+		Result json.RawMessage `json:"result"`
+	} `json:"cases"`
+}
+
+// S57: a sent PROMs form's result, kept whole (Go never reads it but to store and send it).
+func TestHTTPProms(t *testing.T) {
+	var fx promsFixture
+	read(t, "proms.json", &fx)
+	for _, c := range fx.Cases {
+		var in evaluate.PromsInput
+		if err := json.Unmarshal(c.Input, &in); err != nil {
+			t.Fatal(err)
+		}
+		if out, _ := json.Marshal(in); !sameJSON(t, out, c.Input) {
+			t.Errorf("Go's PromsInput doesn't round-trip the fixture:\n got %s\nwant %s", out, c.Input)
+		}
+		var got []byte
+		url := fixtureServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/proms" {
+				t.Errorf("request = %s %s", r.Method, r.URL.Path)
+			}
+			got, _ = io.ReadAll(r.Body)
+			fmt.Fprintf(w, `{"evaluator":"v1","result":%s}`, c.Result)
+		})
+		res, err := evaluate.HTTP{URL: url}.Proms(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameJSON(t, got, c.Input) || res.Evaluator != "v1" || !sameJSON(t, res.Result, c.Result) {
+			t.Errorf("sent %s, got %+v", got, res)
+		}
+	}
+	url := fixtureServer(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"result":{}}`)) })
+	if _, err := (evaluate.HTTP{URL: url}).Proms(context.Background(), evaluate.PromsInput{}); err == nil {
+		t.Error("a reply naming no evaluator was taken")
 	}
 }

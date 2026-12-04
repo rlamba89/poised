@@ -1,0 +1,32 @@
+{
+  "about": "A sent PROMs form (S57): the instrument, the patient's answers and the deployment's EQ-5D-5L value set, and the result packages/clinical's promsResult gives. Go's evaluate client and packages/clinical's evaluateProms() both test against this file. Made-up answers. EQ-5D-5L 32432 is the value set paper's worked example (0.613); an Oxford Hip Score with question 12 missing is Incomplete.",
+  "cases": [
+    {
+      "input": {
+        "formId": "6b0f3c55-6a4e-4d0c-9f0e-2b1d2f9c4e01",
+        "instrument": "eq5d5l",
+        "answers": {"eq5d_mobility": "3", "eq5d_selfcare": "2", "eq5d_activities": "4", "eq5d_pain": "3", "eq5d_anxiety": "2", "eq5d_vas": 70},
+        "valueSet": "uk-5l-2026"
+      },
+      "result": {"kind": "eq5d5l", "profile": "32432", "index": 0.613, "vas": 70}
+    },
+    {
+      "input": {
+        "formId": "6b0f3c55-6a4e-4d0c-9f0e-2b1d2f9c4e02",
+        "instrument": "oxfordhip",
+        "answers": {"ohs_1": "4", "ohs_2": "3", "ohs_3": "2", "ohs_4": "1", "ohs_5": "0", "ohs_6": "4", "ohs_7": "3", "ohs_8": "2", "ohs_9": "1", "ohs_10": "0", "ohs_11": "4"},
+        "valueSet": "uk-5l-2026"
+      },
+      "result": {"kind": "oxford", "max": 48, "missing": ["Question 12"]}
+    },
+    {
+      "input": {
+        "formId": "6b0f3c55-6a4e-4d0c-9f0e-2b1d2f9c4e03",
+        "instrument": "oxfordknee",
+        "answers": {"oks_1": "4", "oks_2": "4", "oks_3": "4", "oks_4": "4", "oks_5": "4", "oks_6": "4", "oks_7": "3", "oks_8": "3", "oks_9": "3", "oks_10": "3", "oks_11": "3", "oks_12": "3"},
+        "valueSet": "none"
+      },
+      "result": {"kind": "oxford", "score": 42, "max": 48}
+    }
+  ]
+}

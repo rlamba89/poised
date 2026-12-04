@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import sent from "../../api/internal/evaluate/testdata/evaluate.json";
 import publishing from "../../api/internal/evaluate/testdata/publish_problems.json";
 import reviewing from "../../api/internal/evaluate/testdata/shown.json";
+import sentProms from "../../api/internal/evaluate/testdata/proms.json";
 import { handle, portOf } from "./handler";
 import { startServer } from "./server";
 
@@ -39,6 +40,13 @@ describe("the evaluate service over HTTP (S41)", () => {
     expect(await r.json()).toEqual(reviewing.output);
     const bad = await post("/shown", { sets: [], answers: [], patient: {} });
     expect(bad.status).toBe(400);
+  });
+
+  it.each(sentProms.cases)("POST /proms: $input.instrument (S57)", async (c) => {
+    const r = await post("/proms", c.input);
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { result: unknown }).result).toEqual(c.result);
+    expect((await post("/proms", { ...c.input, instrument: "sf36" })).status).toBe(400);
   });
 
   it("GET /health answers ok, with the evaluator's version", async () => {

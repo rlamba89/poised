@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import sent from "../../../apps/api/internal/evaluate/testdata/evaluate.json";
 import publishing from "../../../apps/api/internal/evaluate/testdata/publish_problems.json";
 import reviewing from "../../../apps/api/internal/evaluate/testdata/shown.json";
+import sentProms from "../../../apps/api/internal/evaluate/testdata/proms.json";
 import type { ChapterJson } from "./doc";
-import { checkPublish, evaluate, EvaluateInputError, shownSetsFor, type EvaluateInput, type PublishInput, type ShownInput } from "./evaluate";
+import {
+  checkPublish, evaluate, EvaluateInputError, evaluateProms, shownSetsFor, type EvaluateInput, type PromsInput, type PublishInput, type ShownInput,
+} from "./evaluate";
 import { shownAnswers } from "./respondent";
 
 const input = sent.input as unknown as EvaluateInput;
@@ -206,5 +209,18 @@ describe("shownSetsFor: the sets Complete review needs validated (S44)", () => {
     expect(() => shownSetsFor({} as ShownInput)).toThrow(EvaluateInputError);
     expect(() => shownSetsFor({ ...review, answers: [] } as unknown as ShownInput)).toThrow(EvaluateInputError);
     expect(() => shownSetsFor({ ...review, patient: { age: "old" } } as unknown as ShownInput)).toThrow(EvaluateInputError);
+  });
+});
+
+describe("evaluateProms: a sent PROMs form's result (S57)", () => {
+  it.each(sentProms.cases.map((c) => [c.input.instrument, c] as const))("%s (Go's cases)", (_, c) => {
+    expect(evaluateProms(c.input as PromsInput, "v1")).toEqual({ evaluator: "v1", result: c.result });
+  });
+
+  it("refuses an input that isn't an instrument's answers", () => {
+    const ok = sentProms.cases[0].input as PromsInput;
+    expect(() => evaluateProms({ ...ok, instrument: "sf36" }, "v1")).toThrow(EvaluateInputError);
+    expect(() => evaluateProms({ ...ok, answers: [] } as unknown as PromsInput, "v1")).toThrow(EvaluateInputError);
+    expect(() => evaluateProms({ ...ok, valueSet: 5 } as unknown as PromsInput, "v1")).toThrow(EvaluateInputError);
   });
 });

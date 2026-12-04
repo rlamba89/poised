@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import sent from "../../api/internal/evaluate/testdata/evaluate.json";
 import publishing from "../../api/internal/evaluate/testdata/publish_problems.json";
 import reviewing from "../../api/internal/evaluate/testdata/shown.json";
+import sentProms from "../../api/internal/evaluate/testdata/proms.json";
 import { makeHandler } from "./lambda";
 
 // S45: the same operations as the HTTP service, as one Lambda invoke: {op, input} → {status, body}.
@@ -25,6 +26,12 @@ describe("the evaluate Lambda (S45)", () => {
 
   it("op shown gives the shared fixture's sets", async () => {
     expect(await handler({ op: "shown", input: reviewing.input })).toEqual({ status: 200, body: reviewing.output });
+  });
+
+  it.each(sentProms.cases)("op proms: $input.instrument (S57)", async (c) => {
+    const r = await handler({ op: "proms", input: c.input });
+    expect(r.status).toBe(200);
+    expect((r.body as { result: unknown }).result).toEqual(c.result);
   });
 
   it("op health answers ok, with the evaluator's version", async () => {

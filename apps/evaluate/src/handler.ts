@@ -5,11 +5,12 @@
 //   POST /evaluate          a sent HQ (EvaluateInput) → what it gives (EvaluateResult)
 //   POST /publish-problems  a version's sets and rules (PublishInput) → { problems }
 //   POST /shown             a reviewed HQ's sets and the answers that count now (ShownInput) → { shown } (S44)
+//   POST /proms             a sent PROMs form's answers (PromsInput) → { evaluator, result } (S57)
 //   GET  /health            { ok, evaluator }
 //
 // Nothing here ever logs an answer: an error log names only the episode form's id, the error's
 // kind and where in the code it happened (not its message, which could quote a value).
-import { checkPublish, evaluate, EvaluateInputError, shownSetsFor } from "@poised/clinical";
+import { checkPublish, evaluate, EvaluateInputError, evaluateProms, shownSetsFor } from "@poised/clinical";
 
 /** The largest body accepted, in bytes: a whole HQ's JSON with its answers fits many times over. */
 export const MAX_BODY = 10 << 20;
@@ -20,8 +21,8 @@ export const DEFAULT_PORT = 8090;
 export type Reply = { status: number; body: unknown };
 
 /** The operations; a test swaps one for a failing one. */
-export type Ops = { evaluate: typeof evaluate; checkPublish: typeof checkPublish; shownSetsFor: typeof shownSetsFor };
-const real: Ops = { evaluate, checkPublish, shownSetsFor };
+export type Ops = { evaluate: typeof evaluate; checkPublish: typeof checkPublish; shownSetsFor: typeof shownSetsFor; evaluateProms: typeof evaluateProms };
+const real: Ops = { evaluate, checkPublish, shownSetsFor, evaluateProms };
 
 /** The port in EVALUATE_URL (the address Go calls), so one setting serves both sides. */
 export function portOf(url: string | undefined): number {
@@ -38,7 +39,7 @@ function where(e: unknown): string {
 }
 
 /** The operations, by name: the HTTP path without its slash, and the Lambda's op (S45). */
-export const OP_NAMES = ["evaluate", "publish-problems", "shown"] as const;
+export const OP_NAMES = ["evaluate", "publish-problems", "shown", "proms"] as const;
 export type OpName = (typeof OP_NAMES)[number];
 export const isOpName = (v: unknown): v is OpName => typeof v === "string" && (OP_NAMES as readonly string[]).includes(v);
 
@@ -55,6 +56,7 @@ export function run(name: OpName, input: unknown, version: string, ops: Partial<
     const out =
       name === "evaluate" ? op.evaluate(input as Parameters<Ops["evaluate"]>[0], version)
       : name === "shown" ? op.shownSetsFor(input as Parameters<Ops["shownSetsFor"]>[0])
+      : name === "proms" ? op.evaluateProms(input as Parameters<Ops["evaluateProms"]>[0], version)
       : op.checkPublish(input as Parameters<Ops["checkPublish"]>[0]);
     return { status: 200, body: out };
   } catch (e) {
