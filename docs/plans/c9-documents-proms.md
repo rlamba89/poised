@@ -70,6 +70,13 @@ Not started. **Split 19 Nov 2026** into six sessions ([sessions](../sessions/REA
 - a trust's **recovery check-in may have a score** (an optional Calculation, as in an HQ; answers 5); it's a questionnaire marked `checkin`, built in the HQ editor, patients only, no ASA rules;
 - an Oxford score with any item missing is Incomplete until the owner's manual is read (pending.md).
 
+**S57 built 28 Nov 2026, tested 28 Nov** ([build notes](../sessions/S57-proms-plans-baseline/build-notes.md)): test report 1: 21 of 23 (out-of-range days or window clamped rather than refused; the PROMs card stale after a change of procedure), both fixed; test report 2 all passed (11 of 11); [verification 1](../sessions/S57-proms-plans-baseline/verify.md) needed two fixes, done 29 Nov; test report 3: 12 of 12, with one fault from exploring fixed 30 Nov; test report 4: 8 of 8, with one fault from exploring (an out-of-date tab could accept a pre-fill card) fixed 30 Nov; test report 5 all passed (7 of 7); verification 2 needed three fixes, done 1 Dec; **tested again 4 Dec** (test report 6 all passed, 11 of 11); **verified 4 Dec** (verification 3). Differences from this plan:
+- **the baseline is asked inside the HQ by default** (S57 answers 4), as its last sections, optional, with one Send; per procedure, "Separately, once the HQ is sent" instead;
+- **an untouched pre-filled baseline follows the HQ's answers** until the patient saves it or answers its card (Rahul, 30 Nov);
+- a check-in is asked after discharge only, so every baseline is a licensed instrument;
+- the seed adds a **Total knee replacement** to Trust A beside the hip replacement, both with §11's plans;
+- the HQ's reminders don't mention a baseline not yet completed.
+
 Each brief's questions may change this plan; the differences are recorded here as the sessions are built. The ones that would:
 - **S56 answered 28 Nov:** the EQ-5D-5L index uses the new UK EQ-5D-5L value set (NICE, 27 Aug 2026), as country config; a trust's check-in may have an optional score, like an HQ; PRM-01–08 agreed;
 - S58 recommends no new `recovery` status (the episode stays Discharged, marked, and auto-archive waits);

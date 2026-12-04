@@ -33,6 +33,59 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 1 Dec 2026: S57 verification 2 (needs fixes: three faults, fixed test-first; retested 4 Dec, test report 6 all passed)
+
+([verify.md](sessions/S57-proms-plans-baseline/verify.md); [build notes](sessions/S57-proms-plans-baseline/build-notes.md))
+- **The card's button on a PROMs form fills an untouched form again itself, under the episode's lock, before comparing `shown`.** Reason: the check from test report 4 compared with the stored row, which is only as new as the last load, so a page that skipped the load could confirm an answer the patient had since changed (against Rahul's answer 7). The browser loads first too.
+- **An instrument's platform version is looked for before it's locked, and locks are taken in order of instrument.** Reason: the lock is shared by every trust and was held to the end of each New episode's transaction; two plans in opposite orders deadlocked (a 500).
+- **Gotcha: inside a transaction, read only through its own `q`, never `s.q`** (or a helper that uses it, such as `hospitalSettings`; use `settingsIn`). A second connection can stop the whole API when the pool is used up. `withOneConnection` in `proms_concurrency_integration_test.go` tests a route for it.
+
+### 30 Nov 2026: S57 test report 4 (8 of 8 passed; one fault from exploring, fixed; test report 5 all passed, 7 of 7)
+
+([test report 4](sessions/S57-proms-plans-baseline/test-report-4.md); [build notes](sessions/S57-proms-plans-baseline/build-notes.md))
+- **A PROMs form's card button sends the answers its card showed (`shown`), and Go refuses it (409, with a Reload) if they aren't the stored ones**, also once another tab has answered the card. Reason: an untouched baseline is filled again from the HQ at the same revision (it must stay at 1, so it isn't "started"), so an out-of-date tab could confirm, then save over, answers it never showed (F1). Chosen over moving the revision on at each refill, which would need a migration changing `episode_answers.started`. The HQ's own cards are unchanged: they're filled once (S28).
+
+### 30 Nov 2026: S57 test report 3 (12 of 12 passed; one fault from exploring, fixed; to be retested)
+
+([test report 3](sessions/S57-proms-plans-baseline/test-report-3.md); [build notes](sessions/S57-proms-plans-baseline/build-notes.md))
+- **An untouched pre-filled baseline follows the HQ (Rahul, 30 Nov).** Each time it's loaded, a PROMs form the patient hasn't saved and whose card they haven't answered is filled again from the HQ's answers now (changed or cleared); once touched it's never changed. Reason: the patient was shown, and could confirm, an answer they had since changed in the HQ. (`RefillPromsAnswers`, `ClearUntouchedPromsPrefill`; it stays at revision 1, so it still isn't started.) The HQ's own pre-fill is unchanged: once per form (S28).
+- **A PROMs answer whose save failed holds the HQ's Send back**, and the list says which one ("Open it to try again before you send."). Reason: Send froze the answer it replaced, so the score was wrong (F1). The HQ's own sets already did this (S02a).
+- **Opening a PROMs section doesn't reload the HQ while any section has an unsaved change**, which the reload would drop (verification 1, note 5).
+
+### 29 Nov 2026: S57 verification 1 (needs fixes: two faults, both fixed test-first; to be retested)
+
+([verify](sessions/S57-proms-plans-baseline/verify.md); [build notes](sessions/S57-proms-plans-baseline/build-notes.md))
+- **The browser's "started" for a PROMs section is Go's rule exactly** (`setStarted`, `features/patient/prefill.ts`, the same as `episode_answers.started`): saved past the revision it was made with, or its card answered. Reason: the HQ's Send dialog said a pre-filled, untouched PROMs form "is sent too" when Go rightly leaves it open (finding 1).
+- **The HQ's Send skips a PROMs form that was sent on its own meanwhile** (`sendStartedProms`): the other send has its result and note. Reason: it made the patient's whole HQ send fail with a 500 (finding 2).
+
+### 28 Nov 2026: S57 test report 1 (21 of 23 passed; both failures fixed; test report 2 all passed, 11 of 11)
+
+([test report 1](sessions/S57-proms-plans-baseline/test-report-1.md); [build notes](sessions/S57-proms-plans-baseline/build-notes.md))
+- **The PROMs plan's number boxes don't clamp** (`clampBehavior="none"` on "Days after discharge" and "Open for (days)", `ProceduresPage.tsx`): what's typed goes to Go, whose `proms.ReadPlan` message is the only check. Reason: Mantine's NumberInput clamps to its `min`/`max` on blur, so 800 was saved as 730 without a word (F1).
+- **The episode's PROMs card is read again after a change of procedure** (`EpisodePage.tsx`, the Edit procedure's `onSaved`, only while `promsOn`). Reason: the change swaps the PROMs forms, and the card, read once because each read is an audit row, kept the old ones with a Fill in link to a deleted form (F2).
+- **Fill in for the patient on a PROMs form names the questionnaire** in its banner, and a form of one section says "0 of 1 section complete" (the HQ's count too).
+
+### 28 Nov 2026: S57 built (the PROMs plans and the baseline; builder's choices; for manual testing)
+
+([build notes](sessions/S57-proms-plans-baseline/build-notes.md))
+- **A plan line is `{instrument | checkIn, at, days, window}`**, `at` being `baseline` or `after_discharge`; a baseline has no days or window (they're the follow-up's: S58), and **a check-in is asked after discharge only** (a recovery check-in). Go alone checks the shape (`proms.ReadPlan`, a 400 naming the line); the editor builds lines from menus. Reason: no second copy of the rules to keep in step.
+- **The PROMs forms use the HQ's own handlers and form screens,** with `{pfid}` naming the form (not `{fid}`: the patient's file download already uses it). Reason: the saving, stale-save checks, pre-fill card and markers, Fill in for the patient and the audit come with them; only the send differs.
+- **Inside the HQ, the PROMs are kept as their own forms:** the HQ's GET sends them, each section saves on its own form's routes, and the HQ's Send sends each one started in the same transaction. One not started stays open on the home card. Reason: S57 answers 4 and 5, and the 6-month comparison (S59) needs each instrument as its own form.
+- **A baseline is pre-filled from this episode's HQ on each open while it has no answers** (*extended 30 Nov: and while it's untouched, see S57 test report 3*; not once per form, as an HQ is), so a section opened after the HQ's sets were answered gets them; the HQ's form loads again before opening one not started. Nothing typed is ever overwritten.
+- **The score is the evaluate service's new `proms` operation** (packages/clinical's `promsResult`), stored in `form_outputs` like an HQ's result; a failure is stored and the send goes through. Reason: the key rule (Go never scores) and S41's fail-safe.
+- **A PROMs section's number boxes keep what was typed** (`withTypedNumbers`: the min and max become a check). Reason: found by hand: the patient's form saves as they type, and SurveyJS keeps the last number in range, so "150" was stored as 15 with the section Complete. **Gotcha:** any patient-form number box with min/max has this trap; the HQ's own number boxes use a validator instead, but its year box has a min (1900): to check (pending.md).
+- **Not built:** the HQ's reminders don't mention a baseline not yet sent (the brief's question 5 (a) suggested it; S58's PROMs messages are the place), and no `episode_hq` view (the HQ joins stay as they are; nothing needed it).
+
+### 28 Nov 2026: S57's answers (Rahul, asked at the start of `/build-session S57`)
+
+([S57 answers](sessions/S57-proms-plans-baseline/answers.md))
+- **A procedure's PROMs plan is set by whoever manages procedures** (whole-trust super clinicians and admins), on the procedure's page.
+- **The plan is copied onto the episode when it's made,** like Information; changing the procedure swaps only the forms nobody has started; a later plan edit changes new episodes only. Reason: a patient who was given a baseline shouldn't see it vanish.
+- **A plan may name an instrument a hospital hasn't opted in to;** an episode there skips that line, and the episode page says why. Reason: ORG-05, some hospitals in a trust can have a feature and others not.
+- **The baseline is asked inside the HQ by default** (*changed from the brief*, Rahul's suggestion): to the patient it's one questionnaire, the PROMs as the HQ's last sections with one Send, but each stays its own form underneath. The procedure's plan chooses "Ask with the HQ" (default) or "Ask separately after the HQ is sent". Reason: separate things to fill in meet resistance; kept separate underneath because the 6-month repeat is compared with it, the licence is per hospital while an HQ is shared, the instrument follows the operation, and its wording is locked.
+- **A baseline never holds up the episode;** inside the HQ the patient may send without it ("not completed"; a half-answered Oxford score is Incomplete). Reason: a missing PROM mustn't delay a pre-assessment.
+- **Staff may fill in a baseline** through Fill in for the patient, recorded as on the patient's behalf. Reason: baselines are often taken in clinic.
+
 ### 28 Nov 2026: S56 verification 1, finding 4 (Rahul)
 
 - **A check-in's patient questions may carry disclosures** (flags and codes for staff; e.g. "How is your wound?" → "Leaking" flags "Wound problem"). Publish keeps allowing them; only clinician-only *elements* are refused (`chapter.CheckInProblems`, `checkInProblems`), so answer 5's "no clinician-only content" means elements. Reason: warning staff when a recovery answer needs attention is what a check-in is for, as with HQ answers; the patient never sees them, like the optional score. The PROMs sessions (S57–S59) show them to staff with the check-in's results. ([verify.md](sessions/S56-proms-instruments/verify.md), finding 4.)
@@ -612,7 +665,7 @@ Every item is in [S44a's answers](sessions/S44a-c6-followups/answers.md) and [S4
 - **A rules save names the version the page loaded** (verification 1): Go refuses it (409) once another version is the latest, as publish does, so a stale page never writes onto a new draft.
 - **The Rules page saves one change at a time** (test report 3): while a save is in flight nothing else is sent (`oneAtATime`) and every saving control is disabled, so two saves never carry the same revision.
 - **Grades are written in Roman numerals** in rules ("the suggested ASA is I or II", "ASA I–II"), as everywhere else in the app (*builder's choice; the brief's examples used 1–2*).
-- **Gotcha:** the local database's audit log has grown so Trust A's audit CSV is about 435 MB ("Listed episodes" rows name every episode listed), so `test_audit.py::test_another_trusts_admin_sees_nothing_of_trust_a` fails reading it ("Cannot create a string longer than 0x1fffffe8"). Not S40's; resetting the local database fixes it (pending.md).
+- **Gotcha:** the local database's audit log has grown so Trust A's audit CSV is about 435 MB ("Listed episodes" rows name every episode listed), so `test_audit.py::test_another_trusts_admin_sees_nothing_of_trust_a` fails reading it ("Cannot create a string longer than 0x1fffffe8"). Not S40's; resetting the local database fixes it (pending.md). *30 Nov (S57): the log is now 242,661 rows, 913 MB, and that journey takes 60 to 96 s alone, so it can pass its 120 s limit while another suite runs; run it on its own before suspecting the code.*
 
 ### 26 Oct 2026: S39, the ASA guide and the suggested ASA (builder, automatic run; test report 1: 22 of 22, two exploring failures (F1, F2) fixed; tested 26 Oct, test report 2 all passed; verification 1 needed two fixes, done; tested again 26 Oct, test report 3 all passed; verified 26 Oct, verification 2)
 
@@ -1717,6 +1770,7 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 - **Go 1.26** is required because sqlc (run as a Go tool) needs it.
 - **Docker Desktop hangs:** `docker info` and CLI calls can hang, including on the `docker-ai` plugin. Force-quitting the backend fixes it, but it also stops other projects' containers, so ask first.
 - **Invalid HTML in React** (e.g. a Mantine `<Badge>` (a div) inside `<Text>` (a p)) shows as a console error. Check the console after UI changes. (Under Next.js it also showed in the dev overlay's "Issues"; *Next.js removed 12 Oct, S04*.)
+- **Mantine's NumberInput clamps to its `min`/`max` on blur** (800 becomes 730, silently). Where Go should refuse an out-of-range number with its own message, set `clampBehavior="none"` (S57 test report 1, F1); for a minus sign, see the Settings range boxes (S46).
 - **Playwright selectors:** Mantine `Select` isn't exposed as a textbox, so find it by label or placeholder. The code picker needs a short pause after selecting.
 - **Expected console noise:** two 401s from `/api/me` on the login page, and 409s in the duplicate-name and two-editor tests.
 - **The exact headless Chrome path used:** `CHROME_PATH=$HOME/Library/Caches/ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-mac-arm64/chrome-headless-shell npx tsx spikes/ui-<name>.ts`.

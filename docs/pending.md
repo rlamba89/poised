@@ -57,6 +57,44 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S57's build (28 Nov; [build notes](sessions/S57-proms-plans-baseline/build-notes.md))
+
+- **Check the HQ's year box for the typed-number trap** found in S57: the patient's form saves as they type, and SurveyJS refuses a number outside a box's min/max and keeps the last one it took. The HQ's number questions use a validator (safe), but a date question with the year format has `min: 1900` (`fields.ts`). A year typed key by key is below 1900 until the last digit, so it's likely fine, but a year past its max may keep an old one. PROMs sections are fixed (`withTypedNumbers`).
+- **The HQ's reminders don't mention a baseline not yet completed** (S57 question 5 (a)); S58's PROMs messages are the place.
+- **From [S57's verification 1](sessions/S57-proms-plans-baseline/verify.md) (28 Nov; notes, not fixed):**
+  - **For S58, before it makes check-in forms:** `proms.Allowed` gets the stored key as it is (`promsAllowedHere`, `hqProms`, `sendStartedProms`, `homePromsOf`), and a check-in's `checkin:<id>` isn't one it knows, so a check-in form would always be refused or hidden. Map the key in one helper (note 3).
+  - **A PROMs send isn't checked on the server for having any answer** (note 4): a direct POST or a stale tab can freeze an empty form (Completed, Incomplete). A PROMs section the patient started and then emptied also counts as started, so the HQ's Send sends it, and its dialog says so. Consider with S58's sends.
+  - ~~**Opening a PROMs section not started loads the HQ again**, which drops an HQ set's typed draft whose save had failed (note 5).~~ *Fixed 30 Nov with test report 3's F1.*
+  - **Repeated reads** in `hqProms`, `prefillProms` and `patientHome` (note 6), and `hqProms` builds its `setPrefill` by hand instead of with `prefillOf` (note 7). Fine at today's sizes.
+
+- **From [S57's test report 3](sessions/S57-proms-plans-baseline/test-report-3.md) (30 Nov):**
+  - **The patient's red "We couldn't reach the server" banner stays after the next save works**, until it's closed (seen on an HQ section; cosmetic).
+  - **The pre-fill marker under a section's last question touches the card's bottom edge at phone width** (cosmetic; S25's marker).
+  - ~~**Two tabs:** a tab that loaded an untouched baseline before the HQ's answer changed still shows the old answer, and its card's button isn't refused (a refill keeps revision 1).~~ *Fixed 30 Nov (test report 4, F1): the button is refused with a Reload.*
+
+- **From [S57's test report 4](sessions/S57-proms-plans-baseline/test-report-4.md) (30 Nov):**
+  - **Leaving from the sections list drops an unsaved change without asking** (exploring 3; **for Rahul to decide**): with a failed save, "Your questionnaires" pressed on the list (not inside a section) goes home, and the HQ then opens with the old answer, Complete. The HQ's own sections do the same, so it's older than S57.
+
+- **From [S57's verification 2](sessions/S57-proms-plans-baseline/verify.md) (1 Dec; notes, not fixed):**
+  - **For S58: the HQ's Send scores its PROMs one after another in its transaction** (note 4): with the evaluate service hanging, each adds up to 5 s with the episode's row locked. Skip the rest after the first failed call.
+  - **"Not at Hospital A2" ignores the procedure's own "Offered at"** (note 6, `promsPlan.ts`; cosmetic).
+  - **For S58: `TrustPublishedCheckIns` and `ForEpisode` ignore a check-in's `hospital_id`** (note 7); nothing creates a hospital's own check-in today.
+
+- **From [S57's verification 3](sessions/S57-proms-plans-baseline/verify.md) (4 Dec, Verified; notes, not fixed):**
+  - **For S58:** a PROMs form asked separately can be sent by a direct POST before the HQ is (answers 4 offer it only once the HQ is sent). This is beside verification 1's note 4 (no answer checked).
+  - **The PROMs card offers "Fill in for the patient" on a form its hospital has since opted out of** (`PromsPanel.tsx`), which leads to a 403 page. Hide it where the instrument isn't allowed now.
+  - **The PROMs card's button keeps the HQ's audit actions** (`link.prefill_*`, `behalf.prefill_*`), while the other PROMs routes have `*.proms_*`. Consider `*.proms_prefill_*`.
+  - **For S58: `withTypedNumbers` only rewrites number boxes directly on a page** (`proms.ts`), not those in a panel. A trust's check-in might have one.
+  - **A flaky test, older than S57:** `TestStatusMessages/AWS_reports_a_status_message_undelivered…` failed once ("Ready for admission message sent by email." was the last note), then passed 5 of 5. Probably two General notes lines with the same time, read in either order.
+
+- **From [S57's test report 6](sessions/S57-proms-plans-baseline/test-report-6.md) (4 Dec, all passed; exploring):**
+  - **The pre-fill card's spinner shows on Check each answer whichever button was pressed** (exploring 1, cosmetic; `SetForm` in `PatientHQ.tsx` gives `loading` to that button for both choices). Older than S57, but since verification 2 Everything is still correct on the HQ's last section waits for the HQ to reload, so on a slow connection the wrong button spins for longer. Fix: put the spinner on the button pressed.
+  - **All sections pressed while a baseline loads** (exploring 2; **for Rahul to decide**): the list shows (that section's button spinning, the others greyed), then the baseline opens on its card anyway once the load finishes. Nothing is lost. Options: let All sections cancel the move (recommended), or disable it while loading.
+  - **EQ-5D-5L's Your health today shows two messages for -5** ("Please write a whole number from 0 to 100." and "Please write a number from 0 to 100."; exploring 3, cosmetic, S56's `promsSurvey`); 150 and 55.5 show one each.
+
+- **From [S57's test report 5](sessions/S57-proms-plans-baseline/test-report-5.md) (30 Nov, all passed):**
+  - **A failed send's message is hidden behind the Send dialog** (F1, Minor; **for Rahul to decide**): when the send fails (no connection, or a refusal such as "These answers have already been sent."), the dialog stays open and the message is on the page underneath, so at phone size **Send my answers** looks as if it does nothing until **Not yet**. The code is the same before S57 (`send` in `PatientHQ.tsx` sets the page's error and leaves the dialog open), in every HQ; S57's own PROMs forms use the same dialog. Nothing is lost. The fix: show the message inside the dialog, with a journey that makes the send fail.
+
 ### From S56's build (28 Nov; [build notes](sessions/S56-proms-instruments/build-notes.md); go-live items, none blocking now)
 
 - **The PROMs licences, before any hospital uses one for real** (Rahul, S56 answers 2: "we will have it when we go to prod"):
