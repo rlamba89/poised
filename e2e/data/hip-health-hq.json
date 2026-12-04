@@ -1,0 +1,95 @@
+{
+  "description": "Made-up HQ for J15: hip-hq.json with a second section, so a pre-filled last section leads into the PROMs.",
+  "chapters": [
+    {
+      "name": "Your hip",
+      "audience": "patient",
+      "content": {
+        "pages": [
+          {
+            "name": "p_hip",
+            "elements": [
+              {
+                "type": "radiogroup",
+                "name": "q_j15_smokes",
+                "title": "Do you smoke at all?",
+                "isRequired": true,
+                "choices": [
+                  {
+                    "value": "o_yes",
+                    "text": "Yes"
+                  },
+                  {
+                    "value": "o_no",
+                    "text": "No"
+                  }
+                ]
+              },
+              {
+                "type": "radiogroup",
+                "name": "ohs_1",
+                "title": "How would you describe the pain you usually had from your hip?",
+                "choices": [
+                  {
+                    "value": "4",
+                    "text": "None",
+                    "score": 4
+                  },
+                  {
+                    "value": "3",
+                    "text": "Very mild",
+                    "score": 3
+                  },
+                  {
+                    "value": "2",
+                    "text": "Mild",
+                    "score": 2
+                  },
+                  {
+                    "value": "1",
+                    "text": "Moderate",
+                    "score": 1
+                  },
+                  {
+                    "value": "0",
+                    "text": "Severe",
+                    "score": 0
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Your health",
+      "audience": "patient",
+      "content": {
+        "pages": [
+          {
+            "name": "p_health",
+            "elements": [
+              {
+                "type": "radiogroup",
+                "name": "q_j15_diabetes",
+                "title": "Do you have diabetes at all?",
+                "isRequired": true,
+                "choices": [
+                  {
+                    "value": "o_yes",
+                    "text": "Yes"
+                  },
+                  {
+                    "value": "o_no",
+                    "text": "No"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

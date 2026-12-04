@@ -187,13 +187,23 @@ var demoRisk = []struct{ trust, questionnaire, version, chapterBase, author stri
 var demoProcedures = []struct {
 	id, trust, hospital, name, code, specialty string
 	withHQ                                     bool
+	promsPlan                                  string // S57: the PROMs plan (internal/proms); "" for none
 }{
-	{"00000000-0000-4000-8000-000000000301", trustA, "", "Total hip replacement", "HIP-01", "Orthopaedics", true},
-	{"00000000-0000-4000-8000-000000000302", trustA, "", "Knee arthroscopy", "KNEE-02", "Orthopaedics", true},
-	{"00000000-0000-4000-8000-000000000303", trustA, "", "Laparoscopic cholecystectomy", "", "General surgery", false},
-	{"00000000-0000-4000-8000-000000000304", trustA, hospitalA1, "Cataract surgery", "EYE-01", "Ophthalmology", true},
-	{"00000000-0000-4000-8000-000000000305", trustB, "", "Total hip replacement", "HIP-01", "Orthopaedics", true},
-	{"00000000-0000-4000-8000-000000000306", trustB, "", "Inguinal hernia repair", "", "General surgery", true},
+	{"00000000-0000-4000-8000-000000000301", trustA, "", "Total hip replacement", "HIP-01", "Orthopaedics", true, jointPlan("oxfordhip")},
+	{"00000000-0000-4000-8000-000000000302", trustA, "", "Knee arthroscopy", "KNEE-02", "Orthopaedics", true, ""},
+	{"00000000-0000-4000-8000-000000000303", trustA, "", "Laparoscopic cholecystectomy", "", "General surgery", false, ""},
+	{"00000000-0000-4000-8000-000000000304", trustA, hospitalA1, "Cataract surgery", "EYE-01", "Ophthalmology", true, ""},
+	{"00000000-0000-4000-8000-000000000305", trustB, "", "Total hip replacement", "HIP-01", "Orthopaedics", true, ""},
+	{"00000000-0000-4000-8000-000000000306", trustB, "", "Inguinal hernia repair", "", "General surgery", true, ""},
+	{"00000000-0000-4000-8000-000000000307", trustA, "", "Total knee replacement", "KNEE-01", "Orthopaedics", true, jointPlan("oxfordknee")},
+}
+
+// jointPlan is §11's default PROMs plan for a hip or knee replacement (S57): EQ-5D-5L and the
+// Oxford score before the operation and 6 months after, asked with the HQ. No hospital is opted in
+// by the seed, so it makes no forms until a platform admin opts one in (J15 does).
+func jointPlan(oxford string) string {
+	return `[{"instrument":"eq5d5l","at":"baseline"},{"instrument":"` + oxford + `","at":"baseline"},` +
+		`{"instrument":"eq5d5l","at":"after_discharge","days":180,"window":28},{"instrument":"` + oxford + `","at":"after_discharge","days":180,"window":28}]`
 }
 
 func main() {
@@ -531,10 +541,14 @@ func seedProcedures(ctx context.Context, tx pgx.Tx, orgs map[string]string) erro
 			p.id, orgs[p.trust], hospital, p.name, p.code, p.specialty, hq); err != nil {
 			return fmt.Errorf("procedure %s: %w", p.name, err)
 		}
+		plan := p.promsPlan
+		if plan == "" {
+			plan = "[]"
+		}
 		if _, err := tx.Exec(ctx, `UPDATE procedures SET hospital_id = $3, name = $4, code = $5, specialty = $6,
-				default_questionnaire_id = $7, retired = false, info_content = '[]', proms_plan = '[]', updated_at = now()
+				default_questionnaire_id = $7, retired = false, info_content = '[]', proms_plan = $8, proms_with_hq = true, updated_at = now()
 			WHERE id = $1 AND org_id = $2 AND NOT EXISTS (SELECT 1 FROM procedures o WHERE o.org_id = $2 AND lower(o.name) = lower($4) AND o.id <> $1)`,
-			p.id, orgs[p.trust], hospital, p.name, p.code, p.specialty, hq); err != nil {
+			p.id, orgs[p.trust], hospital, p.name, p.code, p.specialty, hq, plan); err != nil {
 			return fmt.Errorf("procedure %s: %w", p.name, err)
 		}
 	}

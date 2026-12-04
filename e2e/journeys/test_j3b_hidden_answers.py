@@ -35,7 +35,7 @@ def test_a_hidden_follow_up_is_cleared_at_once_and_a_clinicians_correction_has_n
     patient.get_by_label("Month").fill("5")
     patient.get_by_label("Year").fill("1980")
     patient.get_by_role("button", name="Continue").click()
-    expect(patient.get_by_text("0 of 1 sections complete")).to_be_visible()
+    expect(patient.get_by_text("0 of 1 section complete")).to_be_visible()
 
     # B Yes → A Yes → C answered: the Pillows set is listed, and answered.
     breathing = patient.get_by_test_id("set-Breathing")
@@ -60,7 +60,7 @@ def test_a_hidden_follow_up_is_cleared_at_once_and_a_clinicians_correction_has_n
     expect(patient.get_by_test_id("patient-save-status")).to_have_text("Saved")
     patient.get_by_role("button", name="All sections").click()
     expect(night).to_have_count(0)  # the follow-up set is hidden…
-    expect(patient.get_by_text("1 of 1 sections complete")).to_be_visible()
+    expect(patient.get_by_text("1 of 1 section complete")).to_be_visible()
 
     # …and its answers are gone too, as a reload shows: Yes again brings A, C and the set back empty.
     patient.reload()

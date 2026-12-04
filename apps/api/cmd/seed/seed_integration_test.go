@@ -170,6 +170,21 @@ func TestSeedTwice(t *testing.T) {
 		t.Errorf("Trust A's procedures: %d trust-wide, %d A1-only, %d with a published default HQ, %d retired, %d with another trust's HQ",
 			trustWide, a1Only, withDefault, retired, ofOtherTrust)
 	}
+	// S57: Trust A's hip and knee replacements have §11's default PROMs plans: EQ-5D-5L and the
+	// Oxford score before the operation and 6 months after, asked with the HQ.
+	for name, oxford := range map[string]string{"Total hip replacement": "oxfordhip", "Total knee replacement": "oxfordknee"} {
+		var plan string
+		var withHQ bool
+		if err := c.DB.QueryRow(ctx, `SELECT p.proms_plan::text, p.proms_with_hq FROM procedures p JOIN orgs o ON o.id = p.org_id
+			WHERE o.code = 'TA' AND p.name = $1`, name).Scan(&plan, &withHQ); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := `[{"at": "baseline", "instrument": "eq5d5l"}, {"at": "baseline", "instrument": "` + oxford + `"}, ` +
+			`{"at": "after_discharge", "days": 180, "window": 28, "instrument": "eq5d5l"}, {"at": "after_discharge", "days": 180, "window": 28, "instrument": "` + oxford + `"}]`
+		if plan != want || !withHQ {
+			t.Errorf("%s's plan = %s (with the HQ %v), want %s", name, plan, withHQ, want)
+		}
+	}
 	// S40: every demo HQ has the platform's default ASA rules, after both runs.
 	var withoutRules int
 	if err := c.DB.QueryRow(ctx, `SELECT count(*) FROM questionnaire_versions
