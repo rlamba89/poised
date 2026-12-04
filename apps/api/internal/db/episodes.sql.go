@@ -467,6 +467,8 @@ const getEpisodeForm = `-- name: GetEpisodeForm :one
 
 SELECT e.id, e.status, e.archived_from, -- S29: archived from Cancelled still says cancelled
        f.submitted_at AS patient_submitted_at, f.version_id, f.id AS form_id, f.prefilled_at,
+       f.kind, f.proms, f.proms_at, f.proms_days, e.proms_with_hq,
+       hq.id AS hq_form_id, hq.version_id AS hq_version_id, hq.submitted_at AS hq_submitted_at, hqq.name AS hq_name,
        e.org_id, e.hospital_id, e.patient_id, p.account_id, -- for the checks and the audit log, never sent to the patient
        e.procedure_id, v.rules AS version_rules, -- for the evaluate service on send (S41)
        p.first_name, p.last_name, p.date_of_birth, p.sex,
@@ -476,11 +478,20 @@ FROM episodes e
 JOIN orgs o ON o.id = e.org_id
 JOIN hospitals h ON h.id = e.hospital_id
 JOIN patients p ON p.id = e.patient_id
-JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'hq'
+JOIN episode_forms hq ON hq.episode_id = e.id AND hq.kind = 'hq'
+JOIN questionnaire_versions hqv ON hqv.id = hq.version_id
+JOIN questionnaires hqq ON hqq.id = hqv.questionnaire_id
+JOIN episode_forms f ON f.episode_id = e.id
+    AND CASE WHEN $1::uuid IS NULL THEN f.kind = 'hq' ELSE f.id = $1::uuid AND f.kind = 'proms' END
 JOIN questionnaire_versions v ON v.id = f.version_id
 JOIN questionnaires q ON q.id = v.questionnaire_id
-WHERE e.id = $1
+WHERE e.id = $2
 `
+
+type GetEpisodeFormParams struct {
+	FormID uuid.NullUUID `json:"formId"`
+	ID     uuid.UUID     `json:"id"`
+}
 
 type GetEpisodeFormRow struct {
 	ID                 uuid.UUID          `json:"id"`
@@ -490,6 +501,15 @@ type GetEpisodeFormRow struct {
 	VersionID          uuid.UUID          `json:"versionId"`
 	FormID             uuid.UUID          `json:"formId"`
 	PrefilledAt        pgtype.Timestamptz `json:"prefilledAt"`
+	Kind               string             `json:"kind"`
+	Proms              *string            `json:"proms"`
+	PromsAt            *string            `json:"promsAt"`
+	PromsDays          *int32             `json:"promsDays"`
+	PromsWithHq        bool               `json:"promsWithHq"`
+	HqFormID           uuid.UUID          `json:"hqFormId"`
+	HqVersionID        uuid.UUID          `json:"hqVersionId"`
+	HqSubmittedAt      pgtype.Timestamptz `json:"hqSubmittedAt"`
+	HqName             string             `json:"hqName"`
 	OrgID              uuid.UUID          `json:"orgId"`
 	HospitalID         uuid.UUID          `json:"hospitalId"`
 	PatientID          uuid.UUID          `json:"patientId"`
@@ -509,8 +529,11 @@ type GetEpisodeFormRow struct {
 // seq: notes written at the same time, in the order written (S22)
 // An episode's HQ form as the patient fills it in: for the patient's session (the handler checks
 // the episode is theirs) or staff completing it on their behalf (it checks the hospital).
-func (q *Queries) GetEpisodeForm(ctx context.Context, id uuid.UUID) (GetEpisodeFormRow, error) {
-	row := q.db.QueryRow(ctx, getEpisodeForm, id)
+// S57: with form_id, one of its PROMs forms instead (kind 'proms', proms naming the instrument),
+// filled in through the same routes; the episode's HQ comes with it (hq_…), as a baseline is
+// pre-filled from it (PRM-02).
+func (q *Queries) GetEpisodeForm(ctx context.Context, arg GetEpisodeFormParams) (GetEpisodeFormRow, error) {
+	row := q.db.QueryRow(ctx, getEpisodeForm, arg.FormID, arg.ID)
 	var i GetEpisodeFormRow
 	err := row.Scan(
 		&i.ID,
@@ -520,6 +543,15 @@ func (q *Queries) GetEpisodeForm(ctx context.Context, id uuid.UUID) (GetEpisodeF
 		&i.VersionID,
 		&i.FormID,
 		&i.PrefilledAt,
+		&i.Kind,
+		&i.Proms,
+		&i.PromsAt,
+		&i.PromsDays,
+		&i.PromsWithHq,
+		&i.HqFormID,
+		&i.HqVersionID,
+		&i.HqSubmittedAt,
+		&i.HqName,
 		&i.OrgID,
 		&i.HospitalID,
 		&i.PatientID,
@@ -615,7 +647,7 @@ func (q *Queries) LatestUndoable(ctx context.Context, episodeID uuid.UUID) (Late
 
 const listEpisodeAnswers = `-- name: ListEpisodeAnswers :many
 SELECT a.chapter_id, a.actor, a.data, a.updated_at, a.validated_at, a.revision, u.name AS updated_by_name,
-       a.prefill, a.prefill_choice, a.prefill_choice_at, cu.name AS prefill_choice_by_name
+       a.prefill, a.prefill_choice, a.prefill_choice_at, a.started, cu.name AS prefill_choice_by_name
 FROM episode_answers a
 LEFT JOIN users u ON u.id = a.updated_by
 LEFT JOIN users cu ON cu.id = a.prefill_choice_by
@@ -633,6 +665,7 @@ type ListEpisodeAnswersRow struct {
 	Prefill             json.RawMessage    `json:"prefill"`
 	PrefillChoice       *string            `json:"prefillChoice"`
 	PrefillChoiceAt     pgtype.Timestamptz `json:"prefillChoiceAt"`
+	Started             bool               `json:"started"`
 	PrefillChoiceByName *string            `json:"prefillChoiceByName"`
 }
 
@@ -658,6 +691,7 @@ func (q *Queries) ListEpisodeAnswers(ctx context.Context, episodeFormID uuid.UUI
 			&i.Prefill,
 			&i.PrefillChoice,
 			&i.PrefillChoiceAt,
+			&i.Started,
 			&i.PrefillChoiceByName,
 		); err != nil {
 			return nil, err
@@ -1256,24 +1290,29 @@ FROM episode_forms f
 WHERE a.episode_form_id = $3 AND a.chapter_id = $4 AND a.actor = 'patient'
   AND f.id = a.episode_form_id AND f.status = 'open'
   AND a.prefill IS NOT NULL AND a.prefill <> '{}'::jsonb AND a.prefill_choice IS NULL
+  AND ($5::jsonb IS NULL OR a.data = $5::jsonb)
 `
 
 type RecordPrefillChoiceParams struct {
-	Choice    string        `json:"choice"`
-	By        uuid.NullUUID `json:"by"`
-	FormID    uuid.UUID     `json:"formId"`
-	ChapterID uuid.UUID     `json:"chapterId"`
+	Choice    string          `json:"choice"`
+	By        uuid.NullUUID   `json:"by"`
+	FormID    uuid.UUID       `json:"formId"`
+	ChapterID uuid.UUID       `json:"chapterId"`
+	Shown     json.RawMessage `json:"shown"`
 }
 
 // The opening card's button for one pre-filled Question Set (PRE-02, S25 answers 5): the first one
 // pressed is kept. by: staff on the patient's behalf, NULL for the patient. No row: the form was
-// sent, the set wasn't pre-filled, or a button was already recorded.
+// sent, the set wasn't pre-filled, or a button was already recorded. shown: the answers the card
+// showed, for a PROMs form (filled again from its HQ until a button is pressed); no row if they
+// aren't the stored ones (S57 test report 4, F1). NULL on the HQ, which is filled once.
 func (q *Queries) RecordPrefillChoice(ctx context.Context, arg RecordPrefillChoiceParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordPrefillChoice,
 		arg.Choice,
 		arg.By,
 		arg.FormID,
 		arg.ChapterID,
+		arg.Shown,
 	)
 	if err != nil {
 		return 0, err

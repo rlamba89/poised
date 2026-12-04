@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
@@ -197,6 +198,12 @@ var prefillChoices = map[string]bool{"check_each": true, "still_correct": true, 
 // them. The first button pressed is kept; pressing it again (another tab) changes nothing. Start
 // fresh also clears the set's answers (startFresh), so it's refused once another button was
 // pressed: the patient would think the answers had gone.
+//
+// On a PROMs form the body also has `shown`, the answers the card showed: an untouched one is filled
+// again as its HQ's answers change, at the same revision, so a page loaded before that is refused
+// rather than confirming (and then saving over) answers it never showed (S57 test report 4, F1). The
+// button fills it again itself first, as no page need have loaded it since the HQ's answer changed
+// (S57 verification 2, finding 1).
 func (s *server) prefillChoice(w http.ResponseWriter, r *http.Request, f form) {
 	cid, ok := pathID(w, r, "cid", chapterNotFound)
 	if !ok {
@@ -212,10 +219,22 @@ func (s *server) prefillChoice(w http.ResponseWriter, r *http.Request, f form) {
 		return
 	}
 	var in struct {
-		Choice string `json:"choice"`
+		Choice string         `json:"choice"`
+		Shown  map[string]any `json:"shown"`
 	}
-	if !readJSON(w, r, 1<<10, &in) {
+	if !readJSON(w, r, 64<<10, &in) {
 		return
+	}
+	var shown json.RawMessage // nil: not checked (the HQ, filled once)
+	if f.Proms != nil {
+		if in.Shown == nil {
+			writeError(w, http.StatusBadRequest, "Send the answers the card showed.")
+			return
+		}
+		if shown, err = json.Marshal(in.Shown); err != nil {
+			serverError(w, "marshal shown answers", err)
+			return
+		}
 	}
 	if !prefillChoices[in.Choice] {
 		writeError(w, http.StatusBadRequest, "Choose “Check each answer”, “Everything is still correct” or “Start fresh”.")
@@ -232,9 +251,29 @@ func (s *server) prefillChoice(w http.ResponseWriter, r *http.Request, f form) {
 		s.startFresh(w, r, f, cid, by)
 		return
 	}
-	n, err := s.q.RecordPrefillChoice(ctx, db.RecordPrefillChoiceParams{Choice: in.Choice, By: by, FormID: f.FormID, ChapterID: cid})
-	if err != nil {
-		serverError(w, "record choice", err)
+	var n int64
+	if ok := s.inTx(w, r, func(q *db.Queries) bool {
+		if f.Proms != nil && !f.PatientSubmittedAt.Valid {
+			// An answer being saved holds its episode's row until it's there, so a change to the HQ
+			// still being saved is waited for, and none comes between the filling and the button.
+			if _, err := q.LockEpisodeStatus(ctx, f.ID); err != nil {
+				serverError(w, "lock episode", err)
+				return false
+			}
+			set := []prefill.Chapter{{ID: cid.String(), Audience: c.Audience, Content: c.Content}}
+			if err := s.prefillProms(ctx, q, f, f.FormID, set); err != nil {
+				serverError(w, "pre-fill", err)
+				return false
+			}
+		}
+		var err error
+		n, err = q.RecordPrefillChoice(ctx, db.RecordPrefillChoiceParams{Choice: in.Choice, By: by, FormID: f.FormID, ChapterID: cid, Shown: shown})
+		if err != nil {
+			serverError(w, "record choice", err)
+			return false
+		}
+		return true // a refusal below still keeps what was filled again: Reload shows it
+	}); !ok {
 		return
 	}
 	if n == 0 {
@@ -256,14 +295,30 @@ func (s *server) prefillChoice(w http.ResponseWriter, r *http.Request, f form) {
 					writeError(w, http.StatusConflict, startedFreshMsg)
 					return
 				}
+				if shown != nil && !sameJSON(row.Data, shown) {
+					break // answered elsewhere, on answers this page doesn't show
+				}
 				w.WriteHeader(http.StatusNoContent) // already recorded: the first button stays
 				return
 			}
+		}
+		if shown != nil {
+			writeError(w, http.StatusConflict, promsCardStaleMsg)
+			return
 		}
 		writeError(w, http.StatusConflict, "Nothing in this section was filled in from earlier answers.")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// promsCardStaleMsg refuses a PROMs form's card on a page showing other answers than the stored ones.
+const promsCardStaleMsg = "The answers in this section have changed since you opened it. Reload to see the latest."
+
+// sameJSON reports whether two JSON values are the same, whatever their spacing and key order.
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 // startFresh is the card's Start fresh for one Question Set (S27 answers 1–2): its pre-filled

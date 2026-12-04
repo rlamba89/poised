@@ -230,7 +230,7 @@ func notInReview(status string) string {
 // service's to say (Go never evaluates a condition); the patient is as on the day they sent, as
 // the episode page's hqPatient. "" too when the service can't be reached (logged).
 func (s *server) unvalidatedSets(ctx context.Context, q *db.Queries, e db.GetEpisodeRow) (string, error) {
-	f, err := q.GetEpisodeForm(ctx, e.ID)
+	f, err := q.GetEpisodeForm(ctx, db.GetEpisodeFormParams{ID: e.ID})
 	if err != nil {
 		return "", err
 	}

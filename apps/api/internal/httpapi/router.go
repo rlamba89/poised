@@ -278,6 +278,8 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 		hosp(s.audited("observation.error", s.markObservationInError)))
 	// Assessments (S47; §9): any clinician at the hospital adds one (STOP-Bang), saves its answers
 	// and confirms it; the browser pre-fills and scores it (assessments.go).
+	// S57: the episode's PROMs panel (its baselines, their state and result; the plan's lines).
+	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/proms", hosp(s.audited("proms.list", s.getEpisodeProms)))
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/assessments", hosp(s.audited("assessment.list", s.listAssessments)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/assessments", hosp(s.audited("assessment.add", s.addAssessment)))
 	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/assessments/{fid}", hosp(s.audited("assessment.save", s.saveAssessment)))
@@ -318,6 +320,11 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/prefill/{cid}", hosp(s.audited("behalf.prefill", s.staffPrefillChoice)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/files/upload-url", hosp(s.audited("behalf.file_upload_url", s.behalfFileUploadURL)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/files", hosp(s.audited("behalf.file_upload", s.behalfRecordFile)))
+	// S57 (PRM-02, answers 6): a baseline PROMs form filled in for the patient, by the same handlers.
+	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/proms/{pfid}", hosp(s.audited("behalf.proms_view", s.staffPatientForm)))
+	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/proms/{pfid}/answers/{cid}", hosp(s.audited("behalf.proms_save", s.staffSavePatientForm)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/proms/{pfid}/submit", hosp(s.audited("behalf.proms_submit", s.staffSubmitPatientForm)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/proms/{pfid}/prefill/{cid}", hosp(s.audited("behalf.prefill", s.staffPrefillChoice)))
 }
 
 // patientRoutes are the patient's (S14, A-4): their link's Continue and date of birth, which
@@ -333,6 +340,11 @@ func (s *server) patientRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/p/episodes/{eid}/answers/{cid}", session(s.audited("link.save", s.savePatientForm)))
 	mux.HandleFunc("POST /api/p/episodes/{eid}/submit", session(s.audited("link.submit", s.submitPatientForm)))
 	mux.HandleFunc("POST /api/p/episodes/{eid}/prefill/{cid}", session(s.audited("link.prefill", s.patientPrefillChoice)))
+	// S57 (PRM-02): a baseline PROMs form, by the HQ's own handlers.
+	mux.HandleFunc("GET /api/p/episodes/{eid}/proms/{pfid}", session(s.audited("link.proms_view", s.patientForm)))
+	mux.HandleFunc("PUT /api/p/episodes/{eid}/proms/{pfid}/answers/{cid}", session(s.audited("link.proms_save", s.savePatientForm)))
+	mux.HandleFunc("POST /api/p/episodes/{eid}/proms/{pfid}/submit", session(s.audited("link.proms_submit", s.submitPatientForm)))
+	mux.HandleFunc("POST /api/p/episodes/{eid}/proms/{pfid}/prefill/{cid}", session(s.audited("link.prefill", s.patientPrefillChoice)))
 	// The episode's Information (S36, INF-04): its videos and leaflets, and the hospital's phone and email.
 	mux.HandleFunc("GET /api/p/episodes/{eid}/information", session(s.audited("link.information", s.patientInfo)))
 	// The episode's files (S51, FIL-02): those shared with the patient and their own uploads.

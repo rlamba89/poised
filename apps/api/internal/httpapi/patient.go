@@ -22,6 +22,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
 	"github.com/rlamba89/poised/apps/api/internal/files"
+	"github.com/rlamba89/poised/apps/api/internal/prefill"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 	"github.com/rlamba89/poised/apps/api/internal/triage"
 )
@@ -306,9 +307,22 @@ func (s *server) loadForm(w http.ResponseWriter, r *http.Request) (form, bool) {
 	if !ok {
 		return form{}, false
 	}
-	e, err := s.q.GetEpisodeForm(r.Context(), eid)
+	// S57: {pfid} names one of the episode's PROMs forms (…/proms/{pfid}), filled in by the same handlers.
+	var fid uuid.NullUUID
+	if r.PathValue("pfid") != "" {
+		id, ok := pathID(w, r, "pfid", promsFormNotFound)
+		if !ok {
+			return form{}, false
+		}
+		fid = uuid.NullUUID{UUID: id, Valid: true}
+	}
+	e, err := s.q.GetEpisodeForm(r.Context(), db.GetEpisodeFormParams{ID: eid, FormID: fid})
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, episodeNotFound)
+		msg := episodeNotFound
+		if fid.Valid {
+			msg = promsFormNotFound
+		}
+		writeError(w, http.StatusNotFound, msg)
 		return form{}, false
 	}
 	if err != nil {
@@ -327,6 +341,9 @@ func (s *server) loadForm(w http.ResponseWriter, r *http.Request) (form, bool) {
 	a.touched(e.PatientID, e.ID)
 	if !e.Open { // the trust or hospital is suspended (ORG-03): the answers are kept
 		writeError(w, http.StatusForbidden, formClosed)
+		return f, false
+	}
+	if e.Kind == "proms" && !s.promsAllowedHere(r.Context(), w, f) { // S57, PRM-08
 		return f, false
 	}
 	// Archived since it was cancelled, the patient's form still says cancelled, as their home does
@@ -380,9 +397,28 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 		serverError(w, "list chapters", err)
 		return
 	}
-	if err := s.prefillForm(ctx, f, auditOf(r), rows); err != nil {
+	if f.Kind == "proms" { // S57: from this episode's HQ (PRM-02)
+		if !f.PatientSubmittedAt.Valid {
+			target := make([]prefill.Chapter, len(rows))
+			for i, c := range rows {
+				target[i] = prefill.Chapter{ID: c.ID.String(), Audience: c.Audience, Content: c.Content}
+			}
+			if err := s.prefillProms(ctx, s.q, f, f.FormID, target); err != nil {
+				serverError(w, "pre-fill", err)
+				return
+			}
+		}
+	} else if err := s.prefillForm(ctx, f, auditOf(r), rows); err != nil {
 		serverError(w, "pre-fill", err)
 		return
+	}
+	// S57: the PROMs asked with the HQ, as its last sections (none for a PROMs form's own GET).
+	promsSets := []hqPromsForm{}
+	if f.Kind == "hq" {
+		if promsSets, err = s.hqProms(ctx, f); err != nil {
+			serverError(w, "PROMs", err)
+			return
+		}
 	}
 	saved, err := s.q.ListEpisodeAnswers(ctx, f.FormID)
 	if err != nil {
@@ -437,6 +473,7 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 		"answers":           answers,
 		"revisions":         revisions,
 		"prefill":           prefilled,
+		"proms":             promsSets,
 	})
 }
 
@@ -547,6 +584,10 @@ func (s *server) saveForm(w http.ResponseWriter, r *http.Request, f form) {
 // frozen is only what the patient's form showed (S44a, keepSent). If the service can't be reached
 // the send goes through as before, with every answer kept (S41's fail-safe).
 func (s *server) submitForm(w http.ResponseWriter, r *http.Request, f form) {
+	if f.Kind == "proms" { // S57: a PROMs form sent on its own
+		s.submitProms(w, r, f)
+		return
+	}
 	who := role.None // the patient
 	if f.enteredBy != uuid.Nil {
 		who = here(r).Role
@@ -623,9 +664,18 @@ func (s *server) submitForm(w http.ResponseWriter, r *http.Request, f form) {
 			return
 		}
 	}
+	// S57 answers 4: the PROMs asked with the HQ that were started go with it.
+	promsNotes, err := s.sendStartedProms(ctx, q, f)
+	if err != nil {
+		serverError(w, "send PROMs", err)
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		serverError(w, "commit", err)
 		return
+	}
+	for _, note := range promsNotes {
+		s.event(r, f.ID, note, f.enteredBy)
 	}
 	if message != "" {
 		s.automaticStatusMessage(r.Context(), f.ID, message)
@@ -931,7 +981,7 @@ func (s *server) staffPatientForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !f.AccountID.Valid && !f.PatientSubmittedAt.Valid && !f.PrefilledAt.Valid {
+	if f.Kind == "hq" && !f.AccountID.Valid && !f.PatientSubmittedAt.Valid && !f.PrefilledAt.Valid {
 		account, err := s.joinOnBehalf(r, f)
 		if err != nil {
 			serverError(w, "join account", err)

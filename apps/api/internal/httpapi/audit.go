@@ -60,6 +60,7 @@ var auditActions = map[string]string{
 	"observation.add":     "Recorded an observation",
 	"observation.correct": "Corrected an observation",
 	"observation.error":   "Marked an observation entered in error",
+	"proms.list":          "Opened an episode's PROMs",       // S57
 	"assessment.list":     "Opened an episode's assessments", // S47
 	"assessment.add":      "Added an assessment",
 	"assessment.save":     "Saved an assessment's answers",
@@ -88,6 +89,9 @@ var auditActions = map[string]string{
 	"behalf.prefill_start_fresh":   "Started a Question Set fresh for the patient",
 	"behalf.file_upload_url":       "Started uploading a file for the patient", // S52: the HQ's file question
 	"behalf.file_upload":           "Added a file for the patient",
+	"behalf.proms_view":            "Opened a PROMs questionnaire to fill in for the patient", // S57
+	"behalf.proms_save":            "Saved PROMs answers for the patient",
+	"behalf.proms_submit":          "Sent a PROMs questionnaire for the patient",
 	"link.open":                    "Patient opened their link", // S14: Continue
 	"link.dob":                     "Patient entered their date of birth",
 	"link.view":                    "Patient opened their questionnaire",
@@ -102,6 +106,9 @@ var auditActions = map[string]string{
 	"link.file_upload_url":         "Patient started uploading a file",
 	"link.file_upload":             "Patient added a file",
 	"link.file_download":           "Patient downloaded a file",
+	"link.proms_view":              "Patient opened a PROMs questionnaire", // S57
+	"link.proms_save":              "Patient saved PROMs answers",
+	"link.proms_submit":            "Patient sent a PROMs questionnaire",
 	"home.view":                    "Patient opened their home", // S15: a row per hospital it listed
 	"account.join":                 "Patient's record joined their sign-in account",
 	"contact.update":               "Patient changed their contact details",
