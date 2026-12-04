@@ -46,6 +46,9 @@ type Querier interface {
 	AddPatientFile(ctx context.Context, arg AddPatientFileParams) (uuid.UUID, error)
 	// Makes the user a superadmin (A-21); nothing changes if they already are.
 	AddPlatformAdmin(ctx context.Context, userID uuid.UUID) error
+	// One baseline form (S57). A line the episode already has a form for (a started one kept through
+	// a change of procedure) isn't added twice.
+	AddPromsForm(ctx context.Context, arg AddPromsFormParams) error
 	// An episode's flags from the HQ's rules (plan C6, session S43; migration 00034). The handlers have
 	// checked the episode is the caller's hospital's.
 	// A flag a rule adds on a send. No row: the same rule's flag is still standing (not cleared).
@@ -90,6 +93,8 @@ type Querier interface {
 	ClearEpisodeFlag(ctx context.Context, arg ClearEpisodeFlagParams) (int64, error)
 	// The items copied from the episode's procedure, before its new procedure's are copied.
 	ClearProcedureInfo(ctx context.Context, episodeID uuid.UUID) error
+	// The same, when the HQ's answers fill nothing any more: the set has no answers again.
+	ClearUntouchedPromsPrefill(ctx context.Context, arg ClearUntouchedPromsPrefillParams) error
 	CompleteReview(ctx context.Context, arg CompleteReviewParams) (int64, error)
 	// No row: it's already done.
 	CompleteTask(ctx context.Context, arg CompleteTaskParams) (int64, error)
@@ -171,10 +176,15 @@ type Querier interface {
 	DeleteMembership(ctx context.Context, arg DeleteMembershipParams) error
 	DeleteOptionList(ctx context.Context, arg DeleteOptionListParams) (int64, error)
 	DeleteQuestionnaire(ctx context.Context, arg DeleteQuestionnaireParams) error
+	// A change of procedure (S57 answers 2): the PROMs forms nobody has started go (their pre-filled
+	// answers with them); a started or sent one stays.
+	DeleteUnstartedPromsForms(ctx context.Context, episodeID uuid.UUID) error
 	DeleteUserOrgMemberships(ctx context.Context, arg DeleteUserOrgMembershipsParams) error
 	DraftNameExists(ctx context.Context, arg DraftNameExistsParams) (bool, error)
 	DropOldHits(ctx context.Context, arg DropOldHitsParams) error
 	EndPatientSession(ctx context.Context, arg EndPatientSessionParams) error
+	// The episode's copy of its plan, for its PROMs panel, with its hospital's name ("not at …").
+	EpisodePromsPlan(ctx context.Context, id uuid.UUID) (EpisodePromsPlanRow, error)
 	// AWS reported that a message wasn't delivered (S17). No row: it isn't an episode's message (a
 	// sign-in link), or it's already marked.
 	FailEpisodeMessage(ctx context.Context, arg FailEpisodeMessageParams) (FailEpisodeMessageRow, error)
@@ -230,7 +240,10 @@ type Querier interface {
 	// seq: notes written at the same time, in the order written (S22)
 	// An episode's HQ form as the patient fills it in: for the patient's session (the handler checks
 	// the episode is theirs) or staff completing it on their behalf (it checks the hospital).
-	GetEpisodeForm(ctx context.Context, id uuid.UUID) (GetEpisodeFormRow, error)
+	// S57: with form_id, one of its PROMs forms instead (kind 'proms', proms naming the instrument),
+	// filled in through the same routes; the episode's HQ comes with it (hq_…), as a baseline is
+	// pre-filled from it (PRM-02).
+	GetEpisodeForm(ctx context.Context, arg GetEpisodeFormParams) (GetEpisodeFormRow, error)
 	// The episode's working invite, for staff: when the newest link was sent, and whether five wrong
 	// dates of birth locked the episode (any of its live links locked: they lock together). No row:
 	// no invite has been sent.
@@ -352,6 +365,11 @@ type Querier interface {
 	// The episode's list, in order: the procedure's, then a clinician's in the order added. Retired
 	// items come too, for staff; the patient gets the active ones only.
 	ListEpisodeInfo(ctx context.Context, arg ListEpisodeInfoParams) ([]ListEpisodeInfoRow, error)
+	// The episode's PROMs forms, oldest first, each with its instrument's one Question Set, the
+	// patient's answers so far (with what was pre-filled), who sent it and its latest result: for the
+	// HQ's form (asked with it), the patient's home and the episode's PROMs panel. A licensed
+	// instrument has one Question Set; a check-in (S58) would give a row per set.
+	ListEpisodePromsForms(ctx context.Context, episodeID uuid.UUID) ([]ListEpisodePromsFormsRow, error)
 	// One trust's episodes: at every hospital when all_hospitals (a trust-wide member's "All
 	// hospitals", STF-03), else only at the hospitals listed. Optionally of one status, and of one
 	// worklist (S21, EPI-02: in_worklist, migration 00022), whose "procedure within N days" counts
@@ -528,6 +546,8 @@ type Querier interface {
 	// trust's record of them; sign-in links to a contact; the home; changing a contact.
 	// The invited record, locked while it joins an account (two first sign-ins at once make one).
 	LockPatientForAccount(ctx context.Context, id uuid.UUID) (LockPatientForAccountRow, error)
+	// Two episodes made at once publish an instrument's version once.
+	LockPromsDefinition(ctx context.Context, instrument string) error
 	// Rate limits (PAT-11): rate_limit_hits.
 	// Hits on one key are counted and added one request at a time.
 	LockRateKey(ctx context.Context, key string) error
@@ -554,6 +574,9 @@ type Querier interface {
 	// builds serving at once (an overlapping deploy, a rollback) then reuse each other's versions
 	// instead of each publishing its own on every add (S47 verification 4).
 	MatchingAssessmentVersion(ctx context.Context, arg MatchingAssessmentVersionParams) (uuid.UUID, error)
+	// The instrument's newest version, published or retired, whose one chapter is this content (see
+	// MatchingAssessmentVersion: two builds serving at once reuse each other's versions).
+	MatchingPromsVersion(ctx context.Context, arg MatchingPromsVersionParams) (uuid.UUID, error)
 	// The user's role in one membership: the whole trust (hospital_id NULL) or one hospital.
 	MembershipRole(ctx context.Context, arg MembershipRoleParams) (string, error)
 	// Staff see it on each of the records' episodes, dated at the episode's hospital.
@@ -579,8 +602,20 @@ type Querier interface {
 	// overwritten, and it runs once per set. No row: answers were saved there first. Revision 1, so a
 	// tab that loaded the set before it was pre-filled (it sends 0) gets the stale 409 (S26).
 	PrefillPatientAnswers(ctx context.Context, arg PrefillPatientAnswersParams) (int64, error)
+	// PROMs on an episode (plan C9, session S57; PRM-01, PRM-02): the plan copied from its procedure,
+	// the baseline forms, and the platform questionnaires of the licensed instruments (migration 00046:
+	// no trust or author, `proms` naming the instrument), published from Go's locked JSON as the
+	// assessments are (assessments.sql).
+	// The procedure's plan as stored, for a new episode or a change of procedure.
+	ProcedurePromsPlan(ctx context.Context, arg ProcedurePromsPlanParams) (ProcedurePromsPlanRow, error)
+	// The patient's answers to a PROMs form's one Question Set ('{}' with none), for its result.
+	PromsFormAnswers(ctx context.Context, id uuid.UUID) (json.RawMessage, error)
+	// The instrument's questionnaire, made the first time it's needed, with the name Go has now.
+	PromsQuestionnaire(ctx context.Context, arg PromsQuestionnaireParams) (uuid.UUID, error)
 	// A new published version of the assessment, with its content as one clinician Question Set.
 	PublishAssessmentVersion(ctx context.Context, arg PublishAssessmentVersionParams) (PublishAssessmentVersionRow, error)
+	// A new published version of the instrument, its content as one patient Question Set.
+	PublishPromsVersion(ctx context.Context, arg PublishPromsVersionParams) (uuid.UUID, error)
 	// Publishes the draft and retires the version published before it (LCY-01), in one statement.
 	// Returns 0 when the version is no longer a draft.
 	PublishVersion(ctx context.Context, arg PublishVersionParams) (int64, error)
@@ -593,8 +628,14 @@ type Querier interface {
 	RecordEpisodeMessage(ctx context.Context, arg RecordEpisodeMessageParams) error
 	// The opening card's button for one pre-filled Question Set (PRE-02, S25 answers 5): the first one
 	// pressed is kept. by: staff on the patient's behalf, NULL for the patient. No row: the form was
-	// sent, the set wasn't pre-filled, or a button was already recorded.
+	// sent, the set wasn't pre-filled, or a button was already recorded. shown: the answers the card
+	// showed, for a PROMs form (filled again from its HQ until a button is pressed); no row if they
+	// aren't the stored ones (S57 test report 4, F1). NULL on the HQ, which is filled once.
 	RecordPrefillChoice(ctx context.Context, arg RecordPrefillChoiceParams) (int64, error)
+	// An untouched pre-filled baseline follows its HQ's answers (Rahul, 30 Nov): filled again, at the
+	// same revision so it still isn't started. Only if the answers differ, and never once the patient (or
+	// staff for them) has saved it or answered its card.
+	RefillPromsAnswers(ctx context.Context, arg RefillPromsAnswersParams) error
 	// The claimed message didn't go (the switches off, no contact, the sends failed): the claim is
 	// dropped, so the next share tries again. (A claim is made only when the one before it was older
 	// than the window, so nothing is lost.)
@@ -692,6 +733,9 @@ type Querier interface {
 	// Ties the account to its user in the staff pool at a sign-in found by the verified email (no
 	// account holds that sub yet: the sub is looked up first).
 	SetCognitoSub(ctx context.Context, arg SetCognitoSubParams) error
+	// The episode's copy of its procedure's plan (S57 answers 2), each line marked where its hospital
+	// couldn't use it (answers 3).
+	SetEpisodePromsPlan(ctx context.Context, arg SetEpisodePromsPlanParams) error
 	// A status change, with what goes with it: the dates, the cancel reason, and for a re-open
 	// (EPI-07) the review stamp cleared, which unlocks the clinician's answers (they're saved only
 	// while the episode is Ready for review). The caller holds LockEpisodeStatus.
@@ -743,6 +787,9 @@ type Querier interface {
 	// No row: the form was already submitted.
 	// Only while the episode is HQ not complete (S20: the transition table; not once cancelled).
 	SubmitPatientHQ(ctx context.Context, arg SubmitPatientHQParams) (int64, error)
+	// Sends a PROMs form, freezing the patient's answers (SavePatientAnswers saves only while it's
+	// open). submitted_by: staff on the patient's behalf, NULL for the patient. No row: already sent.
+	SubmitPromsForm(ctx context.Context, arg SubmitPromsFormParams) (int64, error)
 	// No row: it's already superseded or entered in error.
 	SupersedeObservation(ctx context.Context, arg SupersedeObservationParams) (int64, error)
 	// Every patient request: the session's account, if the session is live (not signed out, seen
@@ -759,6 +806,8 @@ type Querier interface {
 	// Every read joins only Preopsis's items and the episode's own trust's.
 	// Of these content items, those a trust may use: Preopsis's and its own, with their status.
 	TrustContentItems(ctx context.Context, arg TrustContentItemsParams) ([]TrustContentItemsRow, error)
+	// The trust's check-ins with a published version (S56): the ones a PROMs plan may name (S57).
+	TrustPublishedCheckIns(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
 	// Closing an account (S22, EPI-09): the login goes; every trust's records and episodes stay.
 	// The trust's records of the person leave the account, which a later invite makes again (S15).
 	// Returns them, for each trust's audit log and the episodes' notes.

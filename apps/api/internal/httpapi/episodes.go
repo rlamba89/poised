@@ -16,6 +16,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/patient"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 )
 
@@ -181,6 +182,11 @@ func (s *server) createEpisode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// S57: the procedure's PROMs plan is copied too, with a form for each baseline the hospital may use.
+	if err := copyPromsPlan(ctx, q, orgID(r), hospitalID(r), id, dates.procedure); err != nil {
+		serverError(w, "copy PROMs plan", err)
+		return
+	}
 	// Its first status, in the history (EPI-03); General notes say "Episode created" below.
 	if err := recordStatus(ctx, q, id, episode.Create, "", episode.HQNotComplete, "", currentUser(r).ID, ""); err != nil {
 		serverError(w, "status history", err)
@@ -280,13 +286,14 @@ func (s *server) getEpisode(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "settings", err)
 		return
 	}
+	promsOn := proms.Allowed(v, proms.CheckIn) // S57: the PROMs panel
 	// A message held for Checked (S42) is shown as waiting only while the episode is at the status
 	// it tells the patient about (S44c): it stays held through On hold or an archive, for an Undo or
 	// an un-archive back, and Checked sends it only there.
 	e.TriageMessagePending = e.TriageMessagePending && episode.StatusMessage(episode.AutoTriage, e.Status) != ""
 	writeJSON(w, http.StatusOK, map[string]any{"episode": e, "events": events, "invite": invite, "undelivered": undelivered,
 		"moves": status.Moves, "undo": status.Undo, "unarchive": status.Unarchive, "statusHistory": status.History, "flags": flags,
-		"anaesthetistAsaGrades": grades, "observationsOn": obsOn, "assessmentsOn": asmOn, "filesOn": fileOn})
+		"anaesthetistAsaGrades": grades, "observationsOn": obsOn, "assessmentsOn": asmOn, "filesOn": fileOn, "promsOn": promsOn})
 }
 
 // episodeChange is what updateEpisode changes. A field sent as null decodes to a nil pointer;
@@ -391,6 +398,10 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		if next.procedure != was.procedure { // S36: the items copied from the old procedure give way to the new one's
+			if err := swapPromsPlan(r.Context(), q, orgID(r), hospitalID(r), e.ID, next.procedure); err != nil { // S57: and its PROMs
+				serverError(w, "swap PROMs plan", err)
+				return false
+			}
 			return s.swapProcedureInfo(w, r, q, e.ID, next.procedure)
 		}
 		return true

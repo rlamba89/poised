@@ -1,0 +1,74 @@
+{
+  "name": "Hip HQ",
+  "description": "An HQ that asks the Oxford Hip Score's first question by its key, for tests (S57: a baseline is pre-filled from the HQ).",
+  "chapters": [
+    {
+      "name": "Your hip",
+      "audience": "patient",
+      "content": {
+        "pages": [
+          {
+            "name": "p_hip",
+            "elements": [
+              {
+                "type": "boolean",
+                "name": "q_smokes",
+                "title": "Do you smoke?"
+              },
+              {
+                "type": "radiogroup",
+                "name": "ohs_1",
+                "title": "How would you describe the pain you usually had from your hip?",
+                "choices": [
+                  {
+                    "value": "4",
+                    "text": "None",
+                    "score": 4
+                  },
+                  {
+                    "value": "3",
+                    "text": "Very mild",
+                    "score": 3
+                  },
+                  {
+                    "value": "2",
+                    "text": "Mild",
+                    "score": 2
+                  },
+                  {
+                    "value": "1",
+                    "text": "Moderate",
+                    "score": 1
+                  },
+                  {
+                    "value": "0",
+                    "text": "Severe",
+                    "score": 0
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Nurse checks",
+      "audience": "clinician",
+      "content": {
+        "pages": [
+          {
+            "name": "p_checks",
+            "elements": [
+              {
+                "type": "text",
+                "name": "q_bpread",
+                "title": "Blood pressure"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -28,6 +28,7 @@ type procedureView struct {
 	DefaultQuestionnaireID   *uuid.UUID
 	DefaultQuestionnaireName *string
 	InfoContent, PromsPlan   json.RawMessage
+	PromsWithHq              bool // S57: the baseline is asked inside the HQ
 	Retired                  bool
 	DefaultVersionID         *uuid.UUID // ?hospital= only: the HQ chosen first on a new episode there
 }

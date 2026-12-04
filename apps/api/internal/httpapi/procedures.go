@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
@@ -132,7 +133,13 @@ func (s *server) hospitalHQs(ctx context.Context, org, hid uuid.UUID) ([]db.List
 // hospitalSettings are a hospital's effective settings: its own where it may override, else its
 // trust's, else Preopsis's defaults (S10).
 func (s *server) hospitalSettings(ctx context.Context, org, hid uuid.UUID) (settings.Values, error) {
-	st, err := s.q.GetHospitalAndOrgSettings(ctx, db.GetHospitalAndOrgSettingsParams{HospitalID: hid, OrgID: org})
+	return settingsIn(ctx, s.q, org, hid)
+}
+
+// settingsIn is hospitalSettings read through q: inside a transaction, on its own connection. One
+// that waits for a second connection can stop the whole API (S57 verification 2, finding 3).
+func settingsIn(ctx context.Context, q db.Querier, org, hid uuid.UUID) (settings.Values, error) {
+	st, err := q.GetHospitalAndOrgSettings(ctx, db.GetHospitalAndOrgSettingsParams{HospitalID: hid, OrgID: org})
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +174,11 @@ type procedureFields struct {
 	DefaultQuestionnaire  uuid.NullUUID
 	Info                  []uuid.UUID // the Information list (S36): content item ids, in order
 	Retired               bool
+	// The PROMs plan (S57) as stored, and how its baseline is asked: inside the HQ, or once it's sent.
+	Plan   json.RawMessage
+	WithHQ bool
+	// planSent is a plan in the request, checked (and stored in Plan) by checkProcedure.
+	planSent json.RawMessage
 }
 
 // procedureChange is a POST or PATCH body, decoded over the current fields: a field left out
@@ -180,6 +192,8 @@ type procedureChange struct {
 	DefaultQuestionnaireID json.RawMessage `json:"defaultQuestionnaireId"`
 	InfoContent            *[]string       `json:"infoContent"` // S36: content item ids, in order
 	Retired                *bool           `json:"retired"`
+	PromsPlan              json.RawMessage `json:"promsPlan"`   // S57: its lines (internal/proms)
+	PromsWithHq            *bool           `json:"promsWithHq"` // S57: the baseline inside the HQ
 }
 
 // readProcedureChange checks the caller may change the trust's procedures, reads the body over
@@ -194,7 +208,8 @@ func readProcedureChange(w http.ResponseWriter, r *http.Request, current procedu
 	for _, id := range current.Info {
 		info = append(info, id.String())
 	}
-	in := procedureChange{Name: &next.Name, Code: &next.Code, Specialty: &next.Specialty, Retired: &next.Retired, InfoContent: &info}
+	in := procedureChange{Name: &next.Name, Code: &next.Code, Specialty: &next.Specialty, Retired: &next.Retired, InfoContent: &info,
+		PromsWithHq: &next.WithHQ}
 	if !readJSON(w, r, 8<<10, &in) {
 		return current, false
 	}
@@ -207,9 +222,10 @@ func readProcedureChange(w http.ResponseWriter, r *http.Request, current procedu
 
 // apply trims and checks the decoded change and puts it into p; it returns a plain-language problem, or "".
 func (in procedureChange) apply(p *procedureFields) string {
-	if in.Name == nil || in.Code == nil || in.Specialty == nil || in.Retired == nil || in.InfoContent == nil {
+	if in.Name == nil || in.Code == nil || in.Specialty == nil || in.Retired == nil || in.InfoContent == nil || in.PromsWithHq == nil {
 		return "The request could not be read."
 	}
+	p.WithHQ, p.planSent = *in.PromsWithHq, in.PromsPlan
 	if len(*in.InfoContent) > maxProcedureInfo {
 		return fmt.Sprintf("Information: %d videos and leaflets at most.", maxProcedureInfo)
 	}
@@ -255,11 +271,14 @@ func (in procedureChange) apply(p *procedureFields) string {
 // checkProcedure answers 400 unless the hospital (if changed) is the trust's and the default HQ
 // (if changed) is one of its published questionnaires. Unchanged ones are kept as they are: a
 // retired default HQ doesn't stop the procedure being renamed or retired.
-func checkProcedure(w http.ResponseWriter, r *http.Request, q *db.Queries, current, next procedureFields) bool {
+func checkProcedure(w http.ResponseWriter, r *http.Request, q *db.Queries, current procedureFields, next *procedureFields) bool {
 	if next.HospitalID != current.HospitalID && !checkHospital(w, r, q, next.HospitalID) {
 		return false
 	}
 	if !checkProcedureInfo(w, r, q, current.Info, next.Info) {
+		return false
+	}
+	if next.planSent != nil && !checkPromsPlan(w, r, q, next) {
 		return false
 	}
 	if next.DefaultQuestionnaire == current.DefaultQuestionnaire || !next.DefaultQuestionnaire.Valid {
@@ -278,19 +297,20 @@ func checkProcedure(w http.ResponseWriter, r *http.Request, q *db.Queries, curre
 }
 
 func (s *server) createProcedure(w http.ResponseWriter, r *http.Request) {
-	in, ok := readProcedureChange(w, r, procedureFields{})
+	in, ok := readProcedureChange(w, r, procedureFields{Plan: json.RawMessage("[]"), WithHQ: true})
 	if !ok {
 		return
 	}
 	var id uuid.UUID
 	ok = s.inTx(w, r, func(q *db.Queries) bool {
-		if !checkProcedure(w, r, q, procedureFields{}, in) {
+		if !checkProcedure(w, r, q, procedureFields{}, &in) {
 			return false
 		}
 		var err error
 		id, err = q.CreateProcedure(r.Context(), db.CreateProcedureParams{
 			OrgID: orgID(r), HospitalID: in.HospitalID, Name: in.Name, Code: in.Code, Specialty: in.Specialty,
-			DefaultQuestionnaireID: in.DefaultQuestionnaire, InfoContent: infoJSON(in.Info), UpdatedBy: uuid.NullUUID{UUID: currentUser(r).ID, Valid: true},
+			DefaultQuestionnaireID: in.DefaultQuestionnaire, InfoContent: infoJSON(in.Info), PromsPlan: in.Plan, PromsWithHq: in.WithHQ,
+			UpdatedBy: uuid.NullUUID{UUID: currentUser(r).ID, Valid: true},
 		})
 		return procedureSaved(w, err)
 	})
@@ -321,18 +341,19 @@ func (s *server) updateProcedure(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		current := procedureFields{Name: row.Name, Code: row.Code, Specialty: row.Specialty, HospitalID: row.HospitalID,
-			DefaultQuestionnaire: row.DefaultQuestionnaireID, Retired: row.Retired}
+			DefaultQuestionnaire: row.DefaultQuestionnaireID, Retired: row.Retired, Plan: row.PromsPlan, WithHQ: row.PromsWithHq}
 		if err := json.Unmarshal(row.InfoContent, &current.Info); err != nil {
 			serverError(w, "procedure information", err)
 			return false
 		}
 		next, ok := readProcedureChange(w, r, current)
-		if !ok || !checkProcedure(w, r, q, current, next) {
+		if !ok || !checkProcedure(w, r, q, current, &next) {
 			return false
 		}
 		err = q.UpdateProcedure(r.Context(), db.UpdateProcedureParams{
 			ID: id, OrgID: orgID(r), HospitalID: next.HospitalID, Name: next.Name, Code: next.Code, Specialty: next.Specialty,
 			DefaultQuestionnaireID: next.DefaultQuestionnaire, InfoContent: infoJSON(next.Info), Retired: next.Retired,
+			PromsPlan: next.Plan, PromsWithHq: next.WithHQ,
 			UpdatedBy: uuid.NullUUID{UUID: currentUser(r).ID, Valid: true},
 		})
 		return procedureSaved(w, err)
@@ -365,6 +386,28 @@ func checkProcedureInfo(w http.ResponseWriter, r *http.Request, q *db.Queries, c
 			return false
 		}
 	}
+	return true
+}
+
+// checkPromsPlan answers 400 unless the plan sent has the right shape (internal/proms.ReadPlan),
+// naming any check-in only if it's one of the trust's published ones, and stores it in next.Plan.
+// A plan not sent isn't checked again: a check-in retired since doesn't stop a rename.
+func checkPromsPlan(w http.ResponseWriter, r *http.Request, q *db.Queries, next *procedureFields) bool {
+	ids, err := q.TrustPublishedCheckIns(r.Context(), orgID(r))
+	if err != nil {
+		serverError(w, "check-ins", err)
+		return false
+	}
+	checkIns := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		checkIns[id] = true
+	}
+	lines, msg := proms.ReadPlan(next.planSent, checkIns)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return false
+	}
+	next.Plan, _ = json.Marshal(lines)
 	return true
 }
 

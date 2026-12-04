@@ -31,9 +31,9 @@ func (q *Queries) CountTrustProcedures(ctx context.Context, arg CountTrustProced
 }
 
 const createProcedure = `-- name: CreateProcedure :one
-INSERT INTO procedures (org_id, hospital_id, name, code, specialty, default_questionnaire_id, info_content, updated_by)
+INSERT INTO procedures (org_id, hospital_id, name, code, specialty, default_questionnaire_id, info_content, proms_plan, proms_with_hq, updated_by)
 VALUES ($1, $2, $3, $4, $5,
-        $6, $7, $8)
+        $6, $7, $8, $9, $10)
 RETURNING id
 `
 
@@ -45,6 +45,8 @@ type CreateProcedureParams struct {
 	Specialty              string          `json:"specialty"`
 	DefaultQuestionnaireID uuid.NullUUID   `json:"defaultQuestionnaireId"`
 	InfoContent            json.RawMessage `json:"infoContent"`
+	PromsPlan              json.RawMessage `json:"promsPlan"`
+	PromsWithHq            bool            `json:"promsWithHq"`
 	UpdatedBy              uuid.NullUUID   `json:"updatedBy"`
 }
 
@@ -57,6 +59,8 @@ func (q *Queries) CreateProcedure(ctx context.Context, arg CreateProcedureParams
 		arg.Specialty,
 		arg.DefaultQuestionnaireID,
 		arg.InfoContent,
+		arg.PromsPlan,
+		arg.PromsWithHq,
 		arg.UpdatedBy,
 	)
 	var id uuid.UUID
@@ -89,7 +93,7 @@ func (q *Queries) GetHospitalAndOrgSettings(ctx context.Context, arg GetHospital
 }
 
 const getProcedure = `-- name: GetProcedure :one
-SELECT id, name, code, specialty, hospital_id, default_questionnaire_id, info_content, retired
+SELECT id, name, code, specialty, hospital_id, default_questionnaire_id, info_content, proms_plan, proms_with_hq, retired
 FROM procedures WHERE id = $1 AND org_id = $2
 FOR UPDATE
 `
@@ -107,6 +111,8 @@ type GetProcedureRow struct {
 	HospitalID             uuid.NullUUID   `json:"hospitalId"`
 	DefaultQuestionnaireID uuid.NullUUID   `json:"defaultQuestionnaireId"`
 	InfoContent            json.RawMessage `json:"infoContent"`
+	PromsPlan              json.RawMessage `json:"promsPlan"`
+	PromsWithHq            bool            `json:"promsWithHq"`
 	Retired                bool            `json:"retired"`
 }
 
@@ -122,6 +128,8 @@ func (q *Queries) GetProcedure(ctx context.Context, arg GetProcedureParams) (Get
 		&i.HospitalID,
 		&i.DefaultQuestionnaireID,
 		&i.InfoContent,
+		&i.PromsPlan,
+		&i.PromsWithHq,
 		&i.Retired,
 	)
 	return i, err
@@ -131,7 +139,7 @@ const listProcedures = `-- name: ListProcedures :many
 
 SELECT p.id, p.name, p.code, p.specialty, p.hospital_id, h.name AS hospital_name,
        p.default_questionnaire_id, q.name AS default_questionnaire_name,
-       p.info_content, p.proms_plan, p.retired, p.updated_at,
+       p.info_content, p.proms_plan, p.proms_with_hq, p.retired, p.updated_at,
        -- The Information list's items (S36), in order: each one's kind, title and status, so the page
        -- can name a retired one. Only Preopsis's and this trust's items are ever found.
        (SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'kind', c.kind, 'title', c.title, 'status', c.status) ORDER BY x.ord), '[]'::jsonb)
@@ -162,6 +170,7 @@ type ListProceduresRow struct {
 	DefaultQuestionnaireName *string         `json:"defaultQuestionnaireName"`
 	InfoContent              json.RawMessage `json:"infoContent"`
 	PromsPlan                json.RawMessage `json:"promsPlan"`
+	PromsWithHq              bool            `json:"promsWithHq"`
 	Retired                  bool            `json:"retired"`
 	UpdatedAt                time.Time       `json:"updatedAt"`
 	InfoItems                json.RawMessage `json:"infoItems"`
@@ -192,6 +201,7 @@ func (q *Queries) ListProcedures(ctx context.Context, arg ListProceduresParams) 
 			&i.DefaultQuestionnaireName,
 			&i.InfoContent,
 			&i.PromsPlan,
+			&i.PromsWithHq,
 			&i.Retired,
 			&i.UpdatedAt,
 			&i.InfoItems,
@@ -278,12 +288,40 @@ func (q *Queries) OfferedProcedureName(ctx context.Context, arg OfferedProcedure
 	return name, err
 }
 
+const trustPublishedCheckIns = `-- name: TrustPublishedCheckIns :many
+SELECT DISTINCT q.id FROM questionnaires q
+JOIN questionnaire_versions v ON v.questionnaire_id = q.id AND v.status = 'published'
+WHERE q.org_id = $1::uuid AND q.checkin
+`
+
+// The trust's check-ins with a published version (S56): the ones a PROMs plan may name (S57).
+func (q *Queries) TrustPublishedCheckIns(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, trustPublishedCheckIns, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateProcedure = `-- name: UpdateProcedure :exec
 UPDATE procedures
 SET hospital_id = $1, name = $2, code = $3, specialty = $4,
     default_questionnaire_id = $5, info_content = $6, retired = $7,
-    updated_by = $8, updated_at = now()
-WHERE id = $9 AND org_id = $10
+    proms_plan = $8, proms_with_hq = $9,
+    updated_by = $10, updated_at = now()
+WHERE id = $11 AND org_id = $12
 `
 
 type UpdateProcedureParams struct {
@@ -294,6 +332,8 @@ type UpdateProcedureParams struct {
 	DefaultQuestionnaireID uuid.NullUUID   `json:"defaultQuestionnaireId"`
 	InfoContent            json.RawMessage `json:"infoContent"`
 	Retired                bool            `json:"retired"`
+	PromsPlan              json.RawMessage `json:"promsPlan"`
+	PromsWithHq            bool            `json:"promsWithHq"`
 	UpdatedBy              uuid.NullUUID   `json:"updatedBy"`
 	ID                     uuid.UUID       `json:"id"`
 	OrgID                  uuid.UUID       `json:"orgId"`
@@ -308,6 +348,8 @@ func (q *Queries) UpdateProcedure(ctx context.Context, arg UpdateProcedureParams
 		arg.DefaultQuestionnaireID,
 		arg.InfoContent,
 		arg.Retired,
+		arg.PromsPlan,
+		arg.PromsWithHq,
 		arg.UpdatedBy,
 		arg.ID,
 		arg.OrgID,

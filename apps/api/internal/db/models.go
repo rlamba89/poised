@@ -137,6 +137,8 @@ type Episode struct {
 	AnaesthetistAsaRequiredBy *string            `json:"anaesthetistAsaRequiredBy"`
 	RuleSuggestions           json.RawMessage    `json:"ruleSuggestions"`
 	FileMessageAt             pgtype.Timestamptz `json:"fileMessageAt"`
+	PromsPlan                 json.RawMessage    `json:"promsPlan"`
+	PromsWithHq               bool               `json:"promsWithHq"`
 }
 
 type EpisodeAnswer struct {
@@ -192,6 +194,9 @@ type EpisodeForm struct {
 	CreatedAt   time.Time          `json:"createdAt"`
 	PrefilledAt pgtype.Timestamptz `json:"prefilledAt"`
 	Assessment  *string            `json:"assessment"`
+	Proms       *string            `json:"proms"`
+	PromsAt     *string            `json:"promsAt"`
+	PromsDays   *int32             `json:"promsDays"`
 }
 
 type EpisodeInfoItem struct {
@@ -411,6 +416,7 @@ type Procedure struct {
 	UpdatedBy              uuid.NullUUID   `json:"updatedBy"`
 	CreatedAt              time.Time       `json:"createdAt"`
 	UpdatedAt              time.Time       `json:"updatedAt"`
+	PromsWithHq            bool            `json:"promsWithHq"`
 }
 
 type QaJobsClock struct {

@@ -140,9 +140,10 @@ func TestEpisodeFormsMigration(t *testing.T) {
 	}
 	t.Run("an assessment and PROMs can join the HQ (C7, C9)", func(t *testing.T) {
 		// An assessment names which it is (S47, migration 00038).
-		if _, err := m.DB.Exec(t.Context(), `INSERT INTO episode_forms (episode_id, version_id, kind, assessment)
-			VALUES ($1, '00000000-0000-0000-0000-00000000000e', 'assessment', 'stopbang'),
-			       ($1, '00000000-0000-0000-0000-00000000000e', 'proms', NULL)`, ep); err != nil {
+		// A PROMs form names its plan line (S57, migration 00047): the instrument and time point.
+		if _, err := m.DB.Exec(t.Context(), `INSERT INTO episode_forms (episode_id, version_id, kind, assessment, proms, proms_at)
+			VALUES ($1, '00000000-0000-0000-0000-00000000000e', 'assessment', 'stopbang', NULL, NULL),
+			       ($1, '00000000-0000-0000-0000-00000000000e', 'proms', NULL, 'eq5d5l', 'baseline')`, ep); err != nil {
 			t.Error(err)
 		}
 	})
