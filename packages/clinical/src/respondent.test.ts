@@ -3,7 +3,7 @@ import type { ChapterJson } from "./doc";
 import { Model } from "survey-core";
 import { modelFor } from "./testcases";
 import { registerClinicalProperties } from "./properties";
-import { ageFrom, dateIn, describeAnswer, isSetComplete, isSetReadyToSend, patientVariables, sameAnswer, shownSets, shownToPatient, loadForPatient, clearedAnswers, type Answers } from "./respondent";
+import { ageFrom, dateIn, describeAnswer, hasUnsavedChange, isSetComplete, isSetReadyToSend, patientVariables, sameAnswer, shownSets, shownToPatient, loadForPatient, clearedAnswers, type Answers } from "./respondent";
 
 const smoking: ChapterJson = {
   pages: [{ name: "p_1", elements: [{ type: "radiogroup", name: "q_smoke", isRequired: true, choices: [{ value: "o_y", text: "Yes" }, { value: "o_n", text: "No" }] }] }],
@@ -52,6 +52,11 @@ describe("respondent", () => {
     expect(isSetReadyToSend(smoking, saved, { q_smoke: "o_y" }, pat)).toBe(false); // a change that didn't save
     expect(isSetReadyToSend(smoking, {}, { q_smoke: "o_n" }, pat)).toBe(false); // complete on screen only
     expect(isSetReadyToSend(smoking, undefined, undefined, pat)).toBe(false); // nothing saved yet
+    expect(hasUnsavedChange(saved, undefined)).toBe(false);
+    expect(hasUnsavedChange(saved, { ...saved })).toBe(false);
+    expect(hasUnsavedChange(saved, { q_smoke: "o_y" })).toBe(true);
+    expect(hasUnsavedChange(undefined, {})).toBe(false); // opened, nothing answered
+    expect(hasUnsavedChange(undefined, { q_smoke: "o_y" })).toBe(true); // a first answer not saved
   });
 
   it("shows a Question Set only when its condition is met by earlier sets", () => {

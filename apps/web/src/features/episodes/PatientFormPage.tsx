@@ -5,11 +5,13 @@
 import { Stack } from "@mantine/core";
 import PatientHQ from "@/features/patient/PatientHQ";
 
-export function PatientFormPage({ base, episodeId }: { base: string; episodeId: string }) {
+export function PatientFormPage({ base, episodeId, promsForm }: { base: string; episodeId: string; promsForm?: string }) {
   const back = `${base}/episodes/${episodeId}`;
+  // S57: one of its PROMs forms (…/patient-form/proms/<form>), or the HQ with any asked with it.
+  const path = promsForm ? `${back}/patient-form/proms/${promsForm}` : `${back}/patient-form`;
   return (
     <Stack maw={960} mx="auto">
-      <PatientHQ path={`${back}/patient-form`} onBehalf={{ back }} />
+      <PatientHQ path={path} onBehalf={{ back }} promsForm={!!promsForm} />
     </Stack>
   );
 }

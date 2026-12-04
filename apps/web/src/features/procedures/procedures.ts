@@ -1,6 +1,7 @@
 // The trust's procedure list (plan C3, S19; PRC-01) as the Go API returns it
 // (apps/api/internal/httpapi/procedures.go), and the rules that don't need React, unit-tested in
 // procedures.test.ts. Go decides which procedures are offered where and which HQ each one picks.
+import type { PlanLine } from "@poised/clinical";
 import type { ProcedureInfoItem } from "@/features/information/info";
 
 /** GET /api/o/{trust}/procedures: the list for managing it, retired ones included. */
@@ -17,6 +18,9 @@ export type Procedure = {
   /** The patient's Information (S36, INF-04): content library item ids, in order, and those items. */
   infoContent: string[];
   infoItems: ProcedureInfoItem[];
+  /** The PROMs plan (S57, PRM-01) and whether its baseline is asked inside the HQ (answers 4). */
+  promsPlan: PlanLine[];
+  promsWithHq: boolean;
 };
 
 /**

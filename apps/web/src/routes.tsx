@@ -30,6 +30,12 @@ export const routes: RouteObject[] = [
         path: "/home/episodes/:eid",
         lazy: async () => ({ Component: (await import("@/pages/PatientEpisode")).PatientEpisode }),
       },
+      {
+        // A baseline PROMs form on its own (S57): asked separately, or not started before the HQ was sent.
+        id: "patient-proms",
+        path: "/home/episodes/:eid/proms/:pfid",
+        lazy: async () => ({ Component: (await import("@/pages/PatientEpisode")).PatientProms }),
+      },
       // A returning patient (S15): a sign-in link by mobile or email, then their home, every
       // trust's questionnaires; and the link that confirms a new mobile or email.
       { id: "patient-home", path: "/home", lazy: async () => ({ Component: (await import("@/pages/PatientHomePage")).PatientHomePage }) },
@@ -160,6 +166,12 @@ export const routes: RouteObject[] = [
             id: "patient-form",
             path: `${h}/episodes/:eid/patient-form`,
             lazy: async () => ({ Component: (await import("@/pages/hospital/PatientForm")).PatientForm }),
+          },
+          {
+            // Staff filling in one of the patient's PROMs forms for them (S57 answers 6).
+            id: "patient-form-proms",
+            path: `${h}/episodes/:eid/patient-form/proms/:pfid`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/PatientForm")).PatientPromsForm }),
           },
           {
             id: "validate",

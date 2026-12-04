@@ -31,6 +31,14 @@
 // the hospital ("…from your questionnaire at Hospital B1 on 3 Mar 2026…") and adds Start fresh,
 // which, once confirmed, has Go clear the set's pre-filled answers; the HQ then loads again, with
 // the set empty. It's offered only until a button is pressed, and Go refuses it once the set changed.
+//
+// PROMs (S57, PRM-02): asked with the HQ (S57 answers 4, the default), the HQ's GET sends its open
+// PROMs forms (`proms`), shown as its last sections under "A few more questions", optional (answers
+// 5): they don't count towards the sections complete, and Send doesn't wait for them; Go sends each
+// one started with the HQ. Each saves on its own form's routes (`${path}/proms/<form>/…`). Opening one
+// not started loads the HQ again first, so Go can pre-fill it from the HQ's answers just given. A
+// PROMs form on its own (asked separately, or not started before the HQ was sent) is this same
+// component on its own path (`promsForm`), e.g. /p/episodes/<id>/proms/<form>.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Anchor, Box, Button, Card, Center, Container, Group, Loader, Modal, Stack, Text, Title } from "@mantine/core";
 import { Link, useNavigate } from "react-router";
@@ -43,7 +51,7 @@ import "@/features/information/InformationQuestion"; // draws Information, clean
 import "@/features/fileQuestion/FileQuestion"; // draws the file question: uploads into the episode's files (S52)
 import "survey-core/survey-core.css";
 import {
-  answerSaver, clearedAnswers, estimatedMinutes, loadForPatient, hqSets, estimateText, isSetReadyToSend, modelFor, registerClinicalProperties, sameAnswer, type Answers, type AnswerSaver, type Earlier,
+  answerSaver, clearedAnswers, withTypedNumbers, estimatedMinutes, loadForPatient, hasUnsavedChange, hqSets, estimateText, isSetReadyToSend, modelFor, registerClinicalProperties, sameAnswer, type Answers, type AnswerSaver, type Earlier,
   type ChapterJson, type SamplePatient,
 } from "@poised/clinical";
 import { ApiError, api } from "@/lib/api";
@@ -56,12 +64,14 @@ import { formatDay } from "@/lib/format";
 import { postUpload, uploadBody } from "@/features/episodes/files";
 import { setFileHandler, type FileRules, type FileUploads } from "@/features/fileQuestion/handlers";
 import {
-  awaitsCheck, cardText, errorBannerShown, firstUnfilled, focusQuestion, offersStartFresh, showPrefillMarkers, shownPrefilled, type PrefillChoice, type SetPrefill,
+  awaitsCheck, cardText, errorBannerShown, firstUnfilled, focusQuestion, offersStartFresh, setStarted, showPrefillMarkers, shownPrefilled, type PrefillChoice, type SetPrefill,
 } from "./prefill";
 
 registerClinicalProperties();
 
 type QuestionSet = { id: string; name: string; description: string; icon: string; content: ChapterJson };
+/** A PROMs form asked with the HQ (S57): one Question Set, saved and sent on its own form's routes. */
+type HQProms = { formId: string; instrument: string; name: string; chapter: QuestionSet; answers: Answers; revision: number; prefill: SetPrefill | null };
 /**
  * Who the HQ is for: the first name for "Hello Sam", and the survey's {patientName}, {patientAge}
  * and {patientSex}, worked out by the server. Never the date of birth (S14 answers 1).
@@ -83,6 +93,8 @@ type HQ = {
   prefill?: Record<string, SetPrefill>;
   /** The file question's rules (S52): Go's types and limit, and whether the hospital takes files. */
   files?: FileRules;
+  /** The PROMs asked with the HQ (S57), as its last sections; none on a PROMs form's own GET. */
+  proms?: HQProms[];
 };
 
 const SAVE_DELAY_MS = 600;
@@ -95,12 +107,15 @@ type Props = {
   path: string;
   /** Staff filling it in for the patient (PAT-09): where to go back to, the episode's page. */
   onBehalf?: { back: string };
+  /** A PROMs form on its own (S57): its words differ a little, and its number boxes say what's wrong at once. */
+  promsForm?: boolean;
 };
 
-export default function PatientHQ({ path, onBehalf }: Props) {
+export default function PatientHQ({ path, onBehalf, promsForm }: Props) {
   const [hq, setHq] = useState<HQ | null>(null);
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null); // a PROMs section being loaded again before it opens
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   // The 409's message: the answers changed on another device (or were sent), so nothing more is
@@ -152,7 +167,15 @@ export default function PatientHQ({ path, onBehalf }: Props) {
     setReloading(true);
     return api<HQ>(path)
       .catch(endedBy())
-      .then((h) => {
+      .then((loaded) => {
+        // S57: a PROMs section's number boxes keep what was typed (withTypedNumbers): its limits are
+        // a check, so an out-of-range number is never stored as the last one SurveyJS took.
+        const typed = (c: QuestionSet): QuestionSet => ({ ...c, content: withTypedNumbers(c.content) });
+        const h: HQ = {
+          ...loaded,
+          chapters: promsForm ? loaded.chapters.map(typed) : loaded.chapters,
+          proms: loaded.proms?.map((p) => ({ ...p, chapter: typed(p.chapter) })),
+        };
         savers.current = new Map();
         lastSaved.current = h.answers;
         setDrafts({});
@@ -169,7 +192,7 @@ export default function PatientHQ({ path, onBehalf }: Props) {
         return false;
       })
       .finally(() => setReloading(false));
-  }, [path, endedBy]);
+  }, [path, endedBy, promsForm]);
   useEffect(() => {
     load();
   }, [load]);
@@ -246,32 +269,43 @@ export default function PatientHQ({ path, onBehalf }: Props) {
     );
   }
 
+  // The PROMs asked with the HQ (S57), by their Question Set's id, and where each one's routes are.
+  const promsSets = hq.submitted ? [] : (hq.proms ?? []);
+  const promsOf = (id: string) => promsSets.find((p) => p.chapter.id === id);
+  const formPath = (id: string) => {
+    const p = promsOf(id);
+    return p ? `${path}/proms/${p.formId}` : path;
+  };
   const saverFor = (id: string) => {
     let saver = savers.current.get(id);
     if (!saver) {
+      const p = promsOf(id);
       saver = answerSaver<Answers>(
-        hq.revisions[id] ?? 0,
+        p ? p.revision : (hq.revisions[id] ?? 0),
         (data, revision, cleared) =>
-          api<{ revision: number }>(`${path}/answers/${id}`, { method: "PUT", body: JSON.stringify({ data, revision, ...(cleared ? { cleared } : {}) }) })
-            .catch(endedBy({ unsavedSet: hq.chapters.find((c) => c.id === id)?.name ?? "a section" })),
-        hq.answers[id] ?? {},
+          api<{ revision: number }>(`${formPath(id)}/answers/${id}`, { method: "PUT", body: JSON.stringify({ data, revision, ...(cleared ? { cleared } : {}) }) })
+            .catch(endedBy({ unsavedSet: p?.name ?? hq.chapters.find((c) => c.id === id)?.name ?? "a section" })),
+        p ? p.answers : (hq.answers[id] ?? {}),
       );
       savers.current.set(id, saver);
     }
     return saver;
   };
-  // What the server has for each set.
+  // What the server has for each set (the PROMs' too).
   const savedNow = () => {
     const out: Record<string, Answers> = { ...hq.answers };
+    for (const p of promsSets) out[p.chapter.id] = p.answers;
     for (const [id, saver] of savers.current) out[id] = saver.confirmed ?? {};
     return out;
   };
+  const hqOnly = (all: Record<string, Answers>) => Object.fromEntries(Object.entries(all).filter(([id]) => !promsOf(id)));
   const saved = savedNow();
   // After a set's save (S44c): other sets' answers the change hid are cleared, on screen and saved,
   // e.g. "Do you snore?" back to No clears the snoring follow-up set's answers.
   const clearHidden = (changed: string) => {
     const now = savedNow();
-    const clears = clearedAnswers(hq.chapters, lastSaved.current, now, vars, changed);
+    if (promsOf(changed)) return; // a PROMs set hides nothing in the HQ
+    const clears = clearedAnswers(hq.chapters, hqOnly(lastSaved.current), hqOnly(now), vars, changed);
     lastSaved.current = { ...now, ...clears };
     for (const [id, answers] of Object.entries(clears)) {
       setDraft(id, answers);
@@ -286,12 +320,14 @@ export default function PatientHQ({ path, onBehalf }: Props) {
 
   // The sets shown, and the earlier sets' answers each gets (S38), from what the server has; worked
   // out again only when that changes.
-  const earlierKey = JSON.stringify([saved, vars, hq.chapters.map((c) => c.id)]);
-  if (earlierCache.current?.key !== earlierKey) earlierCache.current = { key: earlierKey, value: hqSets(hq.chapters, saved, "patient", vars) };
+  const hqSaved = hqOnly(saved);
+  const earlierKey = JSON.stringify([hqSaved, vars, hq.chapters.map((c) => c.id)]);
+  if (earlierCache.current?.key !== earlierKey) earlierCache.current = { key: earlierKey, value: hqSets(hq.chapters, hqSaved, "patient", vars) };
   const { shown: sets, earlier } = earlierCache.current.value;
-  const open = sets.find((s) => s.id === openId);
+  const extra = promsSets.map((p) => p.chapter);
+  const open = sets.find((s) => s.id === openId) ?? extra.find((s) => s.id === openId);
   const prefillOf = (id: string): SetPrefill | undefined => {
-    const p = hq.prefill?.[id];
+    const p = promsOf(id)?.prefill ?? hq.prefill?.[id];
     return p && choices[id] ? { ...p, choice: choices[id] } : p;
   };
   // Building a survey per set is not free, so only while the list is showing. A pre-filled set
@@ -301,11 +337,42 @@ export default function PatientHQ({ path, onBehalf }: Props) {
   const done = new Set(
     listing ? sets.filter((s) => !toCheck.has(s.id) && isSetReadyToSend(s.content, saved[s.id], drafts[s.id], vars, earlier.get(s.id))).map((s) => s.id) : [],
   );
+  // The PROMs sections' badges (S57), apart: they're optional, so never in "x of y complete".
+  const promsToCheck = new Set(listing ? extra.filter((s) => awaitsCheck(s.content, drafts[s.id] ?? saved[s.id], prefillOf(s.id), vars, undefined)).map((s) => s.id) : []);
+  const promsDone = new Set(
+    listing ? extra.filter((s) => !promsToCheck.has(s.id) && isSetReadyToSend(s.content, saved[s.id], drafts[s.id], vars, undefined)).map((s) => s.id) : [],
+  );
+  // Those the HQ's Send sends too: started by Go's rule, with what the server has (a pre-filled one
+  // nobody has touched stays to be filled in: verification 1, finding 1).
+  const promsIsStarted = (p: HQProms) => setStarted(savers.current.get(p.chapter.id)?.revision ?? p.revision, prefillOf(p.chapter.id));
+  const promsStarted = promsSets.filter(promsIsStarted);
+  // A change whose save failed holds Send back, as in the HQ's own sets: sending would freeze the
+  // answer it replaced (test report 3, F1).
+  const unsaved = (id: string) => hasUnsavedChange(saved[id], drafts[id]);
+  const promsUnsaved = promsSets.filter((p) => unsaved(p.chapter.id));
+  // Opening a PROMs section nobody has started loads the HQ again first: Go pre-fills it (again)
+  // from the HQ's answers saved so far. Not while any section has a change that isn't saved: loading
+  // would lose it (verification 1, note 5).
+  // Nothing else is opened meanwhile: the load would reset it (S57 verification 2, note 5).
+  const openSet = async (id: string) => {
+    const p = promsOf(id);
+    if (p && !promsIsStarted(p) && !Object.keys(drafts).some(unsaved)) {
+      setOpening(id);
+      const loaded = await load();
+      setOpening(null);
+      if (!loaded) return;
+    }
+    setOpenId(id);
+  };
   // The card's button: Go records it, then the set goes on. Start fresh (S27) also has Go clear the
   // set, so the HQ loads again and the set opens empty (its saver then starts from the new revision).
+  // A PROMs form's button also says which answers its card showed: Go refuses it if the form was
+  // filled again from the HQ since this page loaded, and the page asks for a Reload (test report 4, F1).
   const choose = async (id: string, choice: PrefillChoice) => {
+    const isProms = promsForm || !!promsOf(id);
     try {
-      await api(`${path}/prefill/${id}`, { method: "POST", body: JSON.stringify({ choice }) }).catch(endedBy());
+      const body = JSON.stringify(isProms ? { choice, shown: saved[id] ?? {} } : { choice });
+      await api(`${formPath(id)}/prefill/${id}`, { method: "POST", body }).catch(endedBy());
       if (choice !== "start_fresh") {
         setChoices((c) => ({ ...c, [id]: choice }));
         return true;
@@ -314,13 +381,20 @@ export default function PatientHQ({ path, onBehalf }: Props) {
       setFreshUnloaded(true); // the set was cleared: say so, rather than leave its card up (S27 verification 3)
       return false;
     } catch (e) {
-      setError((e as Error).message);
+      if (isProms && e instanceof ApiError && e.status === 409) setConflict(e.message);
+      else setError((e as Error).message);
       return false;
     }
   };
 
-  // "Everything is still correct" with nothing left to answer: the next set shown, or the list.
-  const openNext = (id: string) => setOpenId(sets[sets.findIndex((s) => s.id === id) + 1]?.id ?? null);
+  // "Everything is still correct" with nothing left to answer: the next set shown, or the list. Through
+  // openSet, so a baseline nobody started follows the HQ's answers here too (S57 verification 2, finding 1).
+  const openNext = async (id: string) => {
+    const all = [...sets, ...extra];
+    const next = all[all.findIndex((s) => s.id === id) + 1];
+    if (next) await openSet(next.id);
+    else setOpenId(null);
+  };
 
   const send = async () => {
     setSending(true);
@@ -339,7 +413,7 @@ export default function PatientHQ({ path, onBehalf }: Props) {
     <>
         {onBehalf && !hq.submitted && (
           <Alert color="blue" mb="md" data-testid="on-behalf-banner">
-            You&apos;re filling in {hq.patient.name}&apos;s health questionnaire for them. The answers are saved as theirs, marked as entered by you.
+            You&apos;re filling in {hq.patient.name}&apos;s {promsForm ? hq.questionnaireName : "health questionnaire"} for them. The answers are saved as theirs, marked as entered by you.
           </Alert>
         )}
         {/* The cleared card already says the page couldn't load: no network banner over it (S29, S30). */}
@@ -370,7 +444,7 @@ export default function PatientHQ({ path, onBehalf }: Props) {
             <Title order={3} mt="sm">Thank you, {hq.patient.firstName}</Title>
             <Text mt="xs">
               {/* S44a: one neutral wording for every send (the HQ's rules may move it on, so no review is promised). */}
-              Your answers have been sent to the hospital.{hq.archived ? "" : " We'll contact you about what happens next."}
+              Your answers have been sent to the hospital.{hq.archived || promsForm ? "" : " We'll contact you about what happens next."}
             </Text>
           </Card>
         ) : open ? (
@@ -382,6 +456,7 @@ export default function PatientHQ({ path, onBehalf }: Props) {
             vars={vars}
             earlier={earlier.get(open.id)}
             prefill={prefillOf(open.id)}
+            proms={promsForm || !!promsOf(open.id)}
             whose={onBehalf ? hq.patient.firstName : undefined}
             uploads={uploads}
             onChoose={(choice) => choose(open.id, choice)}
@@ -423,7 +498,7 @@ export default function PatientHQ({ path, onBehalf }: Props) {
                       ) : (
                         started && <WholeBadge color="orange" variant="light">In progress</WholeBadge>
                       )}
-                      <Button variant={done.has(s.id) ? "default" : "filled"} style={{ flexShrink: 0 }} onClick={() => setOpenId(s.id)}>
+                      <Button variant={done.has(s.id) ? "default" : "filled"} style={{ flexShrink: 0 }} loading={opening === s.id} disabled={!!opening} onClick={() => openSet(s.id)}>
                         {done.has(s.id) ? "Review" : toCheck.has(s.id) ? "Check" : started ? "Continue" : "Start"}
                       </Button>
                     </Group>
@@ -431,9 +506,53 @@ export default function PatientHQ({ path, onBehalf }: Props) {
                 </Card>
               );
             })}
+            {extra.length > 0 && (
+              <Stack gap="sm" data-testid="hq-proms">
+                <div>
+                  <Title order={4}>A few more questions</Title>
+                  <Text size="sm" c="dimmed">
+                    {onBehalf
+                      ? "About how the patient is before their operation. Optional: the HQ can be sent without them. Each one started is sent with it."
+                      : "About how you are before your operation, so the hospital can see how it helps you. They're optional. Any you start are sent with your answers."}
+                  </Text>
+                </div>
+                {extra.map((s) => {
+                  const started = Object.keys(drafts[s.id] ?? saved[s.id] ?? {}).length > 0;
+                  return (
+                    <Card key={s.id} withBorder data-testid={`set-${s.name}`}>
+                      <Group justify="space-between" wrap="wrap" gap="sm">
+                        <div style={{ flex: "1 1 12rem", minWidth: 0 }}>
+                          <Text fw={700}>{promsOf(s.id)?.name ?? s.name}</Text>
+                          {minutes(s.content) && <Text size="sm" c="dimmed" data-testid="set-estimate">{minutes(s.content)}</Text>}
+                        </div>
+                        <Group gap="sm" wrap="nowrap" ml="auto" style={{ flexShrink: 0 }}>
+                          {promsDone.has(s.id) ? (
+                            <WholeBadge color="green" variant="light">Complete</WholeBadge>
+                          ) : promsToCheck.has(s.id) ? (
+                            <WholeBadge color="brand" variant="light">Please check</WholeBadge>
+                          ) : started ? (
+                            <WholeBadge color="orange" variant="light">In progress</WholeBadge>
+                          ) : (
+                            <WholeBadge color="gray" variant="light">Optional</WholeBadge>
+                          )}
+                          <Button variant={promsDone.has(s.id) ? "default" : "light"} style={{ flexShrink: 0 }} loading={opening === s.id} disabled={!!opening} onClick={() => openSet(s.id)}>
+                            {promsDone.has(s.id) ? "Review" : promsToCheck.has(s.id) ? "Check" : started ? "Continue" : "Start"}
+                          </Button>
+                        </Group>
+                      </Group>
+                    </Card>
+                  );
+                })}
+              </Stack>
+            )}
+            {promsUnsaved.length > 0 && (
+              <Text size="sm" c="red" ta="right" data-testid="proms-unsaved">
+                {promsUnsaved.map((p) => p.name).join(" and ")} {promsUnsaved.length === 1 ? "has a change" : "have changes"} that {promsUnsaved.length === 1 ? "hasn't" : "haven't"} been saved. Open {promsUnsaved.length === 1 ? "it" : "them"} to try again before you send.
+              </Text>
+            )}
             <Group justify="flex-end">
-              <Text size="sm" c="dimmed">{done.size} of {sets.length} sections complete</Text>
-              <Button size="md" disabled={done.size < sets.length} onClick={() => setConfirming(true)}>
+              <Text size="sm" c="dimmed">{done.size} of {sets.length} {sets.length === 1 ? "section" : "sections"} complete</Text>
+              <Button size="md" disabled={done.size < sets.length || promsUnsaved.length > 0} onClick={() => setConfirming(true)}>
                 {onBehalf ? "Send the answers" : "Send my answers"}
               </Button>
             </Group>
@@ -442,10 +561,17 @@ export default function PatientHQ({ path, onBehalf }: Props) {
       <Modal opened={confirming} onClose={() => setConfirming(false)} title={onBehalf ? "Send the answers?" : "Send your answers?"}>
         <Stack>
           <Text>
-            {onBehalf
-              ? "Once sent, the answers can't be changed here. The episode moves to Ready for review, or on from there if the HQ's rules auto-triage it."
-              : "Once sent, you can't change your answers here. The hospital team will contact you if they need anything else."}
+            {promsForm
+              ? "Once sent, you can't change your answers here."
+              : onBehalf
+                ? "Once sent, the answers can't be changed here. The episode moves to Ready for review, or on from there if the HQ's rules auto-triage it."
+                : "Once sent, you can't change your answers here. The hospital team will contact you if they need anything else."}
           </Text>
+          {promsStarted.length > 0 && (
+            <Text size="sm" data-testid="send-proms-too">
+              {promsStarted.map((p) => p.name).join(" and ")} {promsStarted.length === 1 ? "is" : "are"} sent too.
+            </Text>
+          )}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setConfirming(false)}>Not yet</Button>
             <Button onClick={send} loading={sending}>{onBehalf ? "Send the answers" : "Send my answers"}</Button>
@@ -537,11 +663,13 @@ type SetFormProps = {
   /** Records the opening card's button; false if it couldn't be (the page shows why). */
   onChoose: (choice: PrefillChoice) => Promise<boolean>;
   /** Opens the next set shown (or the list): "Everything is still correct" with nothing left here. */
-  onNextSet: () => void;
+  onNextSet: () => Promise<void>;
+  /** A PROMs instrument (S57): a number box says what's wrong as soon as it's typed (S56 test report 1, F-2). */
+  proms?: boolean;
 };
 
 /** One Question Set in the patient view. Answers save shortly after each change. */
-function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflict, onError, onClose, flushRef, prefill, whose, uploads, onChoose, onNextSet }: SetFormProps) {
+function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflict, onError, onClose, flushRef, prefill, whose, uploads, onChoose, onNextSet, proms }: SetFormProps) {
   // "Not saved" while what's on screen differs from what the server has (e.g. after a failed save).
   const [status, setStatus] = useState<"saving" | "saved" | "unsaved">(() => (sameAnswer(data, saver.confirmed ?? {}) ? "saved" : "unsaved"));
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -559,6 +687,7 @@ function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflic
     // A text answer counts as it's typed, not only when its box loses the focus, so "save now"
     // (Sign out, leaving the on-behalf form) always has it (S14 verification 2).
     m.textUpdateMode = "onTyping";
+    if (proms) m.checkErrorsMode = "onValueChanged"; // S57: e.g. "Your health today" of 150 says so at once
     if (uploads) setFileHandler(m, uploads); // S52: the file question uploads into the episode's files
     // Loading clears nothing (verification 1, F1); an answer a condition hides later is cleared,
     // after a choice at once, after typing at the next save (persist; verification 2, F3).
@@ -581,6 +710,9 @@ function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflic
   const choose = async (choice: PrefillChoice) => {
     setChoosing(true);
     const ok = await onChoose(choice);
+    // Nothing left to answer: the next set may load first, with the card's buttons still held.
+    const next = ok && choice === "still_correct" ? firstUnfilled(model, prefill) : undefined;
+    if (ok && choice === "still_correct" && !next) await onNextSet();
     setChoosing(false);
     if (!ok) {
       setConfirmFresh(false); // the page shows why (e.g. changed in another tab: reload)
@@ -592,11 +724,7 @@ function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflic
       setCard(false);
       return;
     }
-    const next = firstUnfilled(model, prefill);
-    if (!next) {
-      onNextSet();
-      return;
-    }
+    if (!next) return;
     model.currentPage = next.page;
     setFocusOn(next.name);
     setCard(false);

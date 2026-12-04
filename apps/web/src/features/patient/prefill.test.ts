@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { modelFor, registerClinicalProperties, type ChapterJson } from "@poised/clinical";
 import { NETWORK_ERROR } from "@/lib/api";
-import { awaitsCheck, cardText, errorBannerShown, firstUnfilled, offersStartFresh, shownPrefilled, stillPrefilled, type PrefillEntry, type SetPrefill } from "./prefill";
+import { awaitsCheck, cardText, errorBannerShown, firstUnfilled, offersStartFresh, setStarted, shownPrefilled, stillPrefilled, type PrefillEntry, type SetPrefill } from "./prefill";
 
 beforeAll(() => registerClinicalProperties());
 
@@ -176,5 +176,21 @@ describe("errorBannerShown", () => {
     expect(errorBannerShown("Episode not found.", false)).toBe(true);
     expect(errorBannerShown("", true)).toBe(false);
     expect(errorBannerShown("", false)).toBe(false);
+  });
+});
+
+// Go's episode_answers.started (migration 00026): what the HQ's Send sends of its PROMs (S57
+// verification 1, finding 1).
+describe("setStarted (the same rule as Go's started)", () => {
+  const p = prefill({ ohs_1: entry("2") });
+  it("a set with nothing saved isn't started; once saved it is", () => {
+    expect(setStarted(0, undefined)).toBe(false);
+    expect(setStarted(1, undefined)).toBe(true);
+  });
+  it("a pre-filled set nobody touched (revision 1) isn't; saved again, or its card answered, it is", () => {
+    expect(setStarted(1, p)).toBe(false);
+    expect(setStarted(2, p)).toBe(true);
+    expect(setStarted(1, prefill({ ohs_1: entry("2") }, "check_each"))).toBe(true);
+    expect(setStarted(1, prefill({ ohs_1: entry("2") }, "still_correct"))).toBe(true);
   });
 });

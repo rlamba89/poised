@@ -62,6 +62,11 @@ export function isSetComplete(json: ChapterJson, data: Answers | undefined, view
   return ok;
 }
 
+/** Whether what's on screen (`draft`, if any) isn't what the server has: e.g. a change whose save failed. */
+export function hasUnsavedChange(saved: Answers | undefined, draft: Answers | undefined): boolean {
+  return draft !== undefined && !sameAnswer(draft, saved ?? {});
+}
+
 /**
  * Whether a patient's set counts as complete on their list, so "Send my answers" can go: the
  * answers the server has (`saved`) are complete, and what's on screen (`draft`, if any) has been
@@ -69,7 +74,7 @@ export function isSetComplete(json: ChapterJson, data: Answers | undefined, view
  * (S02a). `sameAnswer` ignores key order.
  */
 export function isSetReadyToSend(json: ChapterJson, saved: Answers | undefined, draft: Answers | undefined, patient: SamplePatient, earlier?: Earlier): boolean {
-  if (draft !== undefined && !sameAnswer(draft, saved ?? {})) return false;
+  if (hasUnsavedChange(saved, draft)) return false;
   return isSetComplete(json, saved, "patient", patient, earlier);
 }
 

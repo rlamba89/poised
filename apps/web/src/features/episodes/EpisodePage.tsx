@@ -25,6 +25,7 @@ import { SuggestedAsaLine } from "./SuggestedAsa";
 import { TasksPanel } from "./TasksPanel";
 import { ObservationsPanel, useObservations } from "./ObservationsPanel";
 import { AssessmentsPanel } from "./AssessmentsPanel";
+import { PromsPanel, usePromsPanel } from "./PromsPanel";
 import { FilesPanel, useFiles } from "./FilesPanel";
 import { inputsState, useAssessments } from "./assessments";
 import type { AnaesthetistGrade } from "./asaGrades";
@@ -55,6 +56,8 @@ export type EpisodeDetail = {
   assessmentsOn: boolean;
   /** S50: whether the hospital has files; off, the card never calls their routes. */
   filesOn: boolean;
+  /** S57: whether PROMs are on at the hospital; off, the PROMs card never calls its route. */
+  promsOn: boolean;
 };
 
 /** Loads an episode and its events; `reload` refetches both. */
@@ -84,6 +87,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
   const obs = useObservations(path, data?.observationsOn);
   const assessments = useAssessments(path, data?.assessmentsOn);
   const files = useFiles(path, data?.filesOn);
+  const proms = usePromsPanel(path, data?.promsOn);
   if (!data) return error ? <Alert color="red">{error}</Alert> : <Center h="40vh"><Loader /></Center>;
   const e = data.episode;
   const cancelled = e.status === "cancelled";
@@ -165,7 +169,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
       </Card>
       {editing && (
         <EditProcedure path={path} episode={e} onCancel={() => setEditing(false)}
-          onSaved={() => { setEditing(false); reload(); }} />
+          onSaved={() => { setEditing(false); reload(); if (data.promsOn) proms.load(); }} />
       )}
 
       {e.status === "hq_not_complete" && <Invite path={path} episode={e} invite={data.invite} undelivered={inviteFailed} onSent={reload} />}
@@ -193,6 +197,8 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
 
       <AssessmentsPanel path={path} episode={e} assessments={assessments} hq={hq.hq}
         readings={obs.view && obs.view !== "off" ? obs.view.readings : undefined} inputs={inputsState(hq, obs)} />
+
+      <PromsPanel path={path} episode={e} proms={proms} />
 
       <FilesPanel path={path} episode={e} files={files} onChanged={reload} />
 

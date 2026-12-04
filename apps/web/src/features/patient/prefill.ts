@@ -75,6 +75,16 @@ export function awaitsCheck(content: ChapterJson, data: Answers | undefined, pre
 }
 
 /**
+ * Whether the patient has acted on a set: saved it (past the revision it was made with, 1 for a
+ * pre-filled one), or answered its card. Go's rule exactly (episode_answers.started, migration
+ * 00026), which decides the PROMs the HQ's Send sends, so the Send dialog names the same ones (S57
+ * verification 1, finding 1).
+ */
+export function setStarted(revision: number, prefill: SetPrefill | undefined): boolean {
+  return revision > (prefill ? 1 : 0) || !!prefill?.choice;
+}
+
+/**
  * The opening card: "We've filled in 23 answers from your questionnaire on 3 Mar 2026. Please check
  * them." With answers from several dates it names the latest; another trust's answers name their
  * hospital ("…from your questionnaire at Hospital B1 on 3 Mar 2026…", S27). `whose` is the

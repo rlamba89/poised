@@ -301,3 +301,28 @@ export function promsSurvey(content: ChapterJson, onAnswers: (answers: PromsAnsw
   model.getAllQuestions().forEach((q) => q.registerFunctionOnPropertyValueChanged("errors", report, "promsSurvey"));
   return { model };
 }
+
+/**
+ * The instrument's content for the patient's form (S57), whose number boxes keep what was typed:
+ * each box's min and max become a check (a numeric validator) instead of SurveyJS's refusal. The
+ * patient's form saves the model's answers as they're typed, and SurveyJS refuses a number outside
+ * the limits and keeps the last one it took, so "150" typed key by key was stored as 15, with the
+ * section complete (found by hand in S57). Now 150 is stored as 150, the box says what's wrong,
+ * the section isn't complete, and promsResult doesn't count it. Returns a copy; Go's content is
+ * unchanged.
+ */
+export function withTypedNumbers(content: ChapterJson): ChapterJson {
+  const copy = JSON.parse(JSON.stringify(content)) as ChapterJson;
+  for (const page of copy.pages ?? []) {
+    for (const el of (page.elements ?? []) as (ElementJson & { min?: number; max?: number; validators?: unknown[] })[]) {
+      if (el.type !== "text" || el.inputType !== "number" || (el.min === undefined && el.max === undefined)) continue;
+      const { min, max } = el;
+      delete el.min;
+      delete el.max;
+      const text = min !== undefined && max !== undefined ? `Please write a number from ${min} to ${max}.`
+        : min !== undefined ? `Please write a number of at least ${min}.` : `Please write a number of at most ${max}.`;
+      el.validators = [...(el.validators ?? []), { type: "numeric", minValue: min, maxValue: max, text }];
+    }
+  }
+  return copy;
+}

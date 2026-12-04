@@ -16,6 +16,7 @@ describe("routes", () => {
     ["/auth/callback", "auth-callback", {}],
     ["/i/tok123", "invite", { token: "tok123" }],
     ["/home/episodes/e1", "patient-episode", { eid: "e1" }],
+    ["/home/episodes/e1/proms/f1", "patient-proms", { eid: "e1", pfid: "f1" }],
     ["/home", "patient-home", {}],
     ["/signin", "patient-signin", {}],
     ["/s/tok123", "signin-link", { token: "tok123" }],
@@ -35,6 +36,7 @@ describe("routes", () => {
     ["/o/o1/h/h1/episodes/e1/poa", "poa", { orgId: "o1", hospitalId: "h1", eid: "e1" }],
     ["/o/o1/h/h1/episodes/e1/sets/c1", "validate", { orgId: "o1", hospitalId: "h1", eid: "e1", cid: "c1" }],
     ["/o/o1/h/h1/episodes/e1/patient-form", "patient-form", { orgId: "o1", hospitalId: "h1", eid: "e1" }],
+    ["/o/o1/h/h1/episodes/e1/patient-form/proms/f1", "patient-form-proms", { orgId: "o1", hospitalId: "h1", eid: "e1", pfid: "f1" }],
     ["/o/o1/h/h1/staff", "staff", { orgId: "o1", hospitalId: "h1" }],
     ["/o/o1/h/h1/settings", "settings", { orgId: "o1", hospitalId: "h1" }],
     ["/o/o1/h/h1/audit", "audit", { orgId: "o1", hospitalId: "h1" }],
@@ -99,7 +101,7 @@ describe("routes", () => {
     expect(matches.some((m) => m.route.id === "hospital")).toBe(false);
   });
 
-  it.each(["/i/tok123", "/home/episodes/e1", "/qa/messages"])("keeps %s out of the staff and admin layouts (no staff sign-in)", (path) => {
+  it.each(["/i/tok123", "/home/episodes/e1", "/home/episodes/e1/proms/f1", "/qa/messages"])("keeps %s out of the staff and admin layouts (no staff sign-in)", (path) => {
     const ids = (matchRoutes(routes, path) ?? []).map((m) => m.route.id);
     expect(ids).not.toContain("hospital");
     expect(ids).not.toContain("admin");

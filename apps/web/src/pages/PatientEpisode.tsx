@@ -6,3 +6,9 @@ export function PatientEpisode() {
   const { eid } = useParams() as { eid: string };
   return <PatientHQ key={eid} path={`/p/episodes/${eid}`} />;
 }
+
+// A baseline PROMs form on its own (S57): the same form screens, on the form's own routes.
+export function PatientProms() {
+  const { eid, pfid } = useParams() as { eid: string; pfid: string };
+  return <PatientHQ key={pfid} path={`/p/episodes/${eid}/proms/${pfid}`} promsForm />;
+}

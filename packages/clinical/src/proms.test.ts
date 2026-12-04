@@ -1,5 +1,6 @@
 // The PROMs library (S56, PRM-07): EQ-5D-5L and the Oxford Hip and Knee Scores, locked, each with
 // its owner, licence and source; scored against published examples.
+import { Model } from "survey-core";
 import { describe, expect, it } from "vitest";
 import goList from "../../../apps/api/internal/proms/list.json";
 import goEq5d from "../../../apps/api/internal/proms/eq5d5l.json";
@@ -7,7 +8,7 @@ import goHip from "../../../apps/api/internal/proms/oxfordhip.json";
 import goKnee from "../../../apps/api/internal/proms/oxfordknee.json";
 import goValueSets from "../../../apps/api/internal/proms/valuesets.json";
 import { allElements, type ChoiceJson } from "./doc";
-import { EQ5D5L_VALUE_SETS, PROMS, promsContent, promsResult, promsSurvey, type PromsAnswers } from "./proms";
+import { EQ5D5L_VALUE_SETS, PROMS, promsContent, promsResult, promsSurvey, withTypedNumbers, type PromsAnswers } from "./proms";
 
 const questions = (id: string) => allElements(promsContent(id)!).map(({ el }) => el).filter((el) => el.type !== "html");
 
@@ -172,5 +173,33 @@ describe("promsSurvey: the instrument as a survey, reporting the answers as type
     typed(model, "eq5d_vas", 40);
     typed(model, "eq5d_vas", undefined);
     expect(latest.eq5d_vas).toBeUndefined();
+  });
+});
+
+describe("withTypedNumbers: the patient's form keeps a number as typed (S57)", () => {
+  // The patient's form (PatientHQ) builds its own survey, saving the model's answers as they're
+  // typed. SurveyJS refuses a number outside a box's min and max and keeps the last one it took, so
+  // "150" typed key by key was saved as 15, and the section counted as complete (found by hand).
+  const box = (m: Model) => m.getQuestionByName("eq5d_vas");
+  const type = (m: Model, v: unknown) => ((box(m) as unknown as { inputValue: unknown }).inputValue = v);
+  it("takes each number typed, the limits only a check, so nothing out of range is ever stored as something else", () => {
+    const model = new Model(withTypedNumbers(promsContent("eq5d5l")!));
+    model.checkErrorsMode = "onValueChanged";
+    for (const v of [1, 15, 150]) type(model, v);
+    expect(model.data.eq5d_vas).toBe(150);
+    expect(box(model).errors.map((e) => e.text).join()).toBe("Please write a number from 0 to 100.");
+    expect(box(model).hasErrors()).toBe(true);
+    type(model, 70);
+    expect(model.data.eq5d_vas).toBe(70);
+    expect(box(model).hasErrors()).toBe(false);
+    type(model, -1);
+    expect(box(model).hasErrors()).toBe(true);
+  });
+  it("leaves the content as Go holds it", () => {
+    const content = promsContent("eq5d5l")!;
+    const before = JSON.stringify(content);
+    withTypedNumbers(content);
+    expect(JSON.stringify(content)).toBe(before);
+    expect(JSON.stringify(withTypedNumbers(promsContent("oxfordhip")!))).toBe(JSON.stringify(promsContent("oxfordhip")));
   });
 });

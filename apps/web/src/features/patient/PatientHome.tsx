@@ -10,6 +10,9 @@
 // Files (S51, FIL-02): under it, the files the hospital shared and the patient's own, with Add a
 // file (PatientFiles.tsx), while the episode is open and the hospital has files (filesOn).
 //
+// PROMs (S57, answers 4): once the HQ is sent, the card lists its questionnaires about how they
+// are (Go's `proms`): one to do opens on its own (/home/episodes/<id>/proms/<form>); one sent says so.
+//
 // Close my account (S22, EPI-09): at the bottom, behind an inline confirmation that warns about
 // any questionnaire not yet sent. The login goes; the hospitals keep their records.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -27,6 +30,8 @@ type HomeEpisode = { id: string; patientName: string; hospital: string; question
   sent: boolean;
   /** The card shows its Files (S51): the hospital has files, and the episode isn't cancelled or archived. */
   filesOn: boolean;
+  /** Its PROMs once the HQ is sent (S57): to do, in progress or sent. */
+  proms?: { id: string; name: string; state: "to_do" | "in_progress" | "sent" }[];
 };
 type Home = { firstName: string; episodes: HomeEpisode[]; contacts: { mobile: string; email: string } };
 
@@ -87,6 +92,8 @@ export function PatientHome() {
                     </Button>
                   )}
                 </Group>
+                {/* S57: its questionnaires about how they are, once the HQ is sent. */}
+                {(e.proms?.length ?? 0) > 0 && <HomeProms episodeId={e.id} proms={e.proms ?? []} />}
                 {/* S36 (INF-04): the episode's videos, leaflets and the hospital's contact details; none once cancelled or closed. */}
                 {e.state !== "cancelled" && e.state !== "closed" && <PatientInformation episodeId={e.id} />}
                 {/* S51 (FIL-02): the files shared with them and their own, while it's open (Go's filesOn). */}
@@ -99,6 +106,30 @@ export function PatientHome() {
         <CloseAccount episodes={home.episodes} onClosed={() => setEnded(CLOSED)} />
       </Stack>
     </PatientFrame>
+  );
+}
+
+/** The episode's PROMs (S57): each one to do or in progress with Start or Continue, a sent one marked. */
+function HomeProms({ episodeId, proms }: { episodeId: string; proms: NonNullable<HomeEpisode["proms"]> }) {
+  const open = proms.filter((p) => p.state !== "sent");
+  return (
+    <Stack gap={6} mt={4} data-testid="home-proms">
+      <Text size="sm" fw={600}>
+        {open.length === 0 ? "Questions about how you are" : open.length === 1 ? "One more short questionnaire" : `${open.length} more short questionnaires`}
+      </Text>
+      {proms.map((p) => (
+        <Group key={p.id} justify="space-between" wrap="nowrap" data-testid={`home-proms-${p.name}`}>
+          <Text size="sm" style={{ minWidth: 0 }}>{p.name}</Text>
+          {p.state === "sent" ? (
+            <Badge color="green" variant="light" style={{ flexShrink: 0 }}>Sent</Badge>
+          ) : (
+            <Button size="compact-sm" component={Link} to={`/home/episodes/${episodeId}/proms/${p.id}`} style={{ flexShrink: 0 }}>
+              {p.state === "in_progress" ? "Continue" : "Start"}
+            </Button>
+          )}
+        </Group>
+      ))}
+    </Stack>
   );
 }
 
