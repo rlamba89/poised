@@ -16,6 +16,13 @@ class StatusLine(unittest.TestCase):
         self.assertEqual(c.parse_status("STATUS: FAILURES 2\ndocs/x.md"), ("FAILURES", "2"))
         self.assertEqual(c.parse_status("STATUS: VERIFIED abc123 def456"), ("VERIFIED", "abc123 def456"))
 
+    def test_a_lost_connection_is_told_apart_from_an_agent_that_gave_up(self):
+        lost = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
+        self.assertTrue(c.lost_connection(lost))
+        self.assertTrue(c.lost_connection("API Error: Connection error. (ECONNRESET)"))
+        self.assertFalse(c.lost_connection("I couldn't finish.\nSTATUS: BLOCKED tests fail"))
+        self.assertFalse(c.lost_connection(None))
+
     def test_a_reply_without_a_status_line_has_none(self):
         self.assertIsNone(c.parse_status("I ran out of time."))
         self.assertIsNone(c.parse_status(""))

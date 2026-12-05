@@ -16,6 +16,16 @@ from pathlib import Path
 STATUS_RE = re.compile(r"^STATUS:[ \t]*([A-Z_]+)[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
 
+LOST_RE = re.compile(r"^API Error:.*(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|Connection error|Can't reach)",
+                     re.MULTILINE)
+
+
+def lost_connection(reply):
+    """True when the agent ended because Claude's API couldn't be reached (the Mac's network),
+    not because of anything in the session: wait for the network and run it again, free."""
+    return bool(reply) and not parse_status(reply) and bool(LOST_RE.search(reply))
+
+
 def parse_status(reply):
     """The last `STATUS: WORD rest` line of an agent's reply, as (WORD, rest), or None."""
     found = STATUS_RE.findall(reply or "")
@@ -227,6 +237,8 @@ IDLE_MINUTES = 45  # an agent with no output for this long has stalled: kill it 
 MAX_HOURS = 8  # the most any one agent may take
 ATTEMPTS = 3  # an agent that crashes or stalls is retried, after these waits
 RETRY_WAIT = (60, 300)
+NETWORK_WAITS = 10  # a lost connection doesn't use up an attempt: wait for it, up to this many times
+NETWORK_HOURS = 3  # the longest one wait for the network lasts
 DOCKER_BIN = "/Applications/Docker.app/Contents/Resources/bin"  # not on agents' PATH (S50's run)
 
 
@@ -300,17 +312,27 @@ class Run:
         chrome = ["--chrome"] if ROLE.get(step) else ["--no-chrome"]
         cmd = ["claude", "-p", text, *chrome, "--permission-mode", "auto",
                "--output-format", "stream-json", "--verbose"]
-        for attempt in range(1, ATTEMPTS + 1):
-            out_path = STATE / sid / f"{number:02d}-{step}-{attempt}.jsonl"
+        attempt, waits, run = 1, 0, 0
+        while True:
+            run += 1
+            out_path = STATE / sid / f"{number:02d}-{step}-{run}.jsonl"
             out_path.parent.mkdir(exist_ok=True)
             self.log(sid, f"{step}: agent started (attempt {attempt}), output in {out_path.relative_to(ROOT)}")
             reply, why = stream(cmd, out_path)
             if reply is not None and parse_status(reply):
                 return reply
+            if lost_connection(reply) and waits < NETWORK_WAITS:
+                waits += 1
+                self.log(sid, f"{step}: lost the connection to Claude's API; waiting for the network")
+                if not wait_for_network(NETWORK_HOURS * 3600):
+                    return reply
+                self.log(sid, f"{step}: the network is back")
+                continue
             self.log(sid, f"{step}: attempt {attempt} ended without a STATUS line ({why})")
-            if attempt < ATTEMPTS:
-                time.sleep(RETRY_WAIT[attempt - 1])
-        return reply
+            if attempt == ATTEMPTS:
+                return reply
+            time.sleep(RETRY_WAIT[attempt - 1])
+            attempt += 1
 
     # --- one session ------------------------------------------------------------------------------
 
@@ -416,6 +438,19 @@ def kill_group(pid, sig):
         os.killpg(pid, sig)
     except (ProcessLookupError, PermissionError):
         pass
+
+
+def wait_for_network(seconds):
+    """Until Claude's API answers on its port again (checked every 30 s), or the time runs out."""
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            socket.create_connection(("api.anthropic.com", 443), timeout=10).close()
+            time.sleep(30)  # let the connection settle before an agent starts on it
+            return True
+        except OSError:
+            time.sleep(30)
+    return False
 
 
 def port_open(port):
