@@ -1,0 +1,11 @@
+# S58 answers
+
+Asked by Claude in chat on 5 Dec 2026, before the first `make run-sessions` run. Rahul chose the recommended option for every question.
+
+1. **The `recovery` status:** (a) **No new status.** The episode stays Discharged, with a "PROMs follow-up" mark and its own worklist. Auto-archive waits until the last follow-up is completed, Missed or opted out.
+2. **When a follow-up is made:** (a) **At discharge**, one form per follow-up line, with its due date (discharge + N days, at the hospital's local date) and its closing date. Undoing the discharge removes the ones nobody has started; a changed discharge date moves them.
+3. **The messages:** (a) **Two new templates each for text and email** ("follow-up due", "follow-up reminder"), editable per hospital, each holding `{{link}}` (the sign-in page), never naming the procedure or the instrument. Sent when the job runs on the due day.
+4. **Opting out:** (a) **Per episode.** "Stop these follow-up questionnaires" on the patient's home with a confirm, and the same for staff on the episode page with a reason. Open follow-ups close as Opted out; nothing more is sent; staff can turn it back on at the patient's request; every message says how to stop.
+5. **No mobile and no email, or a failed message:** (a) The form still opens on their home, the episode shows **"Not told"**, and it's on the worklist so staff can ring.
+6. **Cancelled, archived by hand, or the account closed:** (a) Open follow-ups **close** ("Closed: episode cancelled") and nothing more is sent. Un-archive doesn't reopen them.
+7. **PB-741, the general care-pathway timeline** (asked alongside, 5 Dec): **PROMs now, timeline-ready.** Build S58 as briefed, but write the schedule as a pure Go function over "anchor + offset + window" lines: the anchor is discharge for now, and a later session will add others (listing, POA date, planned operation). Keep the line shape close to S57's plan lines, and don't hardcode discharge or PROMs where a later anchor or kind (HQ send, information, task, message) would have to undo it. Don't build those other anchors and kinds, or a pathway editor, in S58. A separate session after S59 will widen it. Record anything the builder had to choose about the line's shape in `build-notes.md`.

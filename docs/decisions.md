@@ -35,6 +35,9 @@ Format: **decision**, then the reason, then where it's recorded in more detail.
 
 ### 5 Dec 2026: sessions run by a script, with fresh agents (Rahul)
 
+- **S58's answers (asked in chat before its first scripted run):** every recommended option. The episode stays Discharged with a "PROMs follow-up" mark; follow-ups are made at discharge; new due and reminder templates; opt-out per episode; "Not told" on the worklist; cancel or archive closes them. ([answers.md](sessions/S58-proms-followups/answers.md))
+- **PB-741, the general care-pathway timeline: "PROMs now, timeline-ready"** (Rahul). S58 builds only PROMs follow-ups, but as a pure Go schedule over "anchor + offset + window" lines, so a later session can add anchors (listing, POA date, planned operation), kinds (HQ send, information, task, message) and an editor without rewriting it. **Why:** no buyer has asked for pathways beyond PROMs yet, and widening S58 would roughly double it and push S59 and C10 back. Building S58 this way keeps that later session cheap. **That session comes after S59; its brief isn't written yet** (§5). PB-741's Decision field in Jira still needs this text (Jira couldn't be reached on 5 Dec).
+
 - **Automatic runs now go through a script conductor, `make run-sessions FROM=S58 [TO=S59]` (`tools/conductor/conductor.py`).** Every builder, tester and verifier is a fresh headless `claude -p` process (permission mode `auto`) that has seen nothing before it. A new builder does the build and every fix round, picking up from `build-notes.md`.
   - **Why:** the in-chat `/run-sessions` still needed watching. It lives in one chat that must stay open, its agents died on network errors or sat idle (S52: three `ENOTFOUND`s, then 5 hours idle), and S57 went past its limits. The script runs in a terminal, retries an agent that crashes or prints nothing for 45 minutes (3 tries, killing anything the agent started), restarts the app before each test round and verification, and works out where a session stands from its folder plus `.conductor/<id>.json` (gitignored). Run it again after any stop and it carries on.
   - **It stops for Rahul only** for unanswered questions (the brief's "Ask Rahul first" with no `answers.md`, or a builder's `questions.md`), a limit or a BLOCKED agent, with a Mac notification. Answers go in the session's `answers.md`.
@@ -1828,7 +1831,7 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 
 ## 5. Open items (as of 8 Oct 2026)
 
-- **Rahul to decide (19 Nov), now before S58 is built (still open 5 Dec):** should C9's PROMs schedule be built as the general pathway timeline (PB-741's Proposal, §2 19 Nov)? Record the answer in PB-741's Decision field.
+- ~~**Rahul to decide (19 Nov):** should C9's PROMs schedule be built as the general pathway timeline (PB-741)?~~ **Answered 5 Dec: PROMs now, timeline-ready** (§2, 5 Dec). Still to do: put that in PB-741's Decision field in Jira, and write the brief for the pathway-timeline session that follows S59.
 - ~~**Jira stories may be stale (19 Nov):** PB-420 and PB-389 had stayed To Do after C7 built them, so other stories built since S18 may also still say To Do. Check them against the sessions.~~ **Done 5 Dec:** the built Build sub-tasks are marked Done (§2, 5 Dec).
 - ~~Rahul to decide (S47 verification 2): which HQ answers STOP-Bang's pre-fill uses mid-validation~~ **Answered 6 Nov (Rahul):** the clinician's copy once started. See 6 Nov "S47 verification 3: Rahul's answers" in §2.
 - ~~Rahul to decide (S47, 5 Nov): should a confirmed assessment say when a value it used has changed since~~ **Answered 6 Nov (Rahul):** yes, a line on the card. See the same entry in §2.
