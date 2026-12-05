@@ -8,7 +8,7 @@ GOOSE := cd $(API) && go tool goose -dir db/migrations postgres "$(DATABASE_URL)
 .PHONY: dev evaluate staff-api patient-api test test-integration e2e-setup e2e lint db-up migrate migrate-down seed sqlc platform-admin \
 	build-lambdas infra-test synth aws-setup deploy-stacks deploy-web aws-db deploy-qa destroy-stacks \
 	deploy-pipeline destroy-pipeline qa-users qa-code qa-password e2e-users aws-platform-admin \
-	test-recipients test-recipients-verify test-recipients-status test-recipients-off
+	test-recipients test-recipients-verify test-recipients-status test-recipients-off run-sessions
 
 node_modules: package-lock.json
 	npm install
@@ -70,6 +70,15 @@ test: node_modules infra/.venv
 	cd $(API) && go test ./...
 	npm test --workspaces --if-present
 	cd infra && .venv/bin/pytest -q
+	python3 -m unittest discover -s tools/conductor -q
+
+# Runs work sessions with no one watching (tools/conductor): a fresh `claude -p` for every builder,
+# tester and verifier, the app restarted before each test round, stalls and crashes retried. It
+# stops only for Rahul's answers or a limit (6 test reports, 3 verifications); run it again to carry
+# on. BROWSER names the Claude in Chrome browser when more than one is connected.
+#   make run-sessions FROM=S58 [TO=S59] [BROWSER=trk]
+run-sessions:
+	python3 tools/conductor/conductor.py $(FROM) $(TO) $(if $(BROWSER),--browser $(BROWSER))
 
 # API → database tests (-tags integration, apps/api/internal/apitest). Each test gets its own
 # database, copied from a template that every migration is run into first.
