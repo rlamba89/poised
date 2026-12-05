@@ -15,7 +15,7 @@ You are the **conductor**. You never build, test, review or fix anything yoursel
 
 **Rahul's standing decisions (12 Oct, in [docs/decisions.md](../../../docs/decisions.md)):**
 - **Commits:** the verifier commits locally to `master` after a **Verified** verdict. **Nobody pushes.**
-- **Limits per session:** at most **4 test reports** in total, and at most **2 verifications**. Past either, stop and ask.
+- **Limits per session:** at most **6 test reports** in total, and at most **3 verifications** (raised from 4 and 2 on 5 Dec). Past either, stop and ask.
 - **Local only:**
   - no AWS;
   - no real email or SMS;
@@ -86,7 +86,7 @@ You are the **conductor**. You never build, test, review or fix anything yoursel
 3. Wait. Copy any "hand check for Rahul" cases from the report into `run-state.md` (read only that part).
 4. Act on the status:
    - **ALL_PASSED:** continue the same builder: "Test report <n> is ready, all passed." It does its Finish steps and returns `READY_FOR_TEST`. Then → VERIFY.
-   - **FAILURES:** if this was test report 4 → STOP. Otherwise → FIX (report).
+   - **FAILURES:** if this was test report 6 → STOP. Otherwise → FIX (report).
    - **BLOCKED:** RESTART the app once and test again. If it's blocked again → STOP.
 
 **FIX (report)**
@@ -103,7 +103,7 @@ You are the **conductor**. You never build, test, review or fix anything yoursel
     2. Log it in `run-state.md`.
     3. Notify Rahul: "<id> verified and committed (<hashes>)."
     4. Go to the next session.
-  - **NEEDS_FIXES:** if this was verification 2 → STOP. Otherwise → FIX (verification).
+  - **NEEDS_FIXES:** if this was verification 3 → STOP. Otherwise → FIX (verification).
   - **BLOCKED** → STOP.
 
 **FIX (verification)**

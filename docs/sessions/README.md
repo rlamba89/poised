@@ -32,7 +32,21 @@ you (in builder): "Test report 1 is ready." ─► builder: fixes test-first
 you: /verify-session S08 ─► verifier: review + tests + spot-check → verify.md → "commit?"
 ```
 
-## Automatic runs: `/run-sessions`
+## Automatic runs with no chat open: `make run-sessions` (recommended, 5 Dec)
+
+**A script (`tools/conductor/conductor.py`) runs the same loop as `/run-sessions`, with every agent a fresh `claude -p` process.** No agent has seen any earlier one: a new builder for the build and for every fix round (it carries on from `build-notes.md`), a new tester every round, a new verifier every verification. It runs in a terminal, so no Claude chat has to stay open.
+- **It reads where a session stands from its folder,** plus a small state file in `.conductor/` (gitignored, with a log and each agent's full output). If it stops, run the same command again and it carries on.
+- **It restarts the app** (`make migrate seed`, `make dev`) before every test round and verification, and stops it at the end.
+- **Crashes and stalls:** an agent that ends without a `STATUS:` line, or prints nothing for 45 minutes, is killed with anything it started and run again, up to 3 times.
+- **It stops for you only** for questions (the brief's "Ask Rahul first" without an `answers.md`, or a builder's `questions.md`), a limit, or something blocked. A Mac notification says why. Answer in the session's `answers.md` (or ask Claude to ask you and write them), then run it again.
+- **Limits (Rahul, 5 Dec):** **6 test reports** and **3 verifications** per session. Running it again after a limit means "one more round".
+
+**Start it:**
+1. Stop your own `make dev`. Docker running; Chrome open with Claude in Chrome connected (only the browser the testers should use, or name it with `BROWSER=`).
+2. `caffeinate -dis make run-sessions FROM=S58` (or `FROM=S58 TO=S59`). `python3 tools/conductor/conductor.py S58 --dry-run` prints the next agent's prompt without running it.
+3. Agents run in permission mode `auto`. The same rules hold: commit locally after Verified, **never push**, no AWS, no real messages.
+
+## Automatic runs in a chat: `/run-sessions`
 
 **One Claude session (the conductor) runs the whole loop for you.** It takes each session in the run order below through four stages:
 1. a **builder** agent;
@@ -52,7 +66,7 @@ Then it moves on to the next session. It stops only for your questions or a limi
 
 **What it may and may not do** (agreed 12 Oct):
 - It **commits locally to `master`** after each Verified verdict. **It never pushes.**
-- **Limits:** at most **4 test rounds** and **2 verifications** per session. Past either, it stops and asks you.
+- **Limits:** at most **6 test rounds** and **3 verifications** per session (raised from 4 and 2 on 5 Dec, after S57 needed 6 and 3). Past either, it stops and asks you.
 - It never touches AWS, and never sends real email or SMS.
 - It never runs an AWS-phase session unless you name it.
 

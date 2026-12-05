@@ -20,7 +20,8 @@ The next work is turning it into a multi-trust SaaS on AWS.
    - **`/build-session <id>`:** builds the session test-first and writes a manual test plan.
    - **`/manual-test <id>`:** a separate session that tests in Chrome like a manual tester. It never edits code.
    - **`/verify-session <id>`:** reviews and verifies before Rahul commits.
-   - **`/run-sessions [from] [to]`:** the conductor. It runs all three automatically, session after session, and commits locally after each Verified verdict (never pushes). It stops only for Rahul's questions or a limit.
+   - **`/run-sessions [from] [to]`:** the conductor. It runs all three automatically, session after session, and commits locally after each Verified verdict (never pushes). It stops only for Rahul's questions or a limit (6 test reports, 3 verifications).
+   - **`make run-sessions FROM=S58 [TO=S59]`** (5 Dec, the recommended way): the same loop as a script (`tools/conductor/`) in a terminal, with every agent a fresh `claude -p` that has seen nothing before it, crashes and stalls retried, and no chat to keep open. Run it again after it stops. See [docs/sessions/README.md](docs/sessions/README.md).
    - **Local first (12 Oct):** no AWS until the first demo or customer. Email and SMS are captured, and the dev login stands in for Cognito.
 5. Background, as needed:
    - [docs/requirements.md](docs/requirements.md) (authoring requirement IDs such as PNL-07);
@@ -54,7 +55,7 @@ make migrate seed           # goose migrations, then incumbent codes + demo hosp
 make dev                    # Go API on :8080 + web (Vite) on :3000 (web proxies /api/* to the API) + the evaluate service on :8090 (S41); Ctrl-C stops all three
 make evaluate               # the evaluate service alone (npm run evaluate; EVALUATE_URL's port)
 make patient-api            # one API function alone, as on AWS (ADDR=:8081 default); also make staff-api
-make test                   # go test ./... + Vitest in every workspace + the CDK tests (no database needed)
+make test                   # go test ./... + Vitest in every workspace + the CDK tests + the conductor's (no database needed)
 make test-integration       # API → database tests (-tags integration): a fresh database per test
 make lint                   # go vet (with the integration tag) + tsc --noEmit
 make e2e-setup              # once: e2e/.venv (Python 3.12+), pinned Playwright + pytest, Chromium and WebKit
@@ -63,6 +64,7 @@ make build-lambdas          # apps/api/dist/<fn>/bootstrap (arm64) for the Lambd
 make deploy-qa PROFILE=<aws profile>   # AWS QA by hand: stacks, migrate + seed Neon, web upload (infra/README.md; once per account: make aws-setup)
 make deploy-pipeline PROFILE=<aws profile>  # once per account: the pipeline; then a push to master tests, deploys QA and runs e2e on it
 make platform-admin EMAIL=… # add a superadmin by hand (A-21); idempotent
+make run-sessions FROM=S58  # run work sessions with fresh agents and no one watching (tools/conductor; TO=, BROWSER=)
 make sqlc                   # regenerate apps/api/internal/db after editing apps/api/db/queries/*.sql
 make migrate-down           # roll back the last migration
 ```
