@@ -82,7 +82,8 @@ def read_folder(path):
         has_test_plan=(path / "test-plan.md").exists(),
         reports=len(reports),
         newest_report_failures=failures,
-        verifications=len(re.findall(r"^## Verification \d+", verify, re.MULTILINE)),
+        # "## Verification 2 — 6 Dec", not "## Verification 1's findings" (S58's second verdict)
+        verifications=len(re.findall(r"^## Verification \d+(?:\s|$)", verify, re.MULTILINE)),
         verdict=verdict.group(1).capitalize() if verdict else None,
         verdict_after_report=bool(verify) and mtime(path / "verify.md") > (mtime(reports[-1]) if reports else 0),
     )
@@ -396,13 +397,15 @@ def stream(cmd, out_path):
     """Run cmd (claude -p ... stream-json), save every line, kill it if it stalls. (reply, why)."""
     proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)
-    last = [time.time()]
+    # time.monotonic() stops while the Mac sleeps, so a night asleep (5 Dec: a flat battery) is
+    # never "no output for 45 minutes".
+    last = [time.monotonic()]
     result = [None]
 
     def read():
         with open(out_path, "w") as fh:
             for line in proc.stdout:
-                last[0] = time.time()
+                last[0] = time.monotonic()
                 fh.write(line)
                 fh.flush()
                 try:
@@ -414,13 +417,13 @@ def stream(cmd, out_path):
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
-    start, why = time.time(), "finished"
+    start, why = time.monotonic(), "finished"
     while reader.is_alive():
         reader.join(30)
-        if time.time() - last[0] > IDLE_MINUTES * 60:
+        if time.monotonic() - last[0] > IDLE_MINUTES * 60:
             why = f"no output for {IDLE_MINUTES} minutes"
             break
-        if time.time() - start > MAX_HOURS * 3600:
+        if time.monotonic() - start > MAX_HOURS * 3600:
             why = f"ran past {MAX_HOURS} hours"
             break
     # Whatever happened, end the agent and anything it left running (e.g. a private dev server).

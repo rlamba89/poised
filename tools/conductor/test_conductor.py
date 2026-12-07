@@ -85,6 +85,10 @@ class SessionFolder(unittest.TestCase):
         f = c.read_folder(folder({"brief.md": "", "verify.md": VERIFY_FIX}))
         self.assertEqual((f.verifications, f.verdict), (1, "Needs fixes"))
 
+    def test_a_heading_that_names_an_earlier_verification_is_not_one(self):
+        verify = VERIFY_OK.replace("## Verification 1 (", "## Verification 1's findings: all fixed\n\n## Verification 1 (")
+        self.assertEqual(c.read_folder(folder({"brief.md": "", "verify.md": verify})).verifications, 2)
+
     def test_knows_whether_the_verdict_is_newer_than_the_newest_report(self):
         f = c.read_folder(folder({"brief.md": "", "test-report-1.md": REPORT_CLEAN, "verify.md": VERIFY_FIX}))
         self.assertTrue(f.verdict_after_report)
