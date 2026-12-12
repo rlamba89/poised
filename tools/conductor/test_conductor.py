@@ -204,6 +204,30 @@ class AfterEachAgent(unittest.TestCase):
         self.assertIn("no STATUS", stop)
 
 
+class StatusFromTheFolder(unittest.TestCase):
+    """An agent that wrote its file but lost the network before its STATUS line (S58, 8 Dec)."""
+
+    def test_a_new_clean_report_counts_as_all_passed(self):
+        self.assertEqual(c.status_from_folder("test", facts(reports=7), self.report(8, 0)), ("ALL_PASSED", ""))
+
+    def test_a_new_report_with_failures_counts_as_failures(self):
+        self.assertEqual(c.status_from_folder("test", facts(reports=7), self.report(8, 2)), ("FAILURES", "2"))
+
+    def test_no_new_report_or_an_unreadable_one_is_no_status(self):
+        self.assertIsNone(c.status_from_folder("test", facts(reports=8), self.report(8, 0)))
+        self.assertIsNone(c.status_from_folder("test", facts(reports=7), self.report(8, None)))
+
+    def test_only_a_testers_report_is_read(self):
+        # A verifier's Verified needs its commits, and a builder's work its tests: neither is read.
+        self.assertIsNone(c.status_from_folder("verify", facts(reports=7), self.report(8, 0)))
+        self.assertIsNone(c.status_from_folder("fix-report", facts(reports=7), self.report(8, 0)))
+
+    def report(self, n, failures):
+        f = facts(reports=n)
+        f.newest_report_failures = failures
+        return f
+
+
 class Prompts(unittest.TestCase):
     """Each agent is a new process: its prompt names its skill, its message and its rules."""
 

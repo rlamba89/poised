@@ -119,6 +119,17 @@ class Decision:
     stop: "str | None" = None  # why the run stops for Rahul before running it, if it does
 
 
+def status_from_folder(step, before, now):
+    """A tester's status from the report it wrote, when its reply had no STATUS line: it can lose
+    the network after writing the report and before its last message (S58, 8 Dec: report 8 passed,
+    then three retests were lost to outages). Only a tester's report is read: a verifier's Verified
+    needs its commits, and a builder's work its tests."""
+    if step != "test" or now.reports <= before.reports or now.newest_report_failures is None:
+        return None
+    n = now.newest_report_failures
+    return ("ALL_PASSED", "") if n == 0 else ("FAILURES", str(n))
+
+
 def after(step, status, f, blocked_before=False):
     """What comes after `step`, given the agent's parsed STATUS and the folder read afterwards."""
     role = ROLE.get(step, "builder")
@@ -308,7 +319,7 @@ class Run:
 
     # --- one agent --------------------------------------------------------------------------------
 
-    def run_agent(self, sid, step, text, number):
+    def run_agent(self, sid, step, text, number, settled=lambda: None):
         """Run one fresh `claude -p`; retry if it crashes or stalls. Returns its final reply or None."""
         chrome = ["--chrome"] if ROLE.get(step) else ["--no-chrome"]
         cmd = ["claude", "-p", text, *chrome, "--permission-mode", "auto",
@@ -322,6 +333,10 @@ class Run:
             reply, why = stream(cmd, out_path)
             if reply is not None and parse_status(reply):
                 return reply
+            found = settled()  # its file is written, though its STATUS line never arrived
+            if found:
+                self.log(sid, f"{step}: no STATUS line, but its report says {' '.join(found).strip()}")
+                return f"STATUS: {found[0]} {found[1]}".strip()
             if lost_connection(reply) and waits < NETWORK_WAITS:
                 waits += 1
                 self.log(sid, f"{step}: lost the connection to Claude's API; waiting for the network")
@@ -375,9 +390,11 @@ class Run:
             if self.dry_run:
                 print(f"--- {sid} next step: {step}\n{text}")
                 return "dry run"
-            reply = self.run_agent(sid, step, text, state["agents"])
-            status = parse_status(reply or "")
+            before = f
+            reply = self.run_agent(sid, step, text, state["agents"],
+                                   settled=lambda: status_from_folder(step, before, read_folder(path)))
             f = read_folder(path)
+            status = parse_status(reply or "") or status_from_folder(step, before, f)
             d = after(step, status, f, blocked_before=state["tester_blocked"])
             self.log(sid, f"{step}: {' '.join(status) if status else 'no STATUS'} -> {d.next}")
             state["tester_blocked"] = step == "test" and status is not None and status[0] == "BLOCKED"
