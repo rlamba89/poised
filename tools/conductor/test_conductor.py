@@ -23,6 +23,13 @@ class StatusLine(unittest.TestCase):
         self.assertFalse(c.lost_connection("I couldn't finish.\nSTATUS: BLOCKED tests fail"))
         self.assertFalse(c.lost_connection(None))
 
+    def test_an_expired_sign_in_is_told_apart_from_a_crash(self):
+        self.assertTrue(c.signed_out("Failed to authenticate: OAuth session expired and could not be refreshed"))
+        self.assertTrue(c.signed_out("Invalid API key · Please run /login"))
+        self.assertFalse(c.signed_out("API Error: Can't reach the API server (ENOTFOUND)"))
+        self.assertFalse(c.signed_out("Checked the login page.\nSTATUS: ALL_PASSED"))
+        self.assertFalse(c.signed_out(None))
+
     def test_a_reply_without_a_status_line_has_none(self):
         self.assertIsNone(c.parse_status("I ran out of time."))
         self.assertIsNone(c.parse_status(""))
@@ -255,6 +262,11 @@ class Prompts(unittest.TestCase):
 
     def test_the_verifier_runs_verify_session(self):
         self.assertIn("`verify-session` skill with the arguments `S58 auto`", self.prompt("verify"))
+
+    def test_the_verifier_does_its_own_review_without_the_code_review_skill(self):
+        # S58, 12 Dec: a verifier waited 9 hours on the code-review skill's background reviewers.
+        self.assertIn("Don't run the `code-review` skill", self.prompt("verify"))
+        self.assertNotIn("code-review", self.prompt("test"))
 
     def test_the_chrome_rahul_chose_is_named_to_browser_users_only(self):
         self.assertIn('named "trk"', self.prompt("test", browser="trk"))

@@ -26,6 +26,16 @@ def lost_connection(reply):
     return bool(reply) and not parse_status(reply) and bool(LOST_RE.search(reply))
 
 
+SIGNED_OUT_RE = re.compile(r"Failed to authenticate|OAuth session expired|Invalid API key|Please run /login",
+                           re.IGNORECASE)
+
+
+def signed_out(reply):
+    """True when the agent ended because the `claude` command line is no longer signed in (S58,
+    13 Dec: "OAuth session expired"): no retry can work until Rahul signs in again."""
+    return bool(reply) and not parse_status(reply) and bool(SIGNED_OUT_RE.search(reply))
+
+
 def parse_status(reply):
     """The last `STATUS: WORD rest` line of an agent's reply, as (WORD, rest), or None."""
     found = STATUS_RE.findall(reply or "")
@@ -198,6 +208,9 @@ def prompt(step, sid, f, browser=None):
             lines.append("Message from the conductor: " + MESSAGES[step].format(n=f.reports))
     else:
         lines.append("The conductor restarted `make dev` on the latest code just before you started.")
+        if role == "verifier":
+            # S58, 12 Dec: a verifier waited 9 hours on that skill's background reviewer agents.
+            lines.append("Don't run the `code-review` skill: `verify-session` is the review. Read the diff yourself.")
         if browser:
             lines.append(
                 f'Rahul chose the Chrome browser named "{browser}" for automatic runs. If several are '
@@ -333,6 +346,8 @@ class Run:
             reply, why = stream(cmd, out_path)
             if reply is not None and parse_status(reply):
                 return reply
+            if signed_out(reply):
+                return reply  # no retry can sign in: the session stops for Rahul
             found = settled()  # its file is written, though its STATUS line never arrived
             if found:
                 self.log(sid, f"{step}: no STATUS line, but its report says {' '.join(found).strip()}")
@@ -395,6 +410,10 @@ class Run:
                                    settled=lambda: status_from_folder(step, before, read_folder(path)))
             f = read_folder(path)
             status = parse_status(reply or "") or status_from_folder(step, before, f)
+            if status is None and signed_out(reply):
+                self.save(sid, state)  # the same step again, once signed in
+                return "the `claude` command line isn't signed in any more: run `claude auth login` in a terminal"
+
             d = after(step, status, f, blocked_before=state["tester_blocked"])
             self.log(sid, f"{step}: {' '.join(status) if status else 'no STATUS'} -> {d.next}")
             state["tester_blocked"] = step == "test" and status is not None and status[0] == "BLOCKED"
