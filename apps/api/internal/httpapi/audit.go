@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ var auditActions = map[string]string{
 	"proms.list":          "Opened an episode's PROMs",             // S57
 	"proms.opt_out":       "Stopped an episode's PROMs follow-ups", // S58, PRM-04
 	"proms.resume":        "Started an episode's PROMs follow-ups again",
+	"proms.report":        "Opened the PROMs report",         // S59, PRM-06
 	"assessment.list":     "Opened an episode's assessments", // S47
 	"assessment.add":      "Added an assessment",
 	"assessment.save":     "Saved an assessment's answers",
@@ -676,12 +678,18 @@ func cellParts(columns ...[]string) [][2]int {
 	return parts
 }
 
+// plainNumber is a cell that is only a number, minus sign and all: "-6.0", "-6", "48". A
+// spreadsheet reads it as the number it is, never as a formula.
+var plainNumber = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
 // csvSafe defuses cells a spreadsheet would run as a formula (CSV injection): a cell starting
 // with = + - @ (or a tab or carriage return) gets a leading apostrophe. Names and emails come
-// from people, so they can't be trusted.
+// from people, so they can't be trusted. A plain negative number is left alone (S59 test report 1,
+// F-2): the PROMs report's average change is negative on every row a reader will want to total or
+// chart, and an apostrophe makes a spreadsheet hold the whole column as text.
 func csvSafe(cells ...string) []string {
 	for i, c := range cells {
-		if c != "" && strings.ContainsRune("=+-@\t\r", rune(c[0])) {
+		if c != "" && strings.ContainsRune("=+-@\t\r", rune(c[0])) && !plainNumber.MatchString(c) {
 			cells[i] = "'" + c
 		}
 	}

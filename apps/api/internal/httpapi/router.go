@@ -213,6 +213,12 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	// The trust's PROMs (S56, PRM-07/08): the licensed instruments, who may use each, a preview of
 	// each, and the trust's check-ins; whole-trust super clinicians and admins (proms.go).
 	mux.HandleFunc("GET /api/o/{oid}/proms", org(s.getProms))
+	// The PROMs report (S59, PRM-06): counts and averages per hospital and time point, with a CSV
+	// download; a group of fewer than five patients is suppressed in Go (proms_report.go). It reads
+	// over patient data, so it's audited, as the audit log's own export is. These two literal paths
+	// win over {pid} below.
+	mux.HandleFunc("GET /api/o/{oid}/proms/report", org(s.audited("proms.report", s.getPromsReport)))
+	mux.HandleFunc("GET /api/o/{oid}/proms/report.csv", org(s.audited("proms.report", s.getPromsReport)))
 	mux.HandleFunc("GET /api/o/{oid}/proms/{pid}", org(s.getPromsInstrument))
 
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/questionnaires", hosp(s.listQuestionnaires))

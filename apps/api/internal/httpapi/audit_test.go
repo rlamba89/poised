@@ -82,3 +82,29 @@ func TestCellParts(t *testing.T) {
 		}
 	}
 }
+
+// csvSafe defuses a cell a spreadsheet would run as a formula, but a plain number is a number:
+// the PROMs report's average change is negative on every row a reader wants to total, and an
+// apostrophe makes a spreadsheet hold it as text (S59 test report 1, F-2).
+func TestCsvSafe(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"", ""},
+		{"Cara Clinician", "Cara Clinician"},
+		{`=HYPERLINK("http://x")`, `'=HYPERLINK("http://x")`},
+		{"+447700900123", "'+447700900123"},
+		{"@someone", "'@someone"},
+		{"\tindented", "'\tindented"},
+		{"-6.0", "-6.0"},
+		{"-6", "-6"},
+		{"-0.070", "-0.070"},
+		{"6.0", "6.0"},
+		{"-6.0 (worse)", "'-6.0 (worse)"},
+		{"-1+SUM(A1:A9)", "'-1+SUM(A1:A9)"},
+		{"-6..0", "'-6..0"},
+		{"-", "'-"},
+	} {
+		if got := csvSafe(c.in)[0]; got != c.want {
+			t.Errorf("csvSafe(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
