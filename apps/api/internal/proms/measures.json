@@ -1,0 +1,38 @@
+[
+  {
+    "instrument": "eq5d5l",
+    "name": "EQ-5D-5L",
+    "taskName": "EQ-5D-5L index",
+    "label": "Index",
+    "places": 3,
+    "worse": "down",
+    "default": 0.07,
+    "min": 0.01,
+    "max": 1,
+    "source": "The EQ-5D's minimally important difference is usually quoted at about 0.03 to 0.08 of the index; 0.07 is the figure most often used for the UK (Walters and Brazier, Qual Life Res 2005). Made up for testing until a clinician confirms it."
+  },
+  {
+    "instrument": "oxfordhip",
+    "name": "Oxford Hip Score",
+    "taskName": "Oxford Hip Score",
+    "label": "Score",
+    "places": 0,
+    "worse": "down",
+    "default": 8,
+    "min": 1,
+    "max": 48,
+    "source": "The Oxford scores' published minimal important change is of this order (Beard et al., J Clin Epidemiol 2015, on meaningful change in the Oxford hip and knee scores). Made up for testing until a clinician confirms it."
+  },
+  {
+    "instrument": "oxfordknee",
+    "name": "Oxford Knee Score",
+    "taskName": "Oxford Knee Score",
+    "label": "Score",
+    "places": 0,
+    "worse": "down",
+    "default": 7,
+    "min": 1,
+    "max": 48,
+    "source": "The same paper as the hip score's; the knee score's figure is usually quoted a little lower. Made up for testing until a clinician confirms it."
+  }
+]

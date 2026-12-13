@@ -1,0 +1,138 @@
+[
+  {
+    "name": "a hip score far below baseline asks for review",
+    "instrument": "oxfordhip",
+    "baseline": 30,
+    "followUp": 18,
+    "threshold": 8,
+    "review": "Review PROMs: Oxford Hip Score fell by 12 since baseline"
+  },
+  {
+    "name": "exactly at the threshold asks for review",
+    "instrument": "oxfordhip",
+    "baseline": 30,
+    "followUp": 22,
+    "threshold": 8,
+    "review": "Review PROMs: Oxford Hip Score fell by 8 since baseline"
+  },
+  {
+    "name": "one point short of the threshold doesn't",
+    "instrument": "oxfordhip",
+    "baseline": 30,
+    "followUp": 23,
+    "threshold": 8,
+    "review": ""
+  },
+  {
+    "name": "a point past the threshold does",
+    "instrument": "oxfordhip",
+    "baseline": 30,
+    "followUp": 21,
+    "threshold": 8,
+    "review": "Review PROMs: Oxford Hip Score fell by 9 since baseline"
+  },
+  {
+    "name": "better than baseline asks for nothing",
+    "instrument": "oxfordhip",
+    "baseline": 20,
+    "followUp": 44,
+    "threshold": 8,
+    "review": ""
+  },
+  {
+    "name": "the same as baseline asks for nothing",
+    "instrument": "oxfordknee",
+    "baseline": 20,
+    "followUp": 20,
+    "threshold": 7,
+    "review": ""
+  },
+  {
+    "name": "the knee score has its own name in the task",
+    "instrument": "oxfordknee",
+    "baseline": 41,
+    "followUp": 30,
+    "threshold": 7,
+    "review": "Review PROMs: Oxford Knee Score fell by 11 since baseline"
+  },
+  {
+    "name": "EQ-5D-5L's index is written to three places",
+    "instrument": "eq5d5l",
+    "baseline": 0.812,
+    "followUp": 0.692,
+    "threshold": 0.07,
+    "review": "Review PROMs: EQ-5D-5L index fell by 0.120 since baseline"
+  },
+  {
+    "name": "EQ-5D-5L exactly at the threshold asks for review",
+    "instrument": "eq5d5l",
+    "baseline": 0.5,
+    "followUp": 0.43,
+    "threshold": 0.07,
+    "review": "Review PROMs: EQ-5D-5L index fell by 0.070 since baseline"
+  },
+  {
+    "name": "EQ-5D-5L just inside the threshold asks for nothing",
+    "instrument": "eq5d5l",
+    "baseline": 0.5,
+    "followUp": 0.44,
+    "threshold": 0.07,
+    "review": ""
+  },
+  {
+    "name": "a drop that is exactly the threshold once rounded fires, whatever binary arithmetic says",
+    "instrument": "eq5d5l",
+    "baseline": 0.57,
+    "followUp": 0.5,
+    "threshold": 0.07,
+    "review": "Review PROMs: EQ-5D-5L index fell by 0.070 since baseline"
+  },
+  {
+    "name": "a negative index below a negative baseline still asks for review",
+    "instrument": "eq5d5l",
+    "baseline": -0.1,
+    "followUp": -0.3,
+    "threshold": 0.07,
+    "review": "Review PROMs: EQ-5D-5L index fell by 0.200 since baseline"
+  },
+  {
+    "name": "no baseline asks for nothing (question 3)",
+    "instrument": "oxfordhip",
+    "baseline": null,
+    "followUp": 2,
+    "threshold": 8,
+    "review": ""
+  },
+  {
+    "name": "an Incomplete follow-up asks for nothing",
+    "instrument": "oxfordhip",
+    "baseline": 30,
+    "followUp": null,
+    "threshold": 8,
+    "review": ""
+  },
+  {
+    "name": "a trust's check-in has no measure, so it is never compared",
+    "instrument": "checkin:7f1b4f6a-0000-4000-8000-000000000001",
+    "baseline": 30,
+    "followUp": 2,
+    "threshold": 8,
+    "review": ""
+  },
+  {
+    "name": "an instrument Preopsis doesn't know asks for nothing",
+    "instrument": "mmse2",
+    "baseline": 30,
+    "followUp": 2,
+    "threshold": 8,
+    "review": ""
+  },
+  {
+    "name": "a trust's own tighter threshold fires where the platform's wouldn't",
+    "instrument": "oxfordhip",
+    "baseline": 30,
+    "followUp": 26,
+    "threshold": 4,
+    "review": "Review PROMs: Oxford Hip Score fell by 4 since baseline"
+  }
+]
