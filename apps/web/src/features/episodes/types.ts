@@ -56,6 +56,10 @@ export type Episode = EpisodeRow & {
   cancelReason: string | null;
   /** S22: the status it was archived from, which un-archive restores; null unless archived. */
   archivedFrom: EpisodeStatus | null;
+  /** S58 (PRM-03): a PROMs follow-up is still open, so the episode is marked and on that worklist. */
+  promsFollowUp?: boolean;
+  /** S58 (PRM-04): when the follow-ups were stopped, or null. */
+  promsOptedOutAt?: string | null;
   /**
    * S42: the auto-triage while it stands (null when the HQ's rules didn't move it on, or a re-open
    * ended it): the rule, the stamp's words, when; whether the patient's message waits for Checked;

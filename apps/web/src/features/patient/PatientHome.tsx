@@ -13,14 +13,21 @@
 // PROMs (S57, answers 4): once the HQ is sent, the card lists its questionnaires about how they
 // are (Go's `proms`): one to do opens on its own (/home/episodes/<id>/proms/<form>); one sent says so.
 //
+// PROMs follow-ups (S58; PRM-03, PRM-04): a questionnaire the hospital has asked for after the
+// operation sits at the top of the card's PROMs, with the day to answer by; a Missed one says so
+// and can't be opened. **Stop these follow-up questionnaires** is under them, behind a
+// confirmation (POST /p/episodes/<id>/proms/opt-out): nothing more is sent, and only the hospital
+// can start them again.
+//
 // Close my account (S22, EPI-09): at the bottom, behind an inline confirmation that warns about
 // any questionnaire not yet sent. The login goes; the hospitals keep their records.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { Alert, Badge, Button, Card, Center, Group, Loader, Stack, Text, TextInput, Title } from "@mantine/core";
 import { ApiError, api } from "@/lib/api";
-import { formatShortDate } from "@/lib/format";
+import { formatDayOf, formatShortDate } from "@/lib/format";
 import { closedText, stateOf, unsentWarning, type EpisodeState } from "./home";
+import { afterOperationWords, baselineTitle, comingNote, comingTitle, followupNote, followupTitle, isFollowUp, stoppedNote, type HomeProm } from "./followups";
 import { PatientFrame, SignedOut } from "./PatientHQ";
 import { PatientInformation } from "@/features/information/PatientInformation";
 import { PatientFiles } from "./PatientFiles";
@@ -30,8 +37,11 @@ type HomeEpisode = { id: string; patientName: string; hospital: string; question
   sent: boolean;
   /** The card shows its Files (S51): the hospital has files, and the episode isn't cancelled or archived. */
   filesOn: boolean;
-  /** Its PROMs once the HQ is sent (S57): to do, in progress or sent. */
-  proms?: { id: string; name: string; state: "to_do" | "in_progress" | "sent" }[];
+  /** Its PROMs once the HQ is sent (S57), and each follow-up the hospital has asked for (S58). */
+  proms?: HomeProm[];
+  /** S58 (PRM-04): the episode has follow-ups, so the card offers to stop them; and whether they're stopped. */
+  promsFollowUps?: boolean;
+  promsStopped?: boolean;
 };
 type Home = { firstName: string; episodes: HomeEpisode[]; contacts: { mobile: string; email: string } };
 
@@ -92,8 +102,11 @@ export function PatientHome() {
                     </Button>
                   )}
                 </Group>
-                {/* S57: its questionnaires about how they are, once the HQ is sent. */}
-                {(e.proms?.length ?? 0) > 0 && <HomeProms episodeId={e.id} proms={e.proms ?? []} />}
+                {/* S57, S58: its questionnaires about how they are, and the follow-ups after the operation. */}
+                {((e.proms?.length ?? 0) > 0 || e.promsFollowUps || e.promsStopped) && (
+                  <HomeProms episodeId={e.id} proms={e.proms ?? []} followUps={e.promsFollowUps ?? false}
+                    stopped={e.promsStopped ?? false} onChange={load} />
+                )}
                 {/* S36 (INF-04): the episode's videos, leaflets and the hospital's contact details; none once cancelled or closed. */}
                 {e.state !== "cancelled" && e.state !== "closed" && <PatientInformation episodeId={e.id} />}
                 {/* S51 (FIL-02): the files shared with them and their own, while it's open (Go's filesOn). */}
@@ -109,27 +122,116 @@ export function PatientHome() {
   );
 }
 
-/** The episode's PROMs (S57): each one to do or in progress with Start or Continue, a sent one marked. */
-function HomeProms({ episodeId, proms }: { episodeId: string; proms: NonNullable<HomeEpisode["proms"]> }) {
-  const open = proms.filter((p) => p.state !== "sent");
-  return (
-    <Stack gap={6} mt={4} data-testid="home-proms">
-      <Text size="sm" fw={600}>
-        {open.length === 0 ? "Questions about how you are" : open.length === 1 ? "One more short questionnaire" : `${open.length} more short questionnaires`}
-      </Text>
-      {proms.map((p) => (
-        <Group key={p.id} justify="space-between" wrap="nowrap" data-testid={`home-proms-${p.name}`}>
+/**
+ * The episode's PROMs: the follow-ups the hospital has asked for since the operation first (S58),
+ * then the ones asked before it (S57), each group under its own heading, and last the line that
+ * says more are coming (verification 4, finding 3). Each one to do or in progress has Start or Continue; a sent one
+ * is marked; one that's over says why and has no button.
+ */
+function HomeProms({ episodeId, proms, followUps, stopped, onChange }: {
+  episodeId: string; proms: HomeProm[]; followUps: boolean; stopped: boolean; onChange: () => void;
+}) {
+  const after = proms.filter(isFollowUp);
+  const before = proms.filter((p) => !isFollowUp(p));
+  const coming = comingNote(proms, followUps);
+  const row = (p: HomeProm) => {
+    const note = followupNote(p, formatDayOf);
+    const open = p.state === "to_do" || p.state === "in_progress";
+    return (
+      <div key={p.id} data-testid={`home-proms-${p.name}`}>
+        <Group justify="space-between" wrap="nowrap">
           <Text size="sm" style={{ minWidth: 0 }}>{p.name}</Text>
-          {p.state === "sent" ? (
-            <Badge color="green" variant="light" style={{ flexShrink: 0 }}>Sent</Badge>
-          ) : (
+          {open ? (
             <Button size="compact-sm" component={Link} to={`/home/episodes/${episodeId}/proms/${p.id}`} style={{ flexShrink: 0 }}>
               {p.state === "in_progress" ? "Continue" : "Start"}
             </Button>
+          ) : (
+            <Badge color={p.state === "sent" ? "green" : "gray"} variant="light" style={{ flexShrink: 0 }}>
+              {p.state === "sent" ? "Sent" : p.state === "missed" ? "Not answered" : "Stopped"}
+            </Badge>
           )}
         </Group>
-      ))}
+        {note && <Text size="xs" c="dimmed">{note}</Text>}
+      </div>
+    );
+  };
+  return (
+    <Stack gap={6} mt={4} data-testid="home-proms">
+      {after.length > 0 && (
+        <>
+          <Text size="sm" fw={600} data-testid="home-followups-title">
+            {followupTitle(proms, afterOperationWords)}
+          </Text>
+          {after.map(row)}
+        </>
+      )}
+      {before.length > 0 && (
+        <>
+          <Text size="sm" fw={600} data-testid="home-baselines-title">{baselineTitle(proms)}</Text>
+          {before.map(row)}
+        </>
+      )}
+      {/* A follow-up is listed only once the hospital has asked for it, so while none is the
+          patient's to answer the card says they're coming rather than offering to stop nothing
+          (verification 2, finding 3; test report 7, "found while exploring" 2: a listed one
+          already over doesn't silence it). It has its own heading, so questionnaires already
+          answered before the operation aren't read as the ones still to come (verification 4,
+          finding 3). */}
+      {coming && (
+        <>
+          <Text size="sm" fw={600}>{comingTitle}</Text>
+          <Text size="xs" c="dimmed" data-testid="home-followups-coming">{coming}</Text>
+        </>
+      )}
+      {/* Only while something is still waiting (Go's promsFollowUps: an open follow-up), or to say
+          they're already stopped (test report 1, "found while exploring" 3). */}
+      {(followUps || stopped) && <StopFollowUps episodeId={episodeId} stopped={stopped} onChange={onChange} />}
     </Stack>
+  );
+}
+
+/**
+ * "Stop these follow-up questionnaires" (PRM-04, S58 question 4), behind a confirmation. Only the
+ * hospital can start them again, at the patient's request, so the confirmation says so.
+ */
+function StopFollowUps({ episodeId, stopped, onChange }: { episodeId: string; stopped: boolean; onChange: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const stop = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/p/episodes/${episodeId}/proms/opt-out`, { method: "POST" });
+      onChange();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  if (stopped) {
+    return (
+      <Text size="xs" c="dimmed" data-testid="home-followups-stopped">{stoppedNote}</Text>
+    );
+  }
+  return (
+    <div data-testid="home-stop-followups">
+      {!confirming ? (
+        <Button size="compact-xs" variant="subtle" onClick={() => setConfirming(true)}>Stop these follow-up questionnaires</Button>
+      ) : (
+        <Stack gap="xs" mt={4}>
+          <Text size="xs">
+            We&apos;ll stop sending you these questionnaires about how you are. Your care isn&apos;t affected. If you change your mind,
+            please contact the hospital.
+          </Text>
+          {error && <Alert color="red" p="xs">{error}</Alert>}
+          <Group gap="xs">
+            <Button size="compact-sm" color="red" onClick={stop} loading={busy}>Stop them</Button>
+            <Button size="compact-sm" variant="subtle" onClick={() => { setConfirming(false); setError(""); }} disabled={busy}>Keep them</Button>
+          </Group>
+        </Stack>
+      )}
+    </div>
   );
 }
 

@@ -19,3 +19,7 @@ export const formatShortDate = (iso: string) => new Date(iso).toLocaleDateString
 
 /** The day in the medium style, in the browser's time zone: "3 Mar 2026" in en-GB (S25's pre-fill dates). */
 export const formatDay = (iso: string) => new Intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(iso));
+
+/** A YYYY-MM-DD date in the medium style ("5 Aug 2027" in en-GB): the same day in every time zone. */
+export const formatDayOf = (ymd: string) =>
+  new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeZone: "UTC" }).format(new Date(ymd + "T00:00:00Z"));

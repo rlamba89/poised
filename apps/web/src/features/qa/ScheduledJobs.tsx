@@ -13,9 +13,8 @@ import { api } from "@/lib/api";
 import { SIGN_IN_FIRST, qaError } from "./access";
 import { formatDateTime } from "@/lib/format";
 import { fromLocalInput, toLocalInput } from "@/lib/localTime";
-import { addDays, ceilMinute, offsetMinutes, whoRuns } from "./jobsTime";
+import { addDays, ceilMinute, offsetMinutes, runWords, whoRuns, type RunSummary } from "./jobsTime";
 
-type Summary = { asOf: string; jobs: number; reminders: number; notResponding: number; archived: number; failed: number };
 type Clock = { timer: boolean; runner: "timer" | "schedule"; intervalSeconds: number; offsetMinutes: number; lastTickAt: string | null; lastTickAsOf: string | null };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -65,15 +64,8 @@ export function ScheduledJobs() {
     }
     setRunning(true);
     try {
-      const s = await api<Summary>("/qa/jobs/run", { method: "POST", body: JSON.stringify({ asOf: when }) });
-      setRan({
-        ok: s.failed === 0,
-        text:
-          `Ran ${plural(s.jobs, "job", "jobs")} as of ${formatDateTime(s.asOf)}: ` +
-          `${plural(s.reminders, "reminder", "reminders")} sent, ${s.notResponding} marked "not responding", ` +
-          `${plural(s.archived, "episode", "episodes")} archived` +
-          (s.failed ? `, ${s.failed} failed (see the API's log).` : "."),
-      });
+      const s = await api<RunSummary>("/qa/jobs/run", { method: "POST", body: JSON.stringify({ asOf: when }) });
+      setRan({ ok: s.failed === 0, text: runWords(s, formatDateTime) });
     } catch (e) {
       setRan({ ok: false, text: (e as Error).message });
     } finally {

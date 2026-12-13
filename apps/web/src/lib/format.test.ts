@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, resetConfigForTests } from "./config";
-import { formatDate, formatDateTime, formatDay, formatOptionalDate, formatShortDate } from "./format";
+import { formatDate, formatDateTime, formatDay, formatDayOf, formatOptionalDate, formatShortDate } from "./format";
 
 // The dates follow the deployment's locale from GET /api/config (A-20), not a hardcoded one.
 async function withLocale(locale: string) {
@@ -77,3 +77,13 @@ describe("formatDay (where a pre-filled answer came from, S25)", () => {
   });
 });
 
+// S58 (verification 1, finding 5): a day the server has already worked out at the hospital, so
+// every reader sees the same date wherever they are.
+describe("formatDayOf (a YYYY-MM-DD day, such as a follow-up's last day)", () => {
+  it("in the deployment's locale, in no time zone", async () => {
+    await withLocale("en-GB");
+    expect(formatDayOf("2027-08-05")).toBe("5 Aug 2027");
+    await withLocale("en-US");
+    expect(formatDayOf("2027-08-05")).toBe("Aug 5, 2027");
+  });
+});

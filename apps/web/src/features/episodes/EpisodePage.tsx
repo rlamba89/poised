@@ -114,6 +114,11 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
             // EPI-02 (S16): the HQ wasn't sent by the hospital's "not responding" day; hidden once archived (S27).
             <Badge color="red" variant="light" data-testid="not-responding">Not responding</Badge>
           )}
+          {e.promsFollowUp && (
+            // S58 (PRM-03, question 1): no `recovery` status; a discharged episode waiting for a
+            // PROMs follow-up is marked, and is on the PROMs follow-up worklist.
+            <Badge color="blue" variant="light" data-testid="proms-follow-up">PROMs follow-up</Badge>
+          )}
           {standingFlagNames(data.flags).map((name) => <FlagBadge key={name} name={name} />)}
           {inviteFailed.length > 0 && !e.patientSubmittedAt && (
             // OPS-05 (S17): a text or email of the latest invite, or a later reminder, didn't reach the patient.
@@ -177,7 +182,9 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
       <QuestionSets base={base} episode={e} hq={hq} onReviewed={reload} />
 
       <Card withBorder>
-        <StatusControl path={path} detail={data} onChanged={reload} />
+        {/* A discharge schedules the PROMs follow-ups, and its undo removes them, so the PROMs
+            card is read again too (test report 1, "found while exploring" 1). */}
+        <StatusControl path={path} detail={data} onChanged={() => { reload(); if (data.promsOn) proms.load(); }} />
         {statusFailed.length > 0 && (
           // S21 (EPI-08): a message about a status change that didn't reach the patient.
           <Alert color="red" mt="sm" title="Message not delivered" data-testid="status-undelivered">
@@ -198,7 +205,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
       <AssessmentsPanel path={path} episode={e} assessments={assessments} hq={hq.hq}
         readings={obs.view && obs.view !== "off" ? obs.view.readings : undefined} inputs={inputsState(hq, obs)} />
 
-      <PromsPanel path={path} episode={e} proms={proms} />
+      <PromsPanel path={path} episode={e} proms={proms} onChanged={reload} />
 
       <FilesPanel path={path} episode={e} files={files} onChanged={reload} />
 

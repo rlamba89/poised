@@ -1,3 +1,7 @@
+// S58 (PRM-03, PRM-04): under the baselines, the follow-ups after discharge, each with its state
+// (Not due, Due, Reminded, Not told, Started, Completed, Missed, Opted out, Closed) and its
+// window, and "Stop these follow-up questionnaires" / "Start them again", each with a reason.
+//
 // The episode's PROMs card (S57, PRM-01, PRM-02): each baseline with its state and result (EQ-5D-5L:
 // the profile, index and health today; an Oxford score out of 48), a note while one isn't
 // completed (it never holds the episode up: S57 answers 5), the plan's lines the hospital can't use
@@ -6,14 +10,14 @@
 // the forms: S57 test report 1, F2): every read is an audit row. Gone while PROMs are
 // off at the hospital (the episode GET's promsOn, or a 403).
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Badge, Button, Card, Group, Stack, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Group, Stack, Text, Textarea, Title } from "@mantine/core";
 import { Link } from "react-router";
-import { EQ5D5L_VALUE_SETS, lineTimeWords } from "@poised/clinical";
+import { EQ5D5L_VALUE_SETS } from "@poised/clinical";
 import { ApiError, api } from "@/lib/api";
 import { eq5d5lValueSet } from "@/lib/config";
-import { formatDay } from "@/lib/format";
+import { formatDay, formatDayOf } from "@/lib/format";
 import { resultLines } from "@/features/proms/proms";
-import { baselineNote, laterText, notUsedText, stateText, type PromsPanelData } from "./promsWords";
+import { baselineNote, baselineText, canFillIn, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, notUsedText, stateText, waitingFollowUps, type PanelForm, type PromsPanelData } from "./promsWords";
 import type { Episode } from "./types";
 
 export function usePromsPanel(path: string, on: boolean | undefined) {
@@ -38,9 +42,9 @@ export function usePromsPanel(path: string, on: boolean | undefined) {
   return { view: on === false ? ("off" as const) : view, error, load };
 }
 
-const STATE_COLOR = { not_started: "gray", started: "orange", completed: "green" } as const;
-
-export function PromsPanel({ path, episode, proms }: { path: string; episode: Episode; proms: ReturnType<typeof usePromsPanel> }) {
+export function PromsPanel({ path, episode, proms, onChanged }: {
+  path: string; episode: Episode; proms: ReturnType<typeof usePromsPanel>; onChanged: () => void;
+}) {
   if (proms.view === "off") return null;
   if (!proms.view) return proms.error ? <Alert color="red">{proms.error}</Alert> : null;
   const v = proms.view;
@@ -50,40 +54,109 @@ export function PromsPanel({ path, episode, proms }: { path: string; episode: Ep
   const notUsed = notUsedText(v.lines, v.hospital);
   const later = laterText(v.lines);
   const canFill = episode.status !== "cancelled" && episode.status !== "archived";
+  const baselines = v.forms.filter((f) => f.at === "baseline");
+  const followUps = v.forms.filter((f) => f.at === "after_discharge");
+  const row = (f: PanelForm) => (
+    <Card key={f.id} withBorder p="sm" data-testid={`proms-form-${f.name}`}>
+      <Group justify="space-between" wrap="wrap" gap="xs">
+        <div style={{ minWidth: 0 }}>
+          <Text fw={600}>{f.name}</Text>
+          <Text size="sm" c="dimmed">{formTimeWords(f)}</Text>
+          {followupDatesText(f, formatDay, formatDayOf) && (
+            <Text size="sm" c="dimmed" data-testid="proms-when">{followupDatesText(f, formatDay, formatDayOf)}</Text>
+          )}
+        </div>
+        <Group gap="xs">
+          <Badge color={followupColor(f.state)} variant="light">{followupStateText(f, formatDay)}</Badge>
+          {canFillIn(f, new Date()) && canFill && (
+            <Button size="compact-sm" variant="default" component={Link} to={`${path}/patient-form/proms/${f.id}`}>Fill in for the patient</Button>
+          )}
+        </Group>
+      </Group>
+      {f.state === "completed" && (
+        <Stack gap={0} mt="xs" data-testid="proms-result">
+          {f.result
+            ? resultLines(f.result, valueSet).map((line) => <Text key={line} size="sm">{line}</Text>)
+            : <Text size="sm" c="orange.8">The score couldn&apos;t be worked out. The answers are kept.</Text>}
+        </Stack>
+      )}
+    </Card>
+  );
   return (
     <Card withBorder data-testid="proms-panel">
       <Title order={4}>PROMs</Title>
-      <Text size="sm" c="dimmed" mb="xs">
-        {v.withHq ? "Before the operation, asked with the HQ as its last sections." : "Before the operation, asked once the HQ is sent."}
-      </Text>
+      {baselineText(v.forms, v.withHq) && (
+        <Text size="sm" c="dimmed" mb="xs" data-testid="proms-baseline-how">{baselineText(v.forms, v.withHq)}</Text>
+      )}
       <Stack gap="sm">
-        {v.forms.map((f) => (
-          <Card key={f.id} withBorder p="sm" data-testid={`proms-form-${f.name}`}>
-            <Group justify="space-between" wrap="wrap" gap="xs">
-              <div style={{ minWidth: 0 }}>
-                <Text fw={600}>{f.name}</Text>
-                <Text size="sm" c="dimmed">{lineTimeWords({ at: f.at, days: f.days ?? undefined, window: undefined })}</Text>
-              </div>
-              <Group gap="xs">
-                <Badge color={STATE_COLOR[f.state]} variant="light">{stateText(f, formatDay)}</Badge>
-                {f.state !== "completed" && canFill && (
-                  <Button size="compact-sm" variant="default" component={Link} to={`${path}/patient-form/proms/${f.id}`}>Fill in for the patient</Button>
-                )}
-              </Group>
-            </Group>
-            {f.state === "completed" && (
-              <Stack gap={0} mt="xs" data-testid="proms-result">
-                {f.result
-                  ? resultLines(f.result, valueSet).map((line) => <Text key={line} size="sm">{line}</Text>)
-                  : <Text size="sm" c="orange.8">The score couldn&apos;t be worked out. The answers are kept.</Text>}
-              </Stack>
-            )}
-          </Card>
-        ))}
+        {baselines.map(row)}
         {note && <Text size="sm" c="orange.8" data-testid="proms-baseline-note">{note}</Text>}
+        {followUps.length > 0 && (
+          <>
+            <Title order={5} mt="xs">After discharge</Title>
+            {followUps.map(row)}
+          </>
+        )}
         {notUsed && <Text size="sm" data-testid="proms-not-used">{notUsed}</Text>}
-        {later && <Text size="sm" c="dimmed" data-testid="proms-later">{later}</Text>}
+        {later && followUps.length === 0 && <Text size="sm" c="dimmed" data-testid="proms-later">{later}</Text>}
+        {/* Stopping them is offered only while something is still waiting, or to start them again
+            once they're stopped (test report 1, "found while exploring" 3). */}
+        {(waitingFollowUps(v.forms).length > 0 || v.optedOut) && canFill && (
+          <OptOut path={path} v={v} onDone={() => { proms.load(); onChanged(); }} />
+        )}
       </Stack>
     </Card>
+  );
+}
+
+/**
+ * Stopping an episode's follow-ups on the patient's behalf, and starting them again at their
+ * request (PRM-04, S58 question 4). A reason is required either way, and goes in the General notes.
+ */
+function OptOut({ path, v, onDone }: { path: string; v: PromsPanelData; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const stopped = v.optedOut != null;
+  const send = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`${path}/proms/${stopped ? "resume" : "opt-out"}`, { method: "POST", body: JSON.stringify({ reason }) });
+      setOpen(false);
+      setReason("");
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div data-testid="proms-opt-out">
+      {stopped && (
+        <Alert color="gray" p="xs" mb="xs">
+          Follow-up questionnaires stopped{v.optedOut?.byName ? ` by ${v.optedOut.byName}` : " by the patient"}
+          {v.optedOut?.at ? ` on ${formatDay(v.optedOut.at)}` : ""}
+          {v.optedOut?.reason ? `: ${v.optedOut.reason}` : ""}.
+        </Alert>
+      )}
+      {!open ? (
+        <Button size="compact-sm" variant="default" onClick={() => setOpen(true)}>
+          {stopped ? "Start the follow-up questionnaires again" : "Stop these follow-up questionnaires"}
+        </Button>
+      ) : (
+        <Stack gap="xs">
+          <Textarea label="Reason" autosize minRows={2} value={reason} onChange={(e) => setReason(e.currentTarget.value)}
+            description={stopped ? "Why they're being started again (the patient's request)." : "Why they're being stopped."} />
+          {error && <Alert color="red" p="xs">{error}</Alert>}
+          <Group gap="xs">
+            <Button size="sm" onClick={send} loading={busy}>{stopped ? "Start them again" : "Stop them"}</Button>
+            <Button size="sm" variant="subtle" onClick={() => { setOpen(false); setError(""); }} disabled={busy}>Cancel</Button>
+          </Group>
+        </Stack>
+      )}
+    </div>
   );
 }

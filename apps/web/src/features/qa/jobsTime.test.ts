@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, ceilMinute, offsetMinutes, whoRuns } from "./jobsTime";
+import { addDays, ceilMinute, offsetMinutes, runWords, whoRuns } from "./jobsTime";
 
 describe("the jobs page's times", () => {
   it("rounds up to the next whole minute, so a preset is never early", () => {
@@ -20,6 +20,30 @@ describe("the jobs page's times", () => {
     expect(offsetMinutes(1.5, 0)).toBeNull();
     expect(offsetMinutes(90, 1)).toBeNull(); // more than 90 days
     expect(offsetMinutes(90, 0)).toBe(129600);
+  });
+});
+
+// What a run did (test report 1, "found while exploring" 5: the PROMs follow-up counts were
+// missing, so a run that opened four follow-ups read "0 reminders sent").
+describe("runWords", () => {
+  const sum = { asOf: "2026-12-06T09:00:00Z", jobs: 2, reminders: 1, notResponding: 0, archived: 0, failed: 0,
+    promsDue: 0, promsReminders: 0, promsMissed: 0, promsClosed: 0 };
+  const when = "6 Dec 2026, 09:00";
+  it("says the HQ's own work, and nothing about PROMs when there was none", () => {
+    expect(runWords(sum, () => when)).toBe('Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived.');
+  });
+  it("adds the PROMs follow-ups it asked for, reminded, missed and closed", () => {
+    expect(runWords({ ...sum, promsDue: 4, promsMissed: 2 }, () => when)).toBe(
+      'Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived, '
+      + "4 PROMs follow-ups asked for, 2 missed.",
+    );
+    expect(runWords({ ...sum, promsReminders: 1, promsClosed: 3 }, () => when)).toBe(
+      'Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived, '
+      + "1 PROMs follow-up reminded, 3 closed.",
+    );
+  });
+  it("says how many jobs failed", () => {
+    expect(runWords({ ...sum, failed: 2 }, () => when)).toContain(", 2 failed (see the API's log).");
   });
 });
 

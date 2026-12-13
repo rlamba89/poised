@@ -26,6 +26,45 @@ export function offsetMinutes(days: number, hours: number): number | null {
   return m > 90 * 24 * 60 ? null : m;
 }
 
+/** "1 reminder", "2 reminders". */
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What one run did (POST /api/qa/jobs/run), as the summary it answers with. */
+export type RunSummary = {
+  asOf: string;
+  jobs: number;
+  reminders: number;
+  notResponding: number;
+  archived: number;
+  /** S58: the PROMs follow-ups opened with their message, reminded, Missed and closed. */
+  promsDue: number;
+  promsReminders: number;
+  promsMissed: number;
+  promsClosed: number;
+  failed: number;
+};
+
+/**
+ * A run in words. The PROMs follow-up counts are said only when the run did some of that work, so
+ * a run that opened four follow-ups no longer reads "0 reminders sent" and nothing else (test
+ * report 1, "found while exploring" 5). `when` formats the moment.
+ */
+export function runWords(s: RunSummary, when: (iso: string) => string): string {
+  const proms = [
+    s.promsDue ? `${plural(s.promsDue, "PROMs follow-up", "PROMs follow-ups")} asked for` : "",
+    s.promsReminders ? `${plural(s.promsReminders, "PROMs follow-up", "PROMs follow-ups")} reminded` : "",
+    s.promsMissed ? `${s.promsMissed} missed` : "",
+    s.promsClosed ? `${s.promsClosed} closed` : "",
+  ].filter(Boolean);
+  return (
+    `Ran ${plural(s.jobs, "job", "jobs")} as of ${when(s.asOf)}: ` +
+    `${plural(s.reminders, "reminder", "reminders")} sent, ${s.notResponding} marked "not responding", ` +
+    `${plural(s.archived, "episode", "episodes")} archived` +
+    (proms.length ? `, ${proms.join(", ")}` : "") +
+    (s.failed ? `, ${s.failed} failed (see the API's log).` : ".")
+  );
+}
+
 /**
  * Who runs the jobs by themselves (GET /api/qa/jobs `runner`): locally the API's timer (S16),
  * on AWS the jobs Lambda's schedule (S17), every intervalSeconds.
