@@ -3,12 +3,14 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/rlamba89/poised/apps/api/internal/chapter"
@@ -241,7 +243,7 @@ func (s *server) submitProms(w http.ResponseWriter, r *http.Request, f form) {
 	var note string
 	ok := s.inTx(w, r, func(q *db.Queries) bool {
 		var err error
-		note, err = s.sendProms(ctx, q, f.FormID, *f.Proms, f.QuestionnaireName, deref(f.PromsAt), f.PromsDays, f.enteredBy)
+		note, err = s.sendProms(ctx, q, f, f.FormID, *f.Proms, f.QuestionnaireName, deref(f.PromsAt), f.PromsDays)
 		if err == errAlreadySent {
 			writeError(w, http.StatusConflict, "These answers have already been sent.")
 			return false
@@ -263,8 +265,14 @@ var errAlreadySent = fmt.Errorf("already sent")
 
 // sendProms sends one PROMs form in the transaction q: frozen, with its result from the evaluate
 // service (or the error, if it couldn't be worked out: the send still goes through, and the PROMs
-// panel says so). It returns the General notes line to write once it's saved.
-func (s *server) sendProms(ctx context.Context, q *db.Queries, formID uuid.UUID, instrument, name, at string, days *int32, enteredBy uuid.UUID) (string, error) {
+// panel says so), and, for a follow-up much worse than the patient's baseline, the review task
+// (S59, promsReviewTask). It returns the General notes line to write once it's saved; the task has
+// its own automatic line, written here.
+//
+// f names the episode and its place (any PROMs form of the episode will do: the thresholds are the
+// trust's and the review team is the hospital's).
+func (s *server) sendProms(ctx context.Context, q *db.Queries, f form, formID uuid.UUID, instrument, name, at string, days *int32) (string, error) {
+	enteredBy := f.enteredBy
 	n, err := q.SubmitPromsForm(ctx, db.SubmitPromsFormParams{FormID: formID, SubmittedBy: uuid.NullUUID{UUID: enteredBy, Valid: enteredBy != uuid.Nil}})
 	if err != nil {
 		return "", err
@@ -281,14 +289,19 @@ func (s *server) sendProms(ctx context.Context, q *db.Queries, formID uuid.UUID,
 		return "", err
 	}
 	res, err := s.eval.Proms(ctx, evaluate.PromsInput{FormID: formID, Instrument: instrument, Answers: answers, ValueSet: s.cfg.Country.Eq5d5lValueSet})
+	var result json.RawMessage
 	if err != nil {
 		log.Printf("%s form %s: %v", evaluate.FailedMarker, formID, err)
 		msg := err.Error()
 		err = q.AddFormOutput(ctx, db.AddFormOutputParams{FormID: formID, Error: &msg})
 	} else {
+		result = res.Result
 		err = q.AddFormOutput(ctx, db.AddFormOutputParams{FormID: formID, Result: res.Result, EvaluatorVersion: &res.Evaluator})
 	}
 	if err != nil {
+		return "", err
+	}
+	if err := s.promsReviewTask(ctx, q, f, formID, instrument, at, result); err != nil {
 		return "", err
 	}
 	who := "by the patient"
@@ -320,7 +333,7 @@ func (s *server) sendStartedProms(ctx context.Context, q *db.Queries, f form) ([
 			continue
 		}
 		sent[r.ID] = true
-		note, err := s.sendProms(ctx, q, r.ID, r.Proms, r.Name, r.PromsAt, r.PromsDays, f.enteredBy)
+		note, err := s.sendProms(ctx, q, f, r.ID, r.Proms, r.Name, r.PromsAt, r.PromsDays)
 		if err == errAlreadySent {
 			continue // sent on its own since the list was read (e.g. by staff): that send has its result and note
 		}
@@ -330,6 +343,50 @@ func (s *server) sendStartedProms(ctx context.Context, q *db.Queries, f form) ([
 		notes = append(notes, note)
 	}
 	return notes, nil
+}
+
+// promsReviewTask adds the review task a follow-up much worse than the patient's baseline needs
+// (S59, PRM-05, answers 1 and 2), in the send's transaction, as S43's rule actions are: one task
+// for the hospital's review team, naming the form so it can never be made twice, with an automatic
+// General notes line.
+//
+// Nothing happens for a baseline, for a trust's own check-in (no measure, so no baseline to compare
+// with), when the evaluate service couldn't work the score out, when the score is Incomplete, or
+// when the patient never completed a baseline for the instrument (question 3: the score is shown,
+// nothing is worked out and nothing is asked for).
+func (s *server) promsReviewTask(ctx context.Context, q *db.Queries, f form, formID uuid.UUID, instrument, at string, result json.RawMessage) error {
+	if at != proms.AfterDischarge {
+		return nil
+	}
+	value, ok := proms.Value(instrument, result)
+	if !ok {
+		return nil
+	}
+	raw, err := q.PromsBaselineResult(ctx, db.PromsBaselineResultParams{EpisodeID: f.ID, Proms: &instrument})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // no baseline: nothing to compare with
+	}
+	if err != nil {
+		return err
+	}
+	baseline, ok := proms.Value(instrument, raw)
+	if !ok {
+		return nil // the baseline's score is Incomplete, or it has no index: as no baseline
+	}
+	v, err := settingsIn(ctx, q, f.OrgID, f.HospitalID)
+	if err != nil {
+		return err
+	}
+	title, what := proms.Review(instrument, &baseline, &value, proms.Thresholds(v)[instrument])
+	if title == "" {
+		return nil
+	}
+	team := proms.ReviewTeam(v)
+	n, err := q.CreatePromsReviewTask(ctx, db.CreatePromsReviewTaskParams{EpisodeID: f.ID, Title: title, Team: team, FormID: uuid.NullUUID{UUID: formID, Valid: true}})
+	if err != nil || n == 0 {
+		return err
+	}
+	return q.AddAutomaticEpisodeEventNow(ctx, db.AddAutomaticEpisodeEventNowParams{EpisodeID: f.ID, Text: proms.ReviewNote(what, team)})
 }
 
 // promsFormView is one PROMs form on the episode's PROMs panel.
@@ -411,8 +468,9 @@ func formsStarted(rows []db.ListEpisodePromsFormsRow) map[uuid.UUID]bool {
 }
 
 // getEpisodeProms is the episode's PROMs panel (S57): its baselines with their state and result,
-// and the plan's lines as copied, those the hospital may not use marked (S57 answers 3). Any
-// clinician at the hospital; 403 while PROMs are off there.
+// and the plan's lines as copied, those the hospital may not use marked (S57 answers 3). S58 adds
+// the follow-ups, S59 the thresholds and the review team the results are read against (PRM-05).
+// Any clinician at the hospital; 403 while PROMs are off there.
 func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.loadEpisode(w, r)
 	if !ok {
@@ -452,7 +510,10 @@ func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 		followupView(&view, f, s.location(plan.Timezone))
 		forms = append(forms, view)
 	}
-	out := map[string]any{"hospital": plan.HospitalName, "withHq": plan.PromsWithHq, "lines": plan.PromsPlan, "forms": forms}
+	out := map[string]any{"hospital": plan.HospitalName, "withHq": plan.PromsWithHq, "lines": plan.PromsPlan, "forms": forms,
+		// S59 (PRM-05): the thresholds in force (the trust's, over Preopsis's) and who a review task
+		// goes to, so the panel can mark a follow-up much worse than baseline and say who was asked.
+		"thresholds": proms.Thresholds(v), "reviewTeam": proms.ReviewTeam(v)}
 	if plan.PromsOptedOutAt.Valid { // PRM-04 (S58 question 4): who stopped them, when and why
 		out["optedOut"] = map[string]any{"at": plan.PromsOptedOutAt.Time, "reason": plan.PromsOptedOutReason,
 			"byName": plan.PromsOptedOutByName}

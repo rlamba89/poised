@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
@@ -149,7 +150,7 @@ func (s *server) getTrustSettings(w http.ResponseWriter, r *http.Request) {
 type settingsPatch struct {
 	HospitalID json.RawMessage            `json:"hospitalId"`
 	Values     map[string]json.RawMessage `json:"values"`
-	Loaded     map[string]json.RawMessage `json:"loaded"` // a ranges setting as the page loaded it (null: not set); see staleRanges
+	Loaded     map[string]json.RawMessage `json:"loaded"` // a table setting as the page loaded it (null: not set); see staleTable
 }
 
 // check validates every change before anything is written: the first refusal wins, by key order.
@@ -181,21 +182,38 @@ func (p settingsPatch) check(hospital uuid.NullUUID) (map[string]json.RawMessage
 	return out, 0, ""
 }
 
-// staleRanges names a ranges setting being changed that's no longer what the page loaded, or "".
-// A table of ranges is one setting, so a page left open would otherwise put back every row as it
-// last read them, the other admin's change included (S46 test report 5). Compared as values, as
-// the database returns the keys in its own order.
-func (p settingsPatch) staleRanges(stored json.RawMessage, changes map[string]json.RawMessage) (string, error) {
+// staleTable names a table setting being changed that's no longer what the page loaded, or "".
+// A table (the observation ranges, S46; the PROMs thresholds, S59) is one setting, so a page left
+// open would otherwise put back every row as it last read them, the other admin's change included
+// (S46 test report 5). Compared as values, as the database returns the keys in its own order.
+func (p settingsPatch) staleTable(stored json.RawMessage, changes map[string]json.RawMessage) (string, error) {
 	current, err := settings.Decode(stored)
 	if err != nil {
 		return "", err
 	}
-	for k := range changes {
-		if d, _ := settings.Lookup(k); d.Kind == settings.ObsRanges && !sameValue(current[k], p.Loaded[k]) {
-			return d.Label, nil
+	for _, k := range slices.Sorted(maps.Keys(changes)) {
+		if d, _ := settings.Lookup(k); d.Table() && !sameValue(current[k], p.Loaded[k]) {
+			return d.Changed, nil
 		}
 	}
 	return "", nil
+}
+
+// checkPromsThresholds answers 400 unless each PROMs threshold being set is within its
+// instrument's limits (S59 answers 1). settings.Validate checks only the shape, because
+// internal/proms reads that package, so the limits are applied here, as a default document's
+// template is (S55).
+func checkPromsThresholds(w http.ResponseWriter, changes map[string]json.RawMessage) bool {
+	for _, k := range slices.Sorted(maps.Keys(changes)) {
+		if d, _ := settings.Lookup(k); d.Kind != settings.PromsThresholds || changes[k] == nil {
+			continue
+		}
+		if msg := proms.CheckThresholds(changes[k]); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return false
+		}
+	}
+	return true
 }
 
 // sameValue compares two JSON values, ignoring key order; a missing value is the same as null.
@@ -275,6 +293,9 @@ func (s *server) patchTrustSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, msg)
 		return
 	}
+	if !checkPromsThresholds(w, changes) {
+		return
+	}
 	ctx, org := r.Context(), orgID(r)
 	ok = s.inTx(w, r, func(q *db.Queries) bool {
 		if !checkQuestionnaires(w, r, q, changes) || !checkDocumentTemplates(w, r, q, changes, hospital) {
@@ -295,11 +316,16 @@ func (s *server) patchTrustSettings(w http.ResponseWriter, r *http.Request) {
 			serverError(w, "lock settings", err)
 			return false
 		}
-		if label, err := in.staleRanges(stored, changes); err != nil {
+		if what, err := in.staleTable(stored, changes); err != nil {
 			serverError(w, "read settings", err)
 			return false
-		} else if label != "" {
-			writeError(w, http.StatusConflict, "Someone else changed the "+strings.ToLower(label)+". Reload to see them, then make your change again.")
+		} else if what != "" {
+			// code "stale", as every other stale save's is, so the page offers a Reload button
+			// rather than leaving the admin to reload by hand (S59 test report 1, F-1).
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "Someone else changed " + what + ". Reload to see them, then make your change again.",
+				"code":  "stale",
+			})
 			return false
 		}
 		next, err := changeSettings(stored, changes)

@@ -518,3 +518,47 @@ func TestLicenceExpired(t *testing.T) {
 		t.Error("an empty note is no note")
 	}
 }
+
+// S59 (PRM-05, answers 1 and 2): the thresholds' shape, and the review team's choice.
+
+func TestPromsThresholdsCheckOnlyTheShapeHere(t *testing.T) {
+	// Each instrument's limits are internal/proms's (CheckThresholds), because that package reads
+	// this one; here only "is it an object" is checked, so the route's refusal names the instrument.
+	for _, in := range []string{`{}`, `{"oxfordhip":8}`, `{"oxfordhip":"8"}`, `{"shoeSize":9}`} {
+		if got, msg := Validate("proms.thresholds", raw(in)); msg != "" || string(got) == "" {
+			t.Errorf("%s: got %s, %q", in, got, msg)
+		}
+	}
+	for _, bad := range []string{`[]`, `"x"`, `8`, `null`} {
+		if _, msg := Validate("proms.thresholds", raw(bad)); msg != "Much worse than baseline: give a number for each instrument." {
+			t.Errorf("%s: %q", bad, msg)
+		}
+	}
+	d, _ := Lookup("proms.thresholds")
+	if d.Level != TrustOnly || d.Kind != PromsThresholds || string(d.Default) != "{}" {
+		t.Errorf("the thresholds are the trust's, and an instrument not named keeps the platform's: %+v", d)
+	}
+}
+
+func TestReviewTeamIsOneOfTheThreeTeams(t *testing.T) {
+	d, _ := Lookup("proms.reviewTeam")
+	if d.Level != Hospital || d.Kind != Team || string(d.Default) != `"nurse"` {
+		t.Errorf("each hospital chooses its review team, nurse by default: %+v", d)
+	}
+	if len(d.Choices) != 3 || d.Choices[0] != (Choice{Value: "nurse", Label: "Nurse"}) {
+		t.Errorf("the editor is given the three teams: %+v", d.Choices)
+	}
+	for _, in := range []string{"nurse", "anaesthetist", "admin"} {
+		if got, msg := Validate("proms.reviewTeam", raw(`"`+in+`"`)); msg != "" || string(got) != `"`+in+`"` {
+			t.Errorf("%s: got %s, %q", in, got, msg)
+		}
+	}
+	for _, bad := range []string{`"porters"`, `""`, `"Nurse"`, `1`, `null`} {
+		if _, msg := Validate("proms.reviewTeam", raw(bad)); msg == "" {
+			t.Errorf("%s should be refused", bad)
+		}
+	}
+	if _, msg := Validate("proms.reviewTeam", raw(`"porters"`)); msg != "PROMs review team: choose the team: Nurse, Anaesthetist, Admin." {
+		t.Errorf("the refusal names the teams: %q", msg)
+	}
+}

@@ -484,17 +484,18 @@ type StaffInvite struct {
 }
 
 type Task struct {
-	ID            uuid.UUID          `json:"id"`
-	EpisodeID     uuid.UUID          `json:"episodeId"`
-	Title         string             `json:"title"`
-	Team          string             `json:"team"`
-	CreatedBy     uuid.NullUUID      `json:"createdBy"`
-	CreatedByRule *string            `json:"createdByRule"`
-	CreatedAt     time.Time          `json:"createdAt"`
-	DoneBy        uuid.NullUUID      `json:"doneBy"`
-	DoneAt        pgtype.Timestamptz `json:"doneAt"`
-	ReopenedBy    uuid.NullUUID      `json:"reopenedBy"`
-	ReopenedAt    pgtype.Timestamptz `json:"reopenedAt"`
+	ID             uuid.UUID          `json:"id"`
+	EpisodeID      uuid.UUID          `json:"episodeId"`
+	Title          string             `json:"title"`
+	Team           string             `json:"team"`
+	CreatedBy      uuid.NullUUID      `json:"createdBy"`
+	CreatedByRule  *string            `json:"createdByRule"`
+	CreatedAt      time.Time          `json:"createdAt"`
+	DoneBy         uuid.NullUUID      `json:"doneBy"`
+	DoneAt         pgtype.Timestamptz `json:"doneAt"`
+	ReopenedBy     uuid.NullUUID      `json:"reopenedBy"`
+	ReopenedAt     pgtype.Timestamptz `json:"reopenedAt"`
+	CreatedByProms uuid.NullUUID      `json:"createdByProms"`
 }
 
 type User struct {

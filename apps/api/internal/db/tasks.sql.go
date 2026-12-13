@@ -42,6 +42,35 @@ func (q *Queries) CompleteTask(ctx context.Context, arg CompleteTaskParams) (int
 	return result.RowsAffected(), nil
 }
 
+const createPromsReviewTask = `-- name: CreatePromsReviewTask :execrows
+INSERT INTO tasks (episode_id, title, team, created_by_proms)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (created_by_proms) WHERE created_by_proms IS NOT NULL DO NOTHING
+`
+
+type CreatePromsReviewTaskParams struct {
+	EpisodeID uuid.UUID     `json:"episodeId"`
+	Title     string        `json:"title"`
+	Team      string        `json:"team"`
+	FormID    uuid.NullUUID `json:"formId"`
+}
+
+// The review task a follow-up much worse than baseline needs (S59, PRM-05, answers 2): for the
+// hospital's review team, naming the follow-up form so it can never be made twice (a follow-up can
+// only be sent once, so this is a belt-and-braces guard). No row: it's already there.
+func (q *Queries) CreatePromsReviewTask(ctx context.Context, arg CreatePromsReviewTaskParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createPromsReviewTask,
+		arg.EpisodeID,
+		arg.Title,
+		arg.Team,
+		arg.FormID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createRuleTask = `-- name: CreateRuleTask :execrows
 INSERT INTO tasks (episode_id, title, team, created_by_rule)
 SELECT $1, $2, $3, $4::text
@@ -126,6 +155,7 @@ func (q *Queries) GetTask(ctx context.Context, arg GetTaskParams) (GetTaskRow, e
 const listTasks = `-- name: ListTasks :many
 
 SELECT t.id, t.title, t.team, t.created_at, creator.name AS created_by_name, t.created_by_rule,
+       (t.created_by_proms IS NOT NULL)::boolean AS from_proms, -- S59: added from the PROMs results, not by a rule
        t.done_at, doer.name AS done_by_name, t.reopened_at, reopener.name AS reopened_by_name
 FROM tasks t
 LEFT JOIN users creator ON creator.id = t.created_by
@@ -142,6 +172,7 @@ type ListTasksRow struct {
 	CreatedAt      time.Time          `json:"createdAt"`
 	CreatedByName  *string            `json:"createdByName"`
 	CreatedByRule  *string            `json:"createdByRule"`
+	FromProms      bool               `json:"fromProms"`
 	DoneAt         pgtype.Timestamptz `json:"doneAt"`
 	DoneByName     *string            `json:"doneByName"`
 	ReopenedAt     pgtype.Timestamptz `json:"reopenedAt"`
@@ -168,6 +199,7 @@ func (q *Queries) ListTasks(ctx context.Context, episodeID uuid.UUID) ([]ListTas
 			&i.CreatedAt,
 			&i.CreatedByName,
 			&i.CreatedByRule,
+			&i.FromProms,
 			&i.DoneAt,
 			&i.DoneByName,
 			&i.ReopenedAt,

@@ -29,6 +29,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/files"
 	"github.com/rlamba89/poised/apps/api/internal/observation"
 )
@@ -72,7 +73,20 @@ const (
 	// when, {"holder": "…", "until": "2027-03-31"}, either may be "". A note, never a switch: a past
 	// date only warns.
 	Licence Kind = "licence"
+	// PromsThresholds is PRM-05's "much worse than baseline", one number per instrument (S59 answers
+	// 1): {"oxfordhip": 8, "eq5d5l": 0.07}; an instrument it doesn't name keeps the platform's figure.
+	// Only its shape is checked here, because internal/proms (which holds each instrument's limits)
+	// imports this package; the route calls proms.CheckThresholds, as it checks a default document.
+	PromsThresholds Kind = "promsThresholds"
+	// Team is one of the three task teams (S21): a choice from Choices.
+	Team Kind = "team"
 )
+
+// Choice is one value a choice setting may hold, with its label for the screen.
+type Choice struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
 
 // Def is one setting.
 type Def struct {
@@ -96,7 +110,16 @@ type Def struct {
 	Measures []observation.Measure `json:"measures,omitempty"`
 	// For is the opt-in a licence note belongs to ("instrument.eq5d5l").
 	For string `json:"for,omitempty"`
+	// Choices are the values a Team setting may hold, for its editor.
+	Choices []Choice `json:"choices,omitempty"`
+	// Changed names this setting in the "someone else changed …" refusal of a stale save (S46 test
+	// report 5), for the kinds that are a table in one setting: a lower-case phrase with "the".
+	Changed string `json:"-"`
 }
+
+// Table reports whether a setting is a whole table in one value, so a page left open must send what
+// it loaded and a stale save is refused (ObsRanges, S46; PromsThresholds, S59).
+func (d Def) Table() bool { return d.Kind == ObsRanges || d.Kind == PromsThresholds }
 
 // Placeholders are the names a message template may use.
 var Placeholders = []string{"firstName", "hospital", "link"}
@@ -113,6 +136,7 @@ const (
 	gProms     = "Messages for PROMs follow-ups"
 	gObs       = "Observations"
 	gDocs      = "Documents"
+	gPromsOut  = "PROMs results"
 )
 
 // fileLinkFor is why the file message needs {{link}} (S51 test report 1).
@@ -143,6 +167,7 @@ var Defs = []Def{
 	{Key: "observations.ranges", Label: "Observation ranges", Group: gObs, Level: TrustOnly, Kind: ObsRanges,
 		Help:     "Outside the usual range, a reading is saved with a warning; outside the hard limits, it's refused.",
 		Default:  j(observation.Defaults()),
+		Changed:  "the observation ranges",
 		Measures: observation.Measures},
 	// OBS-04 (S47 answers 3): which BMI an assessment's score uses, e.g. STOP-Bang's "over 35".
 	{Key: "observations.precedence", Label: "Observations take precedence in scores", Group: gObs, Level: TrustOnly, Kind: Bool,
@@ -260,10 +285,34 @@ var Defs = []Def{
 		Default: j("Hello {{firstName}},\n\nThis is a reminder from {{hospital}}: there are still a few short questions waiting for you " +
 			"about how you are getting on. Please sign in to answer them:\n\n{{link}}\n\n" +
 			"If you would rather not answer any more of these, sign in and choose Stop these follow-up questionnaires.")},
+	// S59 (PRM-05, answers 1 and 2): when a follow-up is much worse than the patient's baseline, and
+	// who is asked to look at it. The thresholds are the trust's (its admins may change Preopsis's
+	// figures); the team is each hospital's.
+	{Key: "proms.thresholds", Label: promsThresholdsLabel, Group: gPromsOut, Level: TrustOnly, Kind: PromsThresholds,
+		Help:    "A fall of this much or more from the patient's baseline adds a task for the review team. Preopsis's figures are made up for testing until a clinician confirms them.",
+		Changed: "the PROMs thresholds",
+		Default: j(map[string]float64{})},
+	{Key: "proms.reviewTeam", Label: "PROMs review team", Group: gPromsOut, Level: Hospital, Kind: Team,
+		Help:    "Who gets the task when a PROMs follow-up is much worse than the patient's baseline.",
+		Default: j(episode.Nurse), Choices: teamChoices()},
+
 	// S55 answers 2: what the POA Summary's Print opens.
 	{Key: "documents.default", Label: "Default document", Group: gDocs, Level: Hospital, Kind: DocumentTemplate,
 		Help:    "What the POA Summary's Print opens. Until you choose one, or if the one chosen is retired, it's Preopsis's default document.",
 		Default: j("")},
+}
+
+// promsThresholdsLabel is the thresholds setting's label; internal/proms says it in its own
+// refusals (proms.ThresholdsLabel), which this test keeps in step.
+const promsThresholdsLabel = "Much worse than baseline"
+
+// teamChoices are the three task teams, for the review team's editor.
+func teamChoices() []Choice {
+	out := make([]Choice, 0, len(episode.Teams))
+	for _, t := range episode.Teams {
+		out = append(out, Choice{Value: t, Label: episode.TeamLabels[t]})
+	}
+	return out
 }
 
 // licence is the licence note beside an instrument's opt-in.
@@ -385,6 +434,14 @@ func Validate(key string, raw json.RawMessage) (json.RawMessage, string) {
 		return j(n), ""
 	case Licence:
 		return validLicence(d, raw)
+	case PromsThresholds:
+		// The shape only: a JSON object. Each instrument's limits are proms.CheckThresholds's, which
+		// the route applies next, because that package reads this one.
+		var in map[string]json.RawMessage
+		if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &in) != nil {
+			return nil, d.Label + ": give a number for each instrument."
+		}
+		return j(in), ""
 	case ObsRanges:
 		r, msg := parseRanges(d, raw)
 		if msg != "" {
@@ -437,6 +494,14 @@ func Validate(key string, raw json.RawMessage) (json.RawMessage, string) {
 	case Phone:
 		if s != "" && !phoneFormat.MatchString(s) {
 			return nil, d.Label + ": enter a phone number (digits, spaces and + ( ) - only), or leave it empty."
+		}
+	case Team:
+		if !slices.ContainsFunc(d.Choices, func(c Choice) bool { return c.Value == s }) {
+			var labels []string
+			for _, c := range d.Choices {
+				labels = append(labels, c.Label)
+			}
+			return nil, fmt.Sprintf("%s: choose the team: %s.", d.Label, strings.Join(labels, ", "))
 		}
 	case Questionnaire:
 		if s != "" {

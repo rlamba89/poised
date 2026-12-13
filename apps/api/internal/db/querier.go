@@ -181,6 +181,10 @@ type Querier interface {
 	CreateOrg(ctx context.Context, arg CreateOrgParams) ([]uuid.UUID, error)
 	CreatePatient(ctx context.Context, arg CreatePatientParams) (uuid.UUID, error)
 	CreateProcedure(ctx context.Context, arg CreateProcedureParams) (uuid.UUID, error)
+	// The review task a follow-up much worse than baseline needs (S59, PRM-05, answers 2): for the
+	// hospital's review team, naming the follow-up form so it can never be made twice (a follow-up can
+	// only be sent once, so this is a belt-and-braces guard). No row: it's already there.
+	CreatePromsReviewTask(ctx context.Context, arg CreatePromsReviewTaskParams) (int64, error)
 	// A new questionnaire is the trust's, for all its hospitals: an HQ, or a recovery check-in (S56).
 	CreateQuestionnaire(ctx context.Context, arg CreateQuestionnaireParams) (uuid.UUID, error)
 	// A task a rule made on a send (S43), naming its rule. No row: the episode already has this rule's
@@ -678,10 +682,24 @@ type Querier interface {
 	// assessments are (assessments.sql).
 	// The procedure's plan as stored, for a new episode or a change of procedure.
 	ProcedurePromsPlan(ctx context.Context, arg ProcedurePromsPlanParams) (ProcedurePromsPlanRow, error)
+	// PROMs results (session S59; PRM-05): the change from baseline.
+	// The episode's baseline result for one instrument, as the evaluate service worked it out
+	// (form_outputs, latest first). No row: the patient never completed a baseline for it, so there is
+	// nothing to compare a follow-up with (S59 question 3).
+	PromsBaselineResult(ctx context.Context, arg PromsBaselineResultParams) (json.RawMessage, error)
 	// The patient's answers to a PROMs form's one Question Set ('{}' with none), for its result.
 	PromsFormAnswers(ctx context.Context, id uuid.UUID) (json.RawMessage, error)
 	// The instrument's questionnaire, made the first time it's needed, with the name Go has now.
 	PromsQuestionnaire(ctx context.Context, arg PromsQuestionnaireParams) (uuid.UUID, error)
+	// The PROMs report (session S59; PRM-06, answers 4): one row per follow-up form of the trust's
+	// episodes on one procedure, discharged in a date range, with its own result and the episode's
+	// baseline result for the same instrument. Go groups them per hospital and time point and works out
+	// the counts and averages, so the measure (which number is compared, and how it's rounded) stays in
+	// one place (internal/proms) instead of being written again in SQL.
+	//
+	// Only follow-ups: the baseline is a comparison, not a time point of its own. An episode of the
+	// trust is always at one of its hospitals, so the grouping is by hospital.
+	PromsReportForms(ctx context.Context, arg PromsReportFormsParams) ([]PromsReportFormsRow, error)
 	// A new published version of the assessment, with its content as one clinician Question Set.
 	PublishAssessmentVersion(ctx context.Context, arg PublishAssessmentVersionParams) (PublishAssessmentVersionRow, error)
 	// A new published version of the instrument, its content as one patient Question Set.

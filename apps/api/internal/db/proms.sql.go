@@ -443,6 +443,32 @@ func (q *Queries) ProcedurePromsPlan(ctx context.Context, arg ProcedurePromsPlan
 	return i, err
 }
 
+const promsBaselineResult = `-- name: PromsBaselineResult :one
+
+SELECT o.result
+FROM episode_forms f
+JOIN LATERAL (SELECT x.result FROM form_outputs x WHERE x.episode_form_id = f.id ORDER BY x.id DESC LIMIT 1) o ON true
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'baseline'
+  AND f.proms = $2 AND f.status = 'submitted'
+LIMIT 1
+`
+
+type PromsBaselineResultParams struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	Proms     *string   `json:"proms"`
+}
+
+// PROMs results (session S59; PRM-05): the change from baseline.
+// The episode's baseline result for one instrument, as the evaluate service worked it out
+// (form_outputs, latest first). No row: the patient never completed a baseline for it, so there is
+// nothing to compare a follow-up with (S59 question 3).
+func (q *Queries) PromsBaselineResult(ctx context.Context, arg PromsBaselineResultParams) (json.RawMessage, error) {
+	row := q.db.QueryRow(ctx, promsBaselineResult, arg.EpisodeID, arg.Proms)
+	var result json.RawMessage
+	err := row.Scan(&result)
+	return result, err
+}
+
 const promsFormAnswers = `-- name: PromsFormAnswers :one
 SELECT coalesce((SELECT a.data FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' LIMIT 1), '{}'::jsonb)::jsonb AS data
 FROM episode_forms f WHERE f.id = $1
@@ -474,6 +500,93 @@ func (q *Queries) PromsQuestionnaire(ctx context.Context, arg PromsQuestionnaire
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const promsReportForms = `-- name: PromsReportForms :many
+SELECT e.id AS episode_id, e.hospital_id, h.name AS hospital_name,
+       f.proms::text AS proms, coalesce(f.proms_days, 0)::int AS days, qn.name,
+       f.status, (f.opened_at IS NOT NULL)::boolean AS asked,
+       o.result, b.result AS baseline_result
+FROM episodes e
+JOIN hospitals h ON h.id = e.hospital_id
+JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'proms' AND f.proms_at = 'after_discharge'
+JOIN questionnaire_versions v ON v.id = f.version_id
+JOIN questionnaires qn ON qn.id = v.questionnaire_id
+LEFT JOIN LATERAL (SELECT x.result FROM form_outputs x WHERE x.episode_form_id = f.id ORDER BY x.id DESC LIMIT 1) o ON true
+LEFT JOIN LATERAL (
+    SELECT y.result
+    FROM episode_forms bf
+    JOIN LATERAL (SELECT z.result FROM form_outputs z WHERE z.episode_form_id = bf.id ORDER BY z.id DESC LIMIT 1) y ON true
+    WHERE bf.episode_id = e.id AND bf.kind = 'proms' AND bf.proms_at = 'baseline'
+      AND bf.proms = f.proms AND bf.status = 'submitted'
+    LIMIT 1) b ON true
+WHERE e.org_id = $1 AND e.procedure_id = $2
+  AND e.discharged_at >= $3::date AND e.discharged_at <= $4::date
+ORDER BY lower(h.name), h.id, days, f.proms, e.id
+`
+
+type PromsReportFormsParams struct {
+	OrgID       uuid.UUID     `json:"orgId"`
+	ProcedureID uuid.NullUUID `json:"procedureId"`
+	FromDay     pgtype.Date   `json:"fromDay"`
+	ToDay       pgtype.Date   `json:"toDay"`
+}
+
+type PromsReportFormsRow struct {
+	EpisodeID      uuid.UUID       `json:"episodeId"`
+	HospitalID     uuid.UUID       `json:"hospitalId"`
+	HospitalName   string          `json:"hospitalName"`
+	Proms          string          `json:"proms"`
+	Days           int32           `json:"days"`
+	Name           string          `json:"name"`
+	Status         string          `json:"status"`
+	Asked          bool            `json:"asked"`
+	Result         json.RawMessage `json:"result"`
+	BaselineResult json.RawMessage `json:"baselineResult"`
+}
+
+// The PROMs report (session S59; PRM-06, answers 4): one row per follow-up form of the trust's
+// episodes on one procedure, discharged in a date range, with its own result and the episode's
+// baseline result for the same instrument. Go groups them per hospital and time point and works out
+// the counts and averages, so the measure (which number is compared, and how it's rounded) stays in
+// one place (internal/proms) instead of being written again in SQL.
+//
+// Only follow-ups: the baseline is a comparison, not a time point of its own. An episode of the
+// trust is always at one of its hospitals, so the grouping is by hospital.
+func (q *Queries) PromsReportForms(ctx context.Context, arg PromsReportFormsParams) ([]PromsReportFormsRow, error) {
+	rows, err := q.db.Query(ctx, promsReportForms,
+		arg.OrgID,
+		arg.ProcedureID,
+		arg.FromDay,
+		arg.ToDay,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PromsReportFormsRow{}
+	for rows.Next() {
+		var i PromsReportFormsRow
+		if err := rows.Scan(
+			&i.EpisodeID,
+			&i.HospitalID,
+			&i.HospitalName,
+			&i.Proms,
+			&i.Days,
+			&i.Name,
+			&i.Status,
+			&i.Asked,
+			&i.Result,
+			&i.BaselineResult,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const publishPromsVersion = `-- name: PublishPromsVersion :one

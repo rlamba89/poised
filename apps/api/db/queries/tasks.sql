@@ -5,6 +5,7 @@
 -- Oldest first. The names are NULL where nobody is named: a rule's task, an open or never
 -- re-opened one.
 SELECT t.id, t.title, t.team, t.created_at, creator.name AS created_by_name, t.created_by_rule,
+       (t.created_by_proms IS NOT NULL)::boolean AS from_proms, -- S59: added from the PROMs results, not by a rule
        t.done_at, doer.name AS done_by_name, t.reopened_at, reopener.name AS reopened_by_name
 FROM tasks t
 LEFT JOIN users creator ON creator.id = t.created_by
@@ -40,3 +41,11 @@ INSERT INTO tasks (episode_id, title, team, created_by_rule)
 SELECT sqlc.arg(episode_id), sqlc.arg(title), sqlc.arg(team), sqlc.arg(rule)::text
 WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.episode_id = sqlc.arg(episode_id) AND t.created_by_rule = sqlc.arg(rule)::text
                   AND t.title = sqlc.arg(title) AND t.team = sqlc.arg(team) AND t.done_at IS NULL);
+
+-- name: CreatePromsReviewTask :execrows
+-- The review task a follow-up much worse than baseline needs (S59, PRM-05, answers 2): for the
+-- hospital's review team, naming the follow-up form so it can never be made twice (a follow-up can
+-- only be sent once, so this is a belt-and-braces guard). No row: it's already there.
+INSERT INTO tasks (episode_id, title, team, created_by_proms)
+VALUES (sqlc.arg(episode_id), sqlc.arg(title), sqlc.arg(team), sqlc.arg(form_id))
+ON CONFLICT (created_by_proms) WHERE created_by_proms IS NOT NULL DO NOTHING;

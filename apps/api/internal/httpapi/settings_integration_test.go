@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rlamba89/poised/apps/api/internal/apitest"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 )
 
 // Trust settings (plan C1, session S10; ORG-04, ORG-05). A trust's whole-trust admins set its
@@ -299,8 +300,9 @@ func TestObservationRangesLeftOpen(t *testing.T) {
 	t.Run("the page left open: refused, and nothing stored", func(t *testing.T) {
 		r := save(first, map[string]any{"heartRate": row(100), "weight": map[string]any{"softMin": 35, "softMax": 190, "hardMin": 1, "hardMax": 400}})
 		refused(t, r, http.StatusConflict)
-		if !strings.Contains(r.Message(), "Someone else changed the observation ranges") {
-			t.Errorf("message %q", r.Message())
+		// code "stale", so the page can offer a Reload button (S59 test report 1, F-1).
+		if !strings.Contains(r.Message(), "Someone else changed the observation ranges") || !strings.Contains(string(r.Body), `"code":"stale"`) {
+			t.Errorf("body %s", r.Body)
 		}
 		var got map[string]map[string]float64
 		v := getSettings(t, w.adaC, w.a1.Org)
@@ -319,4 +321,112 @@ func TestObservationRangesLeftOpen(t *testing.T) {
 			"values": map[string]any{"reminders.notRespondingDay": 9}})
 		r.Want(t, http.StatusOK)
 	})
+}
+
+// The PROMs thresholds (S59 answers 1): "much worse than baseline" per instrument, for the whole
+// trust only, within each instrument's limits, with a stale save refused as the ranges' is.
+func TestPromsThresholdsSetting(t *testing.T) {
+	t.Parallel()
+	w := newSettingsWorld(t)
+	key := proms.ThresholdsKey
+
+	t.Run("Preopsis's figures by default: the setting is stored empty", func(t *testing.T) {
+		v := getSettings(t, w.adaC, w.a1.Org)
+		if string(v.Effective[key]) != "{}" {
+			t.Errorf("effective = %s, want {} (an instrument not named keeps Preopsis's figure)", v.Effective[key])
+		}
+	})
+
+	t.Run("an admin sets the trust's own; every hospital follows it", func(t *testing.T) {
+		v, _ := patchSettings(t, w, nil, map[string]any{key: map[string]any{"oxfordhip": 5}}, http.StatusOK)
+		var got map[string]float64
+		if err := json.Unmarshal(v.hospital(w.a2.ID).Effective[key], &got); err != nil || got["oxfordhip"] != 5 {
+			t.Errorf("hospital A2's = %s (%v)", v.hospital(w.a2.ID).Effective[key], err)
+		}
+		// Only what was set is stored: the rest goes on following Preopsis's.
+		if len(got) != 1 {
+			t.Errorf("stored = %v, want only the hip score's", got)
+		}
+	})
+
+	t.Run("outside an instrument's limits: 400 naming it, and nothing stored", func(t *testing.T) {
+		for name, value := range map[string]any{
+			"too big":            49,
+			"zero":               0,
+			"not a whole number": 8.5,
+			"not a number":       "eight",
+		} {
+			_, msg := patchSettings(t, w, nil, map[string]any{key: map[string]any{"oxfordhip": value}}, http.StatusBadRequest)
+			if !strings.Contains(msg, "Oxford Hip Score") {
+				t.Errorf("%s: message %q, want it to name the instrument", name, msg)
+			}
+		}
+		_, msg := patchSettings(t, w, nil, map[string]any{key: map[string]any{"shoeSize": 9}}, http.StatusBadRequest)
+		if !strings.Contains(msg, "isn't an instrument") {
+			t.Errorf("message %q", msg)
+		}
+		_, msg = patchSettings(t, w, nil, map[string]any{key: []any{}}, http.StatusBadRequest)
+		if !strings.Contains(msg, "give a number for each instrument") {
+			t.Errorf("message %q", msg)
+		}
+		v := getSettings(t, w.adaC, w.a1.Org)
+		var got map[string]float64
+		if err := json.Unmarshal(v.Trust[key], &got); err != nil || got["oxfordhip"] != 5 {
+			t.Errorf("stored = %s: a refused save changed something", v.Trust[key])
+		}
+	})
+
+	t.Run("not for one hospital: it's the whole trust's", func(t *testing.T) {
+		_, msg := patchSettings(t, w, w.a1.ID, map[string]any{key: map[string]any{"oxfordhip": 6}}, http.StatusBadRequest)
+		if !strings.Contains(msg, "whole trust only") {
+			t.Errorf("message %q", msg)
+		}
+	})
+
+	t.Run("a super clinician can't set it (403)", func(t *testing.T) {
+		w.supC.Do("PATCH", settingsPath(w.a1.Org), map[string]any{"hospitalId": nil,
+			"values": map[string]any{key: map[string]any{"oxfordhip": 6}}}).Want(t, http.StatusForbidden)
+	})
+
+	t.Run("a page left open: refused, and nothing stored", func(t *testing.T) {
+		save := func(loaded, value any) *apitest.Resp {
+			return w.adaC.Do("PATCH", settingsPath(w.a1.Org), map[string]any{"hospitalId": nil,
+				"values": map[string]any{key: value}, "loaded": map[string]any{key: loaded}})
+		}
+		first := map[string]any{"oxfordhip": 5}
+		save(first, map[string]any{"oxfordhip": 7}).Want(t, http.StatusOK) // what it loaded is what's stored
+		r := save(first, map[string]any{"oxfordhip": 9})                   // the other admin's change is gone from this page
+		refused(t, r, http.StatusConflict)
+		if !strings.Contains(r.Message(), "Someone else changed the PROMs thresholds") || !strings.Contains(string(r.Body), `"code":"stale"`) {
+			t.Errorf("body %s", r.Body)
+		}
+		v := getSettings(t, w.adaC, w.a1.Org)
+		var got map[string]float64
+		if err := json.Unmarshal(v.Trust[key], &got); err != nil || got["oxfordhip"] != 7 {
+			t.Errorf("stored = %s, want the other admin's 7", v.Trust[key])
+		}
+	})
+}
+
+// The PROMs review team (S59 answers 2): each hospital's own, the nurse team by default.
+func TestPromsReviewTeamSetting(t *testing.T) {
+	t.Parallel()
+	w := newSettingsWorld(t)
+	key := proms.ReviewTeamKey
+
+	v := getSettings(t, w.adaC, w.a1.Org)
+	if string(v.Effective[key]) != `"nurse"` {
+		t.Errorf("effective = %s, want the nurse team", v.Effective[key])
+	}
+	v, _ = patchSettings(t, w, w.a1.ID, map[string]any{key: "anaesthetist"}, http.StatusOK)
+	if string(v.hospital(w.a1.ID).Effective[key]) != `"anaesthetist"` {
+		t.Errorf("A1's = %s", v.hospital(w.a1.ID).Effective[key])
+	}
+	if string(v.hospital(w.a2.ID).Effective[key]) != `"nurse"` {
+		t.Errorf("A2's = %s: it still follows the trust", v.hospital(w.a2.ID).Effective[key])
+	}
+	_, msg := patchSettings(t, w, w.a1.ID, map[string]any{key: "porters"}, http.StatusBadRequest)
+	if !strings.Contains(msg, "choose the team") {
+		t.Errorf("message %q", msg)
+	}
 }

@@ -358,6 +358,7 @@ type Recorder struct {
 	unshown   map[uuid.UUID][]string // HideAnswers: a set's keys left out of Sent; nil: all of them
 	err       error
 	promsIn   []PromsInput
+	promsOut  map[uuid.UUID]json.RawMessage // PromsResultFor: a real result for one form (S59)
 }
 
 // PromsInputs are the PROMs forms sent to Proms, in order (S57).
@@ -367,14 +368,30 @@ func (r *Recorder) PromsInputs() []PromsInput {
 	return slices.Clone(r.promsIn)
 }
 
-// Proms records the form and answers a stand-in result naming the instrument and how many answers
-// it had: the recorder never scores (packages/clinical does, tested on its own).
+// PromsResultFor makes Proms answer this result (packages/clinical's promsResult, as stored) for
+// that form from now on. The recorder never scores, so a test that needs a real score — S59's
+// change from baseline and its review task — hands one over.
+func (r *Recorder) PromsResultFor(form uuid.UUID, result json.RawMessage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.promsOut == nil {
+		r.promsOut = map[uuid.UUID]json.RawMessage{}
+	}
+	r.promsOut[form] = result
+}
+
+// Proms records the form and answers the result PromsResultFor gave for it, else a stand-in naming
+// the instrument and how many answers it had: the recorder never scores (packages/clinical does,
+// tested on its own).
 func (r *Recorder) Proms(_ context.Context, in PromsInput) (PromsResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.promsIn = append(r.promsIn, in)
 	if r.err != nil {
 		return PromsResult{}, r.err
+	}
+	if out, ok := r.promsOut[in.FormID]; ok {
+		return PromsResult{Evaluator: FakeVersion, Result: out}, nil
 	}
 	raw, err := json.Marshal(map[string]any{"fake": in.Instrument, "answered": len(in.Answers)})
 	return PromsResult{Evaluator: FakeVersion, Result: raw}, err
