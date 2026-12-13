@@ -33,6 +33,77 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 13 Dec 2026: S59, PROMs results, the review task and the report
+
+Built as the brief and `answers.md` say (Rahul chose the recommended option for all five questions,
+13 Dec). **Plan C9's last session.** The choices the builder made along the way
+([build notes](sessions/S59-proms-results/build-notes.md)):
+
+- **Each instrument has one comparable number and one "worse" direction**
+  (`packages/clinical/src/promsResults.ts`, `PROMS_MEASURES`): EQ-5D-5L's index (3 places) and an
+  Oxford score out of 48, both "a fall is worse". A future instrument where a rise is worse needs a
+  line of data, not code. A trust's own recovery check-in has **no** measure, because it is only
+  ever asked after discharge, so there is never a baseline to compare it with.
+- **A drop is rounded as it is written before it is compared**, so a decision always matches the
+  number staff read: 0.57 − 0.5 is 0.06999999999999995 in binary, which would print "fell by 0.070"
+  and make no task. Both sides round the same way, and the shared cases
+  (`apps/api/internal/proms/testdata/results.json`) keep them in step.
+- **The arithmetic is in Go as well as the browser.** The task has to be written in the send's
+  transaction, so `internal/proms` holds `Value`, `Thresholds`, `Change`, `Review` and `ReviewNote`
+  from `measures.json`; the browser keeps `promsResults` for the panel and the document. This isn't
+  the key rule's "Go never evaluates": it is plain arithmetic over two stored numbers, not a
+  SurveyJS expression.
+- **The thresholds' limits are checked in the handler, not in `settings`.** `internal/proms` imports
+  `internal/settings` (for `Allowed`), so `settings` can't import `proms`. `settings.Validate` checks
+  only that `proms.thresholds` is an object; `httpapi.checkPromsThresholds` applies each
+  instrument's limits, exactly as `checkDocumentTemplates` does for S55's default document. The
+  setting's platform default is `{}`: an instrument it doesn't name keeps Preopsis's figure.
+- **A table setting's stale save is now general** (`settings.Def.Table()`,
+  `settingsPatch.staleTable`): S46's observation ranges and S59's thresholds are both one table in
+  one setting, so a page left open must send what it loaded, and `Def.Changed` gives each one its
+  own words in the 409.
+- **The review task names the form it came from** (`tasks.created_by_proms`, migration 00049), so the
+  Tasks panel can say "Added automatically from the PROMs results" rather than naming a rule
+  (`created_by_rule`, S43's), and it can never be made twice. 00022's "a person or a rule" check is
+  now "a person, a rule or the PROMs results", exactly one of them.
+- **"Sent" in the report means the patient was asked** (`episode_forms.opened_at`), so the
+  completion rate is completed ÷ asked. A follow-up nobody was asked for — not due yet, or the
+  episode ended first — is counted in **Not sent** and never against the rate.
+- **The report reads one row per follow-up form and groups them in Go.** Doing the counts and
+  averages in SQL would mean writing each instrument's measure again as `result->>'score'` or
+  `result->>'index'`; this way the measure stays in one place. Fine for a trust's procedure over a
+  date range; `pending.md` says what to do if a very large trust ever makes it slow.
+- **Suppression is Go's** (`httpapi.MinReportGroup`, 5): a small group's reply holds nothing but
+  `suppressed: true`, so neither the page nor the CSV ever has the numbers.
+- **No chart on the panel.** The brief allows one only if Mantine's chart package is already in use;
+  `@mantine/charts` (and `recharts`) aren't dependencies of `apps/web`, so the results are a table.
+- **The thresholds' defaults are a go-live item.** Preopsis's figures — a fall of 8 in the Oxford Hip
+  Score, 7 in the Oxford Knee Score, 0.07 in the EQ-5D-5L index — carry their sources in
+  `promsResults.ts` and are marked "made up for testing until a clinician confirms it", as the ASA
+  guide and the ASA rules' defaults are (`pending.md`).
+- **Nothing new for the patient:** they are not shown their own scores (the brief's own decision),
+  which is in `pending.md` for Rahul.
+
+From **test report 1** (13 Dec), both of which reach beyond this session:
+
+- **A plain number is never defused in a CSV** (`httpapi.csvSafe`): the guard that puts an apostrophe
+  in front of a cell starting with `= + - @` now leaves a cell that is only a number (`-6.0`) alone.
+  The PROMs report's average change is negative on every "worse" row, and an apostrophe makes a
+  spreadsheet hold that whole column as text, so it can't be totalled, sorted or charted. A
+  spreadsheet reads `-6.0` as the number it is; anything else — `-1+SUM(A1:A9)`, `-6.0 (worse)`, a
+  `+44…` mobile, `=HYPERLINK(…)` — is defused exactly as before. This also applies to the audit
+  log's export, which shares the guard.
+- **The Settings page's stale save answers `code: "stale"`** and shows the shared `SaveError` with a
+  **Reload** button, as every other stale 409 in the app does. It had the right words and no button,
+  so an admin had to reload by hand; **this fixes S46's observation ranges too**, since both are one
+  Settings page over `settingsPatch.staleTable`.
+
+**Test report 2 (13 Dec) passed every case, 23 of 23, with nothing to fix**, and cleared report 1's
+blocked phone-width case by rendering the patient's home at a real 390×844 in the repo's own
+Playwright, so **S59 leaves no hand checks**. The two fixes above were confirmed in the browser, and
+so were the two exploring fixes (the report page refuses a hospital-scoped clinician up front, in the
+API's own words; the template editor's sample PROMs rows are the shape a real row has).
+
 ### 5 Dec 2026: S58, PROMs follow-ups after discharge
 
 Built as the brief and `answers.md` say. The choices the builder made along the way
@@ -2063,6 +2134,15 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 - **A skip rule fires only once the page's required questions are answered.**
 
 ## 4. Environment gotchas
+
+- **`make seed` between test rounds puts every setting back (13 Dec, S59 test report 2).** The
+  conductor's setup for each round runs `make migrate seed`, and the seed leaves every trust and
+  hospital with **no settings of their own** (by design, so a seeded database is the platform's
+  defaults). So a second round opens with **PROMs off for the trust**, the PROMs thresholds and the
+  observation ranges back at Preopsis's, and a procedure's **PROMs plan back at the seeded figures**
+  — while the patients, episodes and answers the earlier round made are all still there. A test
+  plan whose setup switches features on or changes a plan must say to **check and redo that setup at
+  the start of every round**, not only the first.
 
 - **A tester's Chrome won't narrow to phone width (6 Dec, S58 reports 1–3).** Claude in Chrome's
   `resize_window` reports success while the viewport stays at the window's real width (about 1512 px

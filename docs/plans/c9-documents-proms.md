@@ -50,7 +50,7 @@
 
 ## Status
 
-**In progress:** S54–S58 verified (S58 verification 7, 13 Dec). **S59 is the last session.** **Split 19 Nov 2026** into six sessions ([sessions](../sessions/README.md)):
+**Done (13 Dec 2026):** S54–S59 all verified (S58 verification 7 and **S59 verification 1**, both 13 Dec). **S59 was the last session.** **Split 19 Nov 2026** into six sessions ([sessions](../sessions/README.md)):
 - **S54** document templates (DOC-01, DOC-03); **S55** the paper layout, the PDF and the POA Summary's print (DOC-02, D-3). J14 starts in S54 and completes in S55.
 - **S56** the instruments, the opt-in check and the trust's check-ins (PRM-07, PRM-08); **S57** plans and the baseline (PRM-01, PRM-02; J15); **S58** follow-ups, Missed and opt-out (PRM-03, PRM-04); **S59** results, the task and the report (PRM-05, PRM-06).
 
@@ -89,7 +89,16 @@
 - **a change of procedure on a discharged episode remakes its follow-ups** (7 Dec, verification 3, answer 9): the old plan's unstarted ones go, the new plan's are scheduled from the stored discharge date, and one General notes line says both; a started or completed one stays. S57's "swap the forms nobody started" used to sweep the follow-ups away and make only baselines again;
 - **a cancelled or archived episode's follow-ups can't be stopped or started again** (the staff routes use the same `readOnly` as every other write), and the **auto-archive** closes the open ones as a clinician's Archive does: `ArchiveDue` waits for them under the discharge rule, but the "months without activity" rule covers a cancelled episode and doesn't (7 Dec, verification 3).
 
+**S59 built and tested 13 Dec 2026** ([build notes](../sessions/S59-proms-results/build-notes.md)): test report 1: 19 of 22, 1 blocked (the stale settings save had no Reload button; the CSV wrote a negative average change as text), **both fixed test-first**, with two of the tester's exploring notes (the report page refuses a hospital-scoped clinician up front; the template editor's sample PROMs rows are the shape a real one has); **test report 2 all passed** (23 of 23, 0 blocked, nothing to fix; phone width 390×844 cleared in the repo's own Playwright, so no hand checks are left). Differences from this plan:
+- **each instrument has one comparable number and one "worse" direction** (`packages/clinical`'s `PROMS_MEASURES`: EQ-5D-5L's index, an Oxford score out of 48, both "a fall is worse"); a trust's own check-in has none, because it is only asked after discharge and so has no baseline;
+- **the threshold is a trust setting** (`proms.thresholds`, S59 answers 1), Preopsis's figures **made up for testing until a clinician confirms them** (a go-live item, like the ASA guide); its limits are checked in the route, because `internal/proms` reads `internal/settings`;
+- **a drop is rounded as it is written before it is compared**, so the decision always matches the number staff read, and the shared cases `internal/proms/testdata/results.json` keep Go and the browser in step;
+- **the task names the form it came from** (`tasks.created_by_proms`, migration 00049), so the panel says "Added automatically from the PROMs results" rather than naming a rule, and it can never be made twice; **no flag and no message to the patient** (answers 2);
+- **the report is per hospital only** (answers 4: an episode's consultant is free text), "sent" means the patient was asked (`opened_at`), and a group of fewer than **5** patients sends nothing but `suppressed`, so the CSV can't leak it;
+- **no chart on the panel** (the brief's own condition: `@mantine/charts` isn't a dependency), and **nothing new for the patient** — they are not shown their own scores;
+- **the PROMs document block is not in Preopsis's templates** (answers 5), which are pre-operative.
+
 Each brief's questions may change this plan; the differences are recorded here as the sessions are built. The ones that would:
 - **S56 answered 28 Nov:** the EQ-5D-5L index uses the new UK EQ-5D-5L value set (NICE, 27 Aug 2026), as country config; a trust's check-in may have an optional score, like an HQ; PRM-01–08 agreed;
 - **S58 answered 5 Dec:** no new `recovery` status (the episode stays Discharged, marked, and auto-archive waits); the schedule is built as PB-741's "anchor + offset + window"; PRM-03 and PRM-04 agreed;
-- S59 recommends the report per hospital only, because an episode's consultant is free text.
+- **S59 answered 13 Dec:** one threshold per instrument as a trust setting (Preopsis's figures a go-live item); one review task for the hospital's team, no flag and no patient message; a follow-up with no baseline shows its score and asks for nothing; the report per hospital only (an episode's consultant is free text), with groups under 5 patients suppressed; a PROMs document block, not in the platform's "Full POA". PRM-05 and PRM-06 agreed.
