@@ -214,7 +214,8 @@ This replaces today's `viewer / author / reviewer / publisher / hospital_admin /
  7 Fit for surgery            ──►  Pre-admission info: fasting,  ready_for_admission
                                    medicines to stop, what to bring
  8 Day of surgery                                                admitted
- 9 Discharged (date)          ──►  PROMs sent on schedule        discharged → recovery
+ 9 Discharged (date)          ──►  PROMs sent on schedule        discharged (marked
+                                                                 "PROMs follow-up")
 10 Auto-archive N days after discharge, or when PROMs close      archived
    Cancelled at any point                                        cancelled → archived
 ```
@@ -230,9 +231,13 @@ This replaces today's `viewer / author / reviewer / publisher / hospital_admin /
 | `ready_for_admission` | Ready for admission | A clinician, **or auto-triage** (the default target; the HQ can choose another) |
 | `admitted` | Admitted | A clinician |
 | `discharged` | Discharged | A clinician, with a discharge date |
-| `recovery` | Follow-up (PROMs) | Automatic on discharge, when PROMs are scheduled |
 | `cancelled` | Cancelled | A clinician, with a reason (procedure cancelled, patient withdrew, moved hospital) |
 | `archived` | Archived | Automatic (EPI-05), or a clinician |
+
+**There is no `recovery` status** (Rahul, S58 question 1, 5 Dec 2026). A status is something a
+clinician moves; waiting for a PROMs follow-up is the system waiting. An episode with a follow-up
+still open stays **Discharged**, marked "PROMs follow-up", on the worklist of that name, and
+auto-archive waits for the last follow-up to be completed, Missed, opted out or closed.
 
 ### Requirements
 
@@ -470,7 +475,7 @@ In the incumbent, the eight assessments in the screenshot are hardcoded SurveyJS
 - Default plans: hip or knee replacement → EQ-5D-5L + the Oxford score at **baseline** and **6 months**; any procedure → a free **recovery check-in** at 7 days and 6 weeks.
 - These are built now. A hospital can use each one only once it has opted in (PRM-08). The free check-ins need no instrument opt-in, only PROMs switched on (`feature.proms`, S56 brief).
 
-**Approach:** PROMs instruments are questionnaires of kind `proms`, attached as `episode_forms` with `due_at` and `closes_at`. The `jobs` table sends them. The episode is `recovery` while any form is open, and auto-archive waits for the last one.
+**Approach:** PROMs instruments are questionnaires of kind `proms`, attached as `episode_forms` with `due_at` and `closes_at`. The `jobs` table sends them. The episode keeps its status — there is no `recovery` status (S58 question 1) — and is marked "PROMs follow-up" while one is open; auto-archive waits for the last one. PRM-03's "an SMS and email" is **per time point, not per form** (S58 verification 2): the messages name no instrument, so several questionnaires due the same day share one text and one email. A form can't be answered after its window closes, even in the gap before the job marks it Missed.
 
 ---
 

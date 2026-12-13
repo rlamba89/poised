@@ -33,6 +33,323 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 5 Dec 2026: S58, PROMs follow-ups after discharge
+
+Built as the brief and `answers.md` say. The choices the builder made along the way
+([build notes](sessions/S58-proms-followups/build-notes.md)):
+
+- **The schedule is "anchor + offset + window", not PROMs** (PB-741, "PROMs now, timeline-ready"):
+  `internal/proms/schedule.go` holds `Dates(anchor, days, window, zone)` and
+  `Decide(followups, optedOut, now)`, neither of which knows what is being asked or which date the
+  anchor is. A later session adds anchors and kinds by naming them. The line shape stays S57's
+  `proms.Line` (`days`, `window`), so nothing in the plan editor or the procedure's JSON changed.
+- **A follow-up's job state lives on the form, not the job** (`episode_forms.opened_at`,
+  `reminded_at`, `told_at`; migration 00048), so `Decide` is pure and the patient's home and the
+  worklist read `opened_at` rather than the clock — a tester moving the QA clock sees one answer
+  everywhere.
+- **A follow-up form ends in one of four ways:** `submitted`, or `missed`, `opted_out` or `closed`
+  with `closed_reason` in words a patient could read (`internal/proms`'s `Reason…`). Only a
+  follow-up may hold one; a CHECK keeps an HQ, an assessment and a baseline to open or submitted.
+- **A window that closes while the hospital may not ask for the instrument** (PRM-08, the opt-in
+  turned off since discharge) **is Closed, not Missed:** it isn't the patient's miss. Until then
+  the form waits, in case the opt-in comes back.
+- **A follow-up is never asked for once less than a day of its window is left** (6 Dec, test report
+  1, F-1): a job whose first look comes very late (a stopped runner, a long outage, a QA clock
+  jumped forward) would otherwise text a patient about a questionnaire that shuts before they
+  could answer it. Such a form is **Missed** with the reason "the window closed before the patient
+  could be asked" (`proms.ReasonNotAsked`), so staff can see nobody was ever asked. A window of a
+  day or less still opens on its one day. It's a duration, not a calendar day, so no zone is
+  needed (`proms.tooLateToAsk`).
+- **Every automatic line about a follow-up names it**, and one line per episode carries the count
+  ("2 PROMs follow-ups closed: the patient closed their account"), so two follow-ups on an episode
+  never write the same line twice (6 Dec, test report 1).
+- **Found while testing, not fixed (a gap for plan C9):** when staff fill the HQ in for a patient
+  who never signed in, there is **no patient account**, so the follow-up message's "please sign in"
+  route has nothing to send them (the sign-in page's neutral wording is right for privacy). Such a
+  patient has to use their original invite link first. Worth an invite, or a staff-sent link, when
+  C9's follow-up work is finished.
+- **Auto-archive still runs before the follow-up job in one run** (S22's ordering), so the run that
+  marks the last follow-up Missed doesn't archive the episode; the next one does. In real
+  operation the window closes at local midnight and the auto-archive runs at 02:00, so that is the
+  same night.
+- **The PROMs follow-up worklist is shown only where PROMs are on** (`episode.Worklists(soonDays,
+  promsOn)`), but `IsWorklist` still accepts it, so asking for the list elsewhere gives an empty
+  one rather than a refusal.
+- **The patient may stop the follow-ups before being asked:** a follow-up that isn't due yet still
+  offers "Stop these follow-up questionnaires" on their home (the card lists nothing), because that
+  button is the only way to say no in advance; once every follow-up is over, nothing is offered and
+  the "These follow-up questionnaires have been stopped…" line stays (6 Dec, test report 1;
+  reworded 7 Dec, test report 6).
+- **"Not told" is a badge, not an extra line**, and comes before Reminded, Started and Due, because
+  it's the state that needs a phone call; the dates line still says when the patient was asked.
+- **A follow-up is never pre-filled from the pre-operative HQ** (6 Dec, verification 1): S57's
+  "pre-fill a baseline from this episode's HQ" (PRM-02) applies to `proms_at = 'baseline'` only.
+  A trust's recovery check-in is built in the HQ editor from the same starter library, so its
+  questions carry the **same keys** as the HQ's and would have opened months later already filled
+  in with the patient's pre-operative answers. Carrying answers forward is right for the next HQ
+  (S25) and wrong for a measure of how the patient is now, which is the point of PRM-03.
+- **A discharge while an episode's follow-ups are stopped makes them Opted out, not open** (6 Dec,
+  verification 1). An open form nobody may be asked for would hold up the auto-archive for ever
+  (`ArchiveDue` waits for open follow-ups), stay off the PROMs follow-up worklist (which needs
+  `opened_at`) and never come back, because a resume reopens only `opted_out` rows. Made Opted out,
+  a resume brings back the ones whose window hasn't closed. The discharge's General notes line
+  counts only the rows actually written, and says they won't be asked for while they're stopped.
+- **The whole PROMs block on the patient's home follows the episode's state and PROMs at the
+  hospital** (6 Dec, verification 1), as the staff mark and the worklist do: a cancelled or
+  archived episode, or one at a hospital with `feature.proms` off, shows nothing about follow-ups,
+  not even "These follow-up questionnaires have been stopped…".
+- **A form is started once any of its Question Sets is** (6 Dec, verification 1): a licensed
+  instrument has one set, but a trust's check-in has as many as it was built with, so the panel and
+  the home read the whole form (`formsStarted`), not its first set.
+- **The last day a follow-up can be answered is worked out on the server** (`lastDay`, the
+  hospital's own YYYY-MM-DD; 6 Dec, verification 1). A window closes at the hospital's local
+  midnight, so a browser in another time zone turned that moment into a different day and told the
+  patient the wrong date. The web app now formats a date, not a moment (`formatDayOf`).
+- **One follow-up message a run, however many questionnaires are due** (6 Dec, verification 2).
+  The due message and the reminder name no procedure and no instrument (answers 3), so a message
+  per form was literally the same text and the same email twice over — and the seed's own hip and
+  knee plan asks two instruments at every time point, so it was the default, not an edge case.
+  PRM-03 reads "the patient gets **an** SMS and email", and the patient's own wording is one line
+  for the group ("6 months after your hip replacement: 2 short questionnaires"). The per-form steps
+  (`opened_at`, `reminded_at`) are unchanged, so nothing is asked for twice; `told_at` is stamped on
+  every form the one message covered, so "Not told" still means nobody was told; the General notes
+  get a line per form opened plus one send line naming the follow-ups it covered. Same shape as
+  S51's "file shared" message, which is also once per episode.
+- **A follow-up can't be answered once its window has closed** (6 Dec, verification 2). Between the
+  hospital's local midnight and the job's next look (a backoff of up to 6 hours, a stopped runner,
+  an outage — locally, for ever until a tester presses "Run as of") the form is still `open`, and
+  the patient could open, save and send it as though it were in time. PRM-03's window is what makes
+  a "6-month" score a 6-month score, and S59 will report on these as if it held, so `followupOpen`
+  refuses past `closes_at` in the same words as a Missed one, and `SubmitPromsForm` checks it too (a
+  baseline has no window). The form is left `open` for the job to mark Missed, so nothing else
+  changes.
+- **The patient's home says follow-ups are coming before it offers to stop them** (6 Dec,
+  verification 2). The home lists a follow-up only once the hospital has asked for it, so from the
+  discharge until the first due day — up to 180 days on the seeded plan — the card drew **Stop these
+  follow-up questionnaires** with no heading and nothing above it, offering a way to stop something
+  the patient had never been told about. One line now says what's coming (`comingNote`). The button
+  still shows that early, because it's the only way to say no in advance.
+- **A group heading counts the rows it heads** (7 Dec, test report 4). The patient's home lists
+  every follow-up at a time point, answered or not, but the heading counted only the ones still
+  waiting, so a pair with one already sent read "6 months after your operation: **1** short
+  questionnaire" over two rows. `followupTitle` now picks the follow-ups out of the episode's
+  questionnaires itself, so the heading and the rows can't disagree; the alternative, dropping the
+  count, loses the one number a patient reading several groups wants.
+- **The PROMs card names the baseline only when the episode has one** (7 Dec, test report 4). "Before
+  the operation, asked with the HQ as its last sections." stood as a heading with nothing under it,
+  straight above "After discharge", on a procedure whose plan is follow-ups only — which is what a
+  check-in-only or late-PROMs procedure looks like. It's now the pure `baselineText(forms, withHq)`,
+  "" when no form is a baseline.
+- **A change of procedure remakes a discharged episode's follow-ups** (7 Dec, verification 3,
+  answer 9). S57's "a change of procedure swaps the PROMs forms nobody started" deleted every open
+  PROMs form, so once S58 added follow-ups it swept those up too — and only baselines were made
+  again, because the follow-ups are made at discharge. Correcting the procedure after the operation
+  ("it was a hip, not a knee") is exactly when someone changes it, and the plan's instruments depend
+  on it, so the opened follow-up disappeared with no General notes line, the panel showed "After
+  discharge" with nothing under it, and the episode auto-archived without the patient ever being
+  asked. Now `DeleteUnstartedBaselineForms` takes the baselines only, and a **discharged** episode
+  goes through `remakeFollowups`: the old plan's unstarted follow-ups go, the new plan's are
+  scheduled from the stored discharge date, the job follows, and one General notes line says both.
+  A started or completed follow-up stays, with its answers. Before the discharge there is nothing
+  to remake: the forms are made then, from the plan the episode holds by then.
+- **A follow-up message goes at 09:00 at the hospital, not at local midnight** (7 Dec, verification
+  3, answer 10). `Dates` put the due moment at the local start of the day and the jobs Lambda runs
+  every 15 minutes, so the "how are you getting on?" text and email reached the patient within a
+  quarter of an hour of **00:00** — six months after a hip replacement, in the middle of the night.
+  The rest of the codebase never picks its own moment to message: the HQ's reminders keep the
+  invite's hour (`jobs.Due` counts from `invited_at`), and the auto-archive runs at 02:00 *because
+  it sends nothing*. `proms.SendHour` is 09:00 in the hospital's own zone, which is a working hour
+  in every zone and keeps the due *day* the plan's day; the one reminder follows 7 days later at the
+  same hour, because it counts from the due moment. The window still closes at local midnight, so
+  `lastDay` is unchanged. **Not a setting** (Rahul): one decent hour everywhere.
+- **A cancelled episode's follow-ups can't be stopped or started again, and the auto-archive closes
+  them** (7 Dec, verification 3). The staff opt-out routes refused an archived episode but not a
+  cancelled one, so a resume after a cancellation flipped `opted_out` rows back to `open` for ever:
+  the job finishes on its first run (it leaves cancelled episodes out), nothing is ever asked for,
+  and the episode wore the "PROMs follow-up" mark. Both routes now use the same `readOnly(status)`
+  as every other write to an episode (the patient's own route was already refused by `loadForm`).
+  And `Runner.archive` closes the open follow-ups with `proms.ReasonArchived` and the same General
+  notes line a clinician's Archive writes: `ArchiveDue` waits for an open follow-up under the
+  discharge rule, but the "months without activity" rule covers a cancelled episode and doesn't.
+  The wording now lives in `internal/proms` (`FormsNote`, `ClosedNote`), so the handlers and the
+  job can't drift apart.
+- **An answered follow-up no longer says "open until …"** (7 Dec, verification 3's browser check):
+  the window beside a **Completed** row read as if the hospital were still waiting for it.
+- **Tested 6 Dec 2026:** [test report 2](sessions/S58-proms-followups/test-report-2.md), all passed
+  (27 of 27, 1 blocked), then [test report 3](sessions/S58-proms-followups/test-report-3.md) after
+  verification 1's fixes, **all passed** (30 of 30, 0 blocked): VT-1…VT-5, the cases they point back
+  to and the regression set. **Phone width (390×844) is no longer a hand check:** the round-3 tester
+  rendered the patient's home, the Stop confirmation and the stopped state in a real 390×844 Chrome
+  viewport with the repo's own Playwright (`e2e/.venv`), with `scrollWidth == clientWidth == 390`
+  and no console errors. No hand checks are left.
+- **The test plan's VT-2 described a button the UI doesn't offer** (test report 3): **Stop the
+  follow-up questionnaires** is shown only while a follow-up is waiting, so it isn't on the PROMs
+  card before the discharge. That's the intended rule, so the plan was corrected to the reachable
+  route (discharge → stop → undo → discharge again), which proves the same finding.
+- **Tested again 7 Dec 2026:** [test report 4](sessions/S58-proms-followups/test-report-4.md),
+  **all passed** (27 of 27, 0 blocked) after verification 2's three fixes — VT-6…VT-8, the cases
+  they reworded, the whole regression set and the main happy paths. The two wording faults it found
+  while exploring are the two bullets above, fixed test-first the same day; VT-9 and VT-10 cover
+  them in the test plan.
+- **Claude in Chrome can go unreachable for a whole test round** (7 Dec, environment, on Rahul's
+  Mac): `tabs_context_mcp` and `navigate` timed out five times while the extension reported two
+  connected browsers, usually a modal or wedged tab left in that Chrome by an interrupted earlier
+  round. The round isn't lost: the repo's own Playwright (`e2e/.venv`) drives a real Chromium
+  through the ordinary UI, including a true 390×844 viewport, which is how reports 3 and 4 ran their
+  phone-size cases.
+- **A `datetime-local` input can't be *typed* into through Claude in Chrome, but its value can be
+  set** (7 Dec, test report 6; corrected 8 Dec, test report 8's "found while exploring" 3,
+  environment): synthetic keystrokes don't move between the segments, so "14122026" landed in
+  `/qa/jobs`'s **Run as of** as the year 202603 — but the extension's `form_input`, which sets the
+  value rather than typing it, works, React picks it up and the run reports the exact moment back.
+  That is the easy route; the **Now + N days** buttons and **ArrowUp** on a segment still work, and
+  are how reports 6 and 7 set their run moments. The app is fine in a real browser; it was the
+  extension's typing only.
+- **A held PROMs follow-up is looked at again each morning, not only when its window ends**
+  (7 Dec, verification 4, finding 1; Rahul's alternative left open as a preference). A follow-up
+  the hospital may not ask for **now** (PRM-08) waits rather than being Missed, but the job used to
+  set its next wake to `closes_at` alone, and nothing else ever wakes it, so the opt-in coming back
+  changed nothing: an instrument switched off for the one due day lost the whole window for every
+  episode due that day, silently. The hold now wakes at the earlier of `closes_at` and
+  `proms.NextSend(now, zone)` — the next `proms.SendHour` at the hospital. **Why daily re-looking
+  rather than closing the form at once** (the verifier's other option): the opt-ins are meant to be
+  switched (ORG-05), and PRM-03 exists to collect PROMs, so the default that keeps more of them
+  wins; the window's end still closes the form, so nothing is lost without a reason either way. One
+  line reverses it if Rahul prefers.
+- **The patient's home never names a follow-up they weren't asked for** (7 Dec, verification 4,
+  finding 2). `homePromsOf` skipped only `not_due`, so a follow-up that ended **before** the job
+  opened it (Missed because the window was nearly over, Opted out by a discharge while they were
+  stopped, Closed because the hospital stopped using the instrument) was listed with "The time for
+  answering this has passed." about something the patient was never shown. The rule is now
+  "no `opened_at`, whatever the status", beside the baseline's "not until the HQ is sent".
+- **The questionnaires answered before the operation have their own heading** (7 Dec, verification
+  4, finding 3; report 5's "found while exploring" 1): "Questions you answered before your
+  operation" once they are sent, with "After your operation" over the line saying more are coming.
+  One heading over both read as if the answered pair were still to come.
+- **Tested again 7 Dec 2026:** [test report 6](sessions/S58-proms-followups/test-report-6.md),
+  **all passed** (19 of 19, 0 blocked) after verification 4's three fixes — VT-15…VT-17, the two
+  cases they reworded (T-10, T-17), the whole regression set and the main happy paths. The staff
+  side ran through Claude in Chrome; phone width 390×844 was rendered in the repo's own Playwright
+  Chromium again, because `resize_window` is a no-op in that Chrome window. The one wording fault
+  it found while exploring is the next bullet, fixed test-first the same day.
+- **The patient's home never says the patient asked for the stop** (7 Dec, test report 6's "found
+  while exploring" 1). Either side can stop an episode's follow-ups — the patient on their home, or
+  staff on the episode with a reason (PRM-04) — but the home said "You've asked us to stop these
+  follow-up questionnaires" either way, telling a patient they had made a request they never made
+  (the tester's case: "clinical team decision, patient not asked"). The home is told only *that*
+  they are stopped (`promsStopped`), so the words are now true whoever stopped them:
+  `stoppedNote` = "These follow-up questionnaires have been stopped. If you change your mind,
+  please contact the hospital.", and a stopped row's own line is "These questionnaires have been
+  stopped." **Why not two sentences** (a new `promsStoppedByHospital` on the home): naming the
+  hospital would be as wrong the other way round when the patient did ask, and one neutral sentence
+  needs no API field; staff still see exactly who stopped them, when and why.
+- **The answered baselines sit below the follow-ups once the hospital has asked for them** (7 Dec,
+  test report 6's "found while exploring" 2, left as it is). Before the first due day the card
+  reads "Questions you answered before your operation" → "After your operation" → the coming line;
+  afterwards the follow-up group comes first and that block drops beneath it. The block moving is a
+  little unsettling, but the thing the patient must act on belongs at the top of the card, and both
+  groups carry their own heading, so nothing reads wrongly. Reversing it would bury a live
+  questionnaire under questions already answered.
+- **A follow-up nobody was asked for belongs to the discharge that dated it, not to its status**
+  (7 Dec, verification 5, finding 1). A PROMs follow-up means "N days after **this** discharge",
+  but every path that removed or re-dated one looked only at `status = 'open'`. A form the patient
+  had never been asked for whose status had moved on — Opted out by a stop (or by a discharge made
+  while they were stopped), Missed because the window was nearly over, Closed because the hospital
+  stopped using the instrument — could then neither be removed by the undo of the very discharge
+  that dated it nor moved by a corrected date. Two ordinary staff actions went wrong: stop → undo →
+  start again left ghost rows and a live job on an **Admitted** episode, so the patient would be
+  texted about an operation the record says didn't finish; and stop → undo → re-discharge on the
+  right date left the forms dated from the wrong one, with `AddFollowupForm` conflicting for ever,
+  so the time point was lost in silence and the General notes said nothing. Both queries now take
+  `status <> 'submitted' AND (status = 'open' OR opened_at IS NULL)` with no patient answers, and
+  `AddFollowupForm`'s `DO UPDATE` sets `status` and `closed_reason` from the new discharge as well
+  as the dates. **Why not "no `opened_at`" alone** (the verifier's wording): that kept an
+  opened-but-unanswered form through a change of procedure, which contradicts answer 9 ("the old
+  plan's **unstarted** follow-ups go"). The rule above keeps answer 9 and still keeps a Missed or
+  Closed form the patient really was asked for, because that row records that they were asked.
+  **Why not also refuse a resume unless the episode is Discharged** (the verifier's belt-and-
+  braces): staff legitimately stop the follow-ups **before** the operation and start them again
+  while the episode is Admitted, and with the removal fixed there is no ghost row left to revive.
+- **Tested again 7 Dec 2026:** [test report 7](sessions/S58-proms-followups/test-report-7.md),
+  **all passed** (28 of 28, 0 blocked) after verification 5's fix — VT-18(a/b/c), the five cases
+  the round-9 wording touched, the whole regression set R-1…R-6 and the main happy paths. Staff
+  side through Claude in Chrome; phone width 390×844 in the repo's Playwright Chromium again. The
+  one wording fault it found while exploring is the next bullet, fixed test-first the same day; its
+  other notes were corrections to the test plan, not the code (a re-discharge's note is honestly
+  singular when it writes one row; `/signin` rightly sends nothing to a patient with no account).
+- **The patient's home goes on saying follow-ups are coming until one is theirs to answer** (7 Dec,
+  test report 7's "found while exploring" 2). `comingNote` fell silent as soon as **any** follow-up
+  was listed, but a listed one may be over: after a corrected discharge date the card held an
+  answered EQ-5D-5L while a newly scheduled Oxford Hip Score, not yet due, was invisible to the
+  patient (nothing with no `opened_at` is listed), so the card promised nothing about a
+  questionnaire that was coming. The test is now "is a listed follow-up the patient's to answer
+  now" (to do or in progress), not "is one listed". **Why not a new field from Go**: the home
+  already says whether a follow-up is still waiting (`promsFollowUps`, `status = 'open'`), so the
+  browser has everything it needs; the line still disappears the moment there is something to
+  answer, which is what verification 2's finding 3 asked for.
+- **A change of procedure never re-asks a follow-up the patient has already been asked for**
+  (7 Dec, verification 6, finding 1). `remakeFollowups` deleted every open unanswered follow-up and
+  then made the new plan's, so a plan asking the **same instrument at the same time point** got a
+  brand-new row: the patient was texted and emailed a second time for the same questionnaire, and
+  `opened_at`, `told_at`, the reminder clock and the window they had been given all restarted. The
+  seed's own Total hip and Total knee plans both ask EQ-5D-5L at 180 days, so correcting hip → knee
+  inside a window did it. `DeleteUnstartedFollowupForms` now takes **`keep`** — the lines the
+  caller is about to write, as `'<proms>:<days>'` — and spares a row with `opened_at IS NOT NULL`
+  that is in it; `AddFollowupForm`'s own guard then leaves it alone and counts nothing, so the note
+  stays honest. A line the new plan does **not** ask for still goes, asked for or not (answer 9).
+  **The undo passes no lines**, so it still removes an open follow-up even when the patient was
+  asked for it: an undo says the discharge never happened, so the asking must stop (the one
+  question the verifier left open; Rahul can settle it either way with one line). **Watch the
+  `coalesce` on the argument**: `= ANY(NULL)` is NULL, so a nil array would have made the delete
+  match nothing and silently broken the undo.
+- **A General notes line names each time point once, with how many forms** (7 Dec, verification 6,
+  finding 2): "2 PROMs follow-ups scheduled: 180 days after discharge", not "180 and 180 days".
+  The count is `proms.FormsNote`, as every other follow-up line, and the days are sorted and
+  deduplicated.
+- **The PROMs follow-up worklist's list follows the opt-in, not just its tab** (7 Dec, verification
+  6, finding 3): `GET …/episodes?worklist=proms_followup` answers an empty list where PROMs are
+  off (the hospital's effective settings, or `promsOnInTrust` for "All hospitals"). Nothing leaked
+  — they were the caller's own hospital's episodes — but the tab was hidden while the URL typed by
+  hand still listed them, and the episode's own `promsFollowUp` mark already followed the opt-in.
+  The key is `episode.PromsFollowupWorklist`; `IsWorklist` still accepts it everywhere, because
+  whether a place may ask for that list is the handler's check, not a 400.
+- **"Fill in for the patient" goes when the window closes, not when the job notices** (7 Dec,
+  verification 6, finding 4): `canFillIn(f, now)` (`promsWords.ts`, moved out of `PromsPanel.tsx`
+  so it is tested) also asks that now is before `closes_at`. Between the window's local midnight
+  and the job's next look the panel offered a button `followupOpen` refuses — for ever on a machine
+  where nobody runs the jobs.
+- **Tested again 8 Dec 2026:** [test report 8](sessions/S58-proms-followups/test-report-8.md),
+  **all passed** (28 of 28, 0 blocked) after verification 6's four fixes — VT-19…VT-22, the three
+  cases the round-12 wording touched, the whole regression set R-1…R-6 and the main happy paths.
+  **Nothing in the code changed because of it:** all three of its notes from exploring are about
+  the test harness, and `test-plan.md` now says so (the next two bullets, plus the corrected
+  `datetime-local` bullet above).
+- **A tester's "run the jobs as of <day>" must be past 09:00 *at the hospital*** (8 Dec, test
+  report 8, environment). `proms.SendHour` is 09:00 in the hospital's own zone, so on Rahul's Mac
+  (IST, +5:30) the test plan's "D + N days at 10:00" is 04:30 in London and opens nothing — the run
+  reports no PROMs work and the follow-ups stay Not due, which reads like a fault. Report 8 used
+  **21:00 local** (15:30 London) for every run. The product is right; it's the plan's clock
+  arithmetic, and the same trap waits for anyone testing from outside the deployment's country.
+- **Backdating a discharge races the local jobs timer** (8 Dec, test report 8, environment). The
+  local runner ticks every 60 seconds as of **real** time, so the moment an episode is discharged
+  with a date 11 days ago its follow-ups are marked "Missed: the window closed before the patient
+  could be asked" before a tester can press "Run as of" an earlier moment. Fill in both forms
+  first, then submit the discharge and run the jobs straight after. Only a harness problem — real
+  time never runs backwards — but it costs a round of setup if you don't know it.
+- **Verified 13 Dec 2026** ([verification 7](sessions/S58-proms-followups/verify.md)): all four of
+  verification 6's findings fixed and checked, `make lint test test-integration` green, and the
+  riskiest parts walked again in the browser (the worklist gate with PROMs off *and* on, the panel,
+  Trust B refused on every follow-up route including the new opt-out, and the patient's home
+  reading the hospital's own last day from a browser at +05:30). One minor thing went to
+  `pending.md` under Rahul's answer 15 and didn't block.
+- **The seed resets a seeded trust's and hospital's settings to `{}`** (13 Dec, verification 7;
+  `apps/api/cmd/seed/main.go`). `feature.proms` defaults to **false**, so any `make migrate seed` —
+  which a conductor restart runs — switches PROMs off for Trust A again and the PROMs card, the
+  tab and the patient's follow-ups all vanish. Turn the opt-ins back on from the platform console
+  before testing PROMs, as the test plan's Setup says; it is not a fault in the work.
+- **No end-to-end test for the timing** (plan C9: journeys don't time-travel). The job is covered
+  by unit tests on `Decide` and by API → database tests that move the clock.
+
 ### 5 Dec 2026: sessions run by a script, with fresh agents (Rahul)
 
 - **S58's answers (asked in chat before its first scripted run):** every recommended option. The episode stays Discharged with a "PROMs follow-up" mark; follow-ups are made at discharge; new due and reminder templates; opt-out per episode; "Not told" on the worklist; cancel or archive closes them. ([answers.md](sessions/S58-proms-followups/answers.md))
@@ -1747,6 +2064,13 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 
 ## 4. Environment gotchas
 
+- **A tester's Chrome won't narrow to phone width (6 Dec, S58 reports 1–3).** Claude in Chrome's
+  `resize_window` reports success while the viewport stays at the window's real width (about 1512 px
+  on Rahul's Mac; it wouldn't go below ~500 px for either tester), so a 390×844 case can't be done
+  that way. **Instead, render the page in a real 390×844 viewport with the repo's own Playwright**
+  (`e2e/.venv`, driving the live `make dev` through the ordinary sign-in) and check
+  `document.scrollWidth == clientWidth` plus the console, as S58's round-3 tester did. That closes
+  the case rather than handing it to Rahul.
 - **Script conductor (5 Dec):**
   - **On macOS, `os.killpg` says `EPERM` (not `ESRCH`) once a process group's leader has exited**, so `tools/conductor` treats both as "already gone".
   - **A headless `claude -p --chrome` sees the connected browsers under their own names**, here only "Browser 1": the name "trk" that Rahul gave a browser through `switch_browser` in a chat didn't show there. With one browser connected an agent just uses it. So before a run, leave only the testers' Chrome connected, or pass `BROWSER=` with the name `claude -p` sees.
@@ -1828,6 +2152,7 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 - **Make variables named `CDK…` break the CDK CLI** (S06): the Makefile exports every variable, and the CLI reads `CDK_*` environment variables as options ("Unknown option(s): --"). Hence `AWS_CDK` and `AWS_CDK_VERSION`.
 - **Node 23 prints a large "end-of-life" banner from jsii** on every CDK Python run (S06). Harmless; `export JSII_SILENCE_WARNING_END_OF_LIFE_NODE_VERSION=23` hides it, or use Node 22 or 24.
 - **The Claude in Chrome network log shows every `204 No Content` as 503** (found in S01 testing, 8 Oct). `fetch` and `curl` both return the real 204. Testers should ignore a 503 on a route that answers 204, such as a DELETE, publish or logout. Other error codes are reported correctly.
+- **The database's clock and Go's clock are a few milliseconds apart** (found finishing S58, 7 Dec), because Postgres runs in Docker Desktop's own VM. An integration test that stamps a row itself (`time.Now()`) and expects it to sort **after** one the database stamped (`episode_events.created_at` defaults to `now()`) is a coin toss: it passes alone and fails every so often under `make test-integration`'s load. `TestStatusMessages`'s undelivered case failed that way. Take the moment from the database instead — `dbNow` in `internal/httpapi/statuses_integration_test.go` — or count the matching rows rather than reading the last one.
 
 ## 5. Open items (as of 8 Oct 2026)
 
