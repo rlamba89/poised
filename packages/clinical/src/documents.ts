@@ -8,7 +8,7 @@ import type { PoaSet } from "./poa";
 
 export type BlockKind =
   | "header" | "patientDetails" | "statusAsa" | "observations" | "assessments" | "tasks" | "generalNotes" | "questionSet" | "corrections"
-  | "files";
+  | "files" | "proms";
 
 /** A block as a template stores it: its kind, then its options by name. */
 export type TemplateBlock = { kind: BlockKind } & Record<string, unknown>;
@@ -75,6 +75,9 @@ export const DOCUMENT_BLOCKS: BlockDef[] = [
   },
   { kind: "corrections", label: "Corrections", description: "Every answer a clinician changed: what the patient said, and the answer now.", options: {} },
   { kind: "files", label: "Files list", description: "The episode's files, by name.", options: {} },
+  // S59 (PRM-05, answers 5): not in Preopsis's templates, which are pre-operative; a letter written
+  // after the operation (a GP letter of its own) is where the results belong.
+  { kind: "proms", label: "PROMs", description: "Each PROMs questionnaire's score at every time point, and the change from baseline.", options: {} },
 ];
 
 export const blockDef = (kind: string): BlockDef | undefined => DOCUMENT_BLOCKS.find((b) => b.kind === kind);
@@ -186,6 +189,8 @@ export type DocInput = {
   notes: DocItem[];
   sets: DocSet[];
   files: DocItem[] | null;
+  /** S59: each PROMs time point's score and change from baseline; null: PROMs aren't on there. */
+  proms: DocRow[] | null;
 };
 
 /** One Question Set as a block shows it: whose answers (the heading), and whether to list the clinician's changes. */
@@ -195,7 +200,7 @@ export type DocChange = { set: string; question: string; patient: string; clinic
 /** A block ready to draw. `empty` is set when it has nothing to show: the block says so, and isn't dropped. */
 export type DocBlock = { title: string; empty?: string } & (
   | { kind: "header"; hospital: string; templateName: string }
-  | { kind: "patientDetails" | "statusAsa" | "observations" | "assessments"; rows: DocRow[] }
+  | { kind: "patientDetails" | "statusAsa" | "observations" | "assessments" | "proms"; rows: DocRow[] }
   | { kind: "tasks" | "generalNotes" | "files"; items: DocItem[] }
   | { kind: "questionSet"; sections: DocSection[] }
   | { kind: "corrections"; changes: DocChange[] }
@@ -231,6 +236,9 @@ export function documentBlocks(blocks: TemplateBlock[], input: DocInput): DocBlo
         break;
       case "assessments":
         out.push({ kind: b.kind, title, rows: input.assessments ?? [], ...none(input.assessments, "No assessments added.", "Assessments aren't turned on at this hospital.") });
+        break;
+      case "proms":
+        out.push({ kind: b.kind, title, rows: input.proms ?? [], ...none(input.proms, "No PROMs questionnaires have been completed.", "PROMs aren't turned on at this hospital.") });
         break;
       case "tasks":
         out.push({ kind: b.kind, title, items: input.tasks, ...none(input.tasks, "No tasks.") });
@@ -381,5 +389,11 @@ export const SAMPLE_DOCUMENT: DocInput = {
   files: [
     { text: "ECG report.pdf", detail: "Hospital only · 120 KB · added by Nora Nurse" },
     { text: "Medication list.jpg", detail: "Uploaded by the patient · 1.2 MB" },
+  ],
+  proms: [
+    { label: "Oxford Hip Score, before the operation", value: "Score 20 out of 48" },
+    { label: "Oxford Hip Score, 180 days after discharge", value: "Score 38 out of 48 · 18 better than baseline" },
+    { label: "EQ-5D-5L, before the operation", value: "Index 0.512" },
+    { label: "EQ-5D-5L, 180 days after discharge", value: "Index 0.692 · 0.180 better than baseline" },
   ],
 };

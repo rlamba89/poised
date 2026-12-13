@@ -14,6 +14,8 @@ export type Task = {
   /** Who added it, or null for a task a rule made (C6), which names its rule instead. */
   createdByName: string | null;
   createdByRule: string | null;
+  /** S59: added from the PROMs results, not by a person or a rule (PRM-05). */
+  fromProms: boolean;
   /** Set while it's done. */
   doneAt: string | null;
   doneByName: string | null;
@@ -39,7 +41,11 @@ export const MAX_TASK_TITLE = 200;
  * "Completed by …" or, for one that was re-opened, "Re-opened by …".
  */
 export function taskHistory(t: Task): string[] {
-  const out = [`Added by ${t.createdByName ?? `rule: ${t.createdByRule ?? ""}`.trim()} on ${formatDateTime(t.createdAt)}`]; // S43: "Added by rule: High risk"
+  // S43: "Added by rule: High risk"; S59: "Added automatically from the PROMs results".
+  const added = t.fromProms
+    ? "Added automatically from the PROMs results"
+    : `Added by ${t.createdByName ?? `rule: ${t.createdByRule ?? ""}`.trim()}`;
+  const out = [`${added} on ${formatDateTime(t.createdAt)}`];
   if (t.doneAt) out.push(`Completed by ${t.doneByName ?? "someone"} on ${formatDateTime(t.doneAt)}`);
   else if (t.reopenedAt) out.push(`Re-opened by ${t.reopenedByName ?? "someone"} on ${formatDateTime(t.reopenedAt)}`);
   return out;

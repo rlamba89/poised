@@ -8,7 +8,8 @@ export type SettingDef = {
   help?: string;
   group: string;
   level: "trust" | "hospital";
-  kind: "bool" | "int" | "dayList" | "text" | "url" | "email" | "phone" | "questionnaire" | "template" | "obsRanges" | "documentTemplate" | "licence";
+  kind: "bool" | "int" | "dayList" | "text" | "url" | "email" | "phone" | "questionnaire" | "template" | "obsRanges" | "documentTemplate" | "licence"
+    | "promsThresholds" | "team";
   optIn: boolean;
   default: unknown;
   min?: number;
@@ -17,6 +18,8 @@ export type SettingDef = {
   measures?: { key: string; label: string; unit: string; decimals: number }[];
   /** A licence note's instrument opt-in (S56), e.g. "instrument.eq5d5l". */
   for?: string;
+  /** A team setting's choices (S59): the three task teams. */
+  choices?: { value: string; label: string }[];
 };
 
 /** A licence note (S56 answers 4): who holds an instrument's licence and until when (YYYY-MM-DD); expired only warns. */

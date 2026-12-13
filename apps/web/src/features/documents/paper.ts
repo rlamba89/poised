@@ -131,6 +131,7 @@ export function paperBlocks(blocks: DocBlock[], day: (iso: string) => string): P
       case "statusAsa":
       case "observations":
       case "assessments":
+      case "proms":
         return block(b.kind, b.title, [unit(undefined, { kind: "rows", rows: b.rows })]);
       case "tasks":
       case "generalNotes":

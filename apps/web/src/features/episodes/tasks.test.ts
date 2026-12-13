@@ -4,7 +4,7 @@ import { openFirst, openTaskCount, taskHistory, teamLabel, type Task } from "./t
 
 const task = (over: Partial<Task>): Task => ({
   id: "t1", title: "Book anaesthetic review", team: "anaesthetist", createdAt: "2026-10-21T09:00:00Z",
-  createdByName: "Cara Clinician", createdByRule: null, doneAt: null, doneByName: null, reopenedAt: null, reopenedByName: null,
+  createdByName: "Cara Clinician", createdByRule: null, fromProms: false, doneAt: null, doneByName: null, reopenedAt: null, reopenedByName: null,
   ...over,
 });
 
@@ -26,6 +26,10 @@ describe("taskHistory", () => {
   });
   it("names a rule's task by its rule (C6, S43: \"Added by rule: High risk\")", () => {
     expect(taskHistory(task({ createdByName: null, createdByRule: "High risk" }))[0]).toBe(`Added by rule: High risk on ${formatDateTime("2026-10-21T09:00:00Z")}`);
+  });
+  it("says a PROMs review task came from the results, naming neither a person nor a rule (S59)", () => {
+    expect(taskHistory(task({ createdByName: null, fromProms: true }))[0])
+      .toBe(`Added automatically from the PROMs results on ${formatDateTime("2026-10-21T09:00:00Z")}`);
   });
 });
 

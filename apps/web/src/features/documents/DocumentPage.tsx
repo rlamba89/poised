@@ -14,12 +14,13 @@ import { useEpisode } from "@/features/episodes/EpisodePage";
 import { useFiles } from "@/features/episodes/FilesPanel";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ } from "@/features/episodes/hq";
 import { useObservations } from "@/features/episodes/ObservationsPanel";
+import { usePromsPanel } from "@/features/episodes/PromsPanel";
 import { byLine } from "@/features/episodes/PoaSummary";
 import type { Task } from "@/features/episodes/tasks";
 import { patientName } from "@/features/episodes/types";
 import { DocumentView } from "./DocumentView";
 import { PdfButtons } from "./PdfButtons";
-import { assessmentRows, detailValues, docSets, fileItems, noteItems, observationRows, statusRows, taskItems } from "./input";
+import { assessmentRows, detailValues, docSets, fileItems, noteItems, observationRows, promsRows, statusRows, taskItems } from "./input";
 import { needs, type OfferedTemplate } from "./templates";
 
 /**
@@ -64,6 +65,7 @@ function EpisodeDocument({ base, episodeId, template }: { base: string; episodeI
   const obs = useObservations(path, on(need.observations, data?.observationsOn));
   const assessments = useAssessments(path, on(need.assessments, data?.assessmentsOn));
   const files = useFiles(path, on(need.files, data?.filesOn));
+  const proms = usePromsPanel(path, on(need.proms, data?.promsOn));
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [tasksError, setTasksError] = useState("");
   useEffect(() => {
@@ -76,6 +78,7 @@ function EpisodeDocument({ base, episodeId, template }: { base: string; episodeI
     || (need.observations && data.observationsOn && !obs.view && !obs.error)
     || (need.assessments && data.assessmentsOn && !assessments.view && !assessments.error)
     || (need.files && data.filesOn && !files.view && !files.error)
+    || (need.proms && data.promsOn && !proms.view && !proms.error)
     || (need.tasks && !tasks && !tasksError);
 
   const blocks = useMemo(() => {
@@ -97,8 +100,10 @@ function EpisodeDocument({ base, episodeId, template }: { base: string; episodeI
       notes: noteItems(data.events),
       sets: docSets(hq, vars, (validated, setId) => byLine(validated, e, hq, setId)),
       files: data.filesOn ? fileItems(files.view, files.error) : null,
+      proms: promsRows(data.promsOn, proms.view, proms.error),
     });
-  }, [waiting, template, need, data, hq, hospital.name, obs.view, obs.error, assessments.view, assessments.error, files.view, files.error, tasks, tasksError]);
+  }, [waiting, template, need, data, hq, hospital.name, obs.view, obs.error, assessments.view, assessments.error, files.view, files.error,
+    proms.view, proms.error, tasks, tasksError]);
 
   const failed = error || hqError;
   if (failed) return <Alert color="red">{failed}</Alert>;

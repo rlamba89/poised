@@ -84,6 +84,11 @@
       "kind": "files",
       "label": "Files list",
       "options": {}
+    },
+    {
+      "kind": "proms",
+      "label": "PROMs",
+      "options": {}
     }
   ]
 }

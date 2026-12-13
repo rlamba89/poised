@@ -1,3 +1,8 @@
+// S59 (PRM-05): under the forms, Results — per instrument, a small table of its time points with
+// the score and the change from baseline, a follow-up much worse than baseline marked, and the line
+// saying what counts as much worse and who is asked to review it. There is no chart: a line chart
+// would need a new library, which the brief rules out, so the table stands on its own.
+//
 // S58 (PRM-03, PRM-04): under the baselines, the follow-ups after discharge, each with its state
 // (Not due, Due, Reminded, Not told, Started, Completed, Missed, Opted out, Closed) and its
 // window, and "Stop these follow-up questionnaires" / "Start them again", each with a reason.
@@ -10,13 +15,14 @@
 // the forms: S57 test report 1, F2): every read is an audit row. Gone while PROMs are
 // off at the hospital (the episode GET's promsOn, or a 403).
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Badge, Button, Card, Group, Stack, Text, Textarea, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Group, Stack, Table, Text, Textarea, Title } from "@mantine/core";
 import { Link } from "react-router";
 import { EQ5D5L_VALUE_SETS } from "@poised/clinical";
 import { ApiError, api } from "@/lib/api";
 import { eq5d5lValueSet } from "@/lib/config";
 import { formatDay, formatDayOf } from "@/lib/format";
 import { resultLines } from "@/features/proms/proms";
+import { changeCell, pointTime, promsSeries, scoreCell, thresholdNote } from "./promsResults";
 import { baselineNote, baselineText, canFillIn, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, notUsedText, stateText, waitingFollowUps, type PanelForm, type PromsPanelData } from "./promsWords";
 import type { Episode } from "./types";
 
@@ -97,6 +103,7 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
             {followUps.map(row)}
           </>
         )}
+        <Results v={v} />
         {notUsed && <Text size="sm" data-testid="proms-not-used">{notUsed}</Text>}
         {later && followUps.length === 0 && <Text size="sm" c="dimmed" data-testid="proms-later">{later}</Text>}
         {/* Stopping them is offered only while something is still waiting, or to start them again
@@ -106,6 +113,52 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
         )}
       </Stack>
     </Card>
+  );
+}
+
+/**
+ * The results (S59, PRM-05): one small table per instrument — the time point, its score, and the
+ * change from baseline — with "Much worse" on a follow-up that asked for a review task. Nothing is
+ * drawn while no instrument has been completed.
+ */
+function Results({ v }: { v: PromsPanelData }) {
+  const series = promsSeries(v);
+  if (series.length === 0) return null;
+  return (
+    <Stack gap="sm" mt="xs" data-testid="proms-results-tables">
+      <Title order={5}>Results</Title>
+      {series.map((s) => (
+        <div key={s.instrument} data-testid={`proms-results-${s.instrument}`}>
+          <Text fw={600} size="sm">{s.name}</Text>
+          <Table withTableBorder withColumnBorders={false} verticalSpacing={4} horizontalSpacing="sm">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Time point</Table.Th>
+                <Table.Th>{s.measure?.label ?? "Result"}</Table.Th>
+                <Table.Th>Change</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {s.points.map((p) => (
+                <Table.Tr key={p.formId}>
+                  <Table.Td>{pointTime(p)}</Table.Td>
+                  <Table.Td>{scoreCell(s, p)}</Table.Td>
+                  <Table.Td>
+                    <Group gap="xs" wrap="nowrap">
+                      <Text size="sm">{changeCell(s, p) || "—"}</Text>
+                      {p.muchWorse && <Badge color="red" variant="light" data-testid="proms-much-worse">Much worse</Badge>}
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+          {thresholdNote(s, v.reviewTeam) && (
+            <Text size="xs" c="dimmed" data-testid="proms-threshold">{thresholdNote(s, v.reviewTeam)}</Text>
+          )}
+        </div>
+      ))}
+    </Stack>
   );
 }
 

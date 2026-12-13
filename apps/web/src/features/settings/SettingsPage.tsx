@@ -9,11 +9,14 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Alert, Badge, Button, Checkbox, Group, NumberInput, Paper, Select, Stack, Switch, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
+import { PROMS_MEASURES } from "@poised/clinical";
 import { api } from "@/lib/api";
+import { isStale, SaveError } from "@/features/episodes/StatusControl";
 import { canManageSettings, useHospital } from "@/lib/auth";
 import type { SettingDef } from "@/features/admin/types";
 import { documentChoices, documentName, type DocumentTemplateChoice } from "./documentChoices";
 import { LIMITS, rangesDraft, rangesForSave, sameRanges, withLimit, type Limit, type RangesValue } from "./obsRanges";
+import { isPlatformThresholds, sameThresholds, thresholdsDraft, thresholdsForSave, withThreshold, type ThresholdsValue } from "./promsThresholds";
 
 type Values = Record<string, unknown>;
 type HospitalSettings = { id: string; name: string; status: "active" | "suspended"; values: Values; effective: Values };
@@ -47,6 +50,15 @@ export function SettingsPage() {
   const load = useCallback(() => {
     api<View>(path).then(setView).catch((e: Error) => setError(e.message));
   }, [path]);
+  // After a stale refusal (a table setting someone else changed): read the settings again and
+  // start the form afresh from them, so Reload does what the refusal asks for (S59 report 1, F-1).
+  const reload = useCallback(() => {
+    setNotice("");
+    api<View>(path).then((v) => {
+      setView(v);
+      setSaved((n) => n + 1);
+    }).catch((e: Error) => setError(e.message));
+  }, [path]);
   useEffect(() => {
     if (allowed) load();
   }, [allowed, load]);
@@ -72,7 +84,7 @@ export function SettingsPage() {
           { value: TRUST, label: "The whole trust (every hospital's default)" },
           ...view.hospitals.map((h) => ({ value: h.id, label: h.status === "suspended" ? `${h.name} (suspended)` : h.name })),
         ]} />
-      <SettingsForm key={`${scope}:${saved}`} view={view} hospital={hospital} path={path} notice={notice} setNotice={setNotice}
+      <SettingsForm key={`${scope}:${saved}`} view={view} hospital={hospital} path={path} notice={notice} setNotice={setNotice} onReload={reload}
         onSaved={(v) => {
           setView(v);
           setSaved((n) => n + 1);
@@ -97,8 +109,9 @@ const parseDays = (s: string): unknown =>
  * the user is looking (S10 test report 1, F2); it's kept in SettingsPage because the form starts
  * afresh after each save.
  */
-function SettingsForm({ view, hospital, path, notice, setNotice, onSaved }: {
-  view: View; hospital?: HospitalSettings; path: string; notice: string; setNotice: (s: string) => void; onSaved: (v: View) => void;
+function SettingsForm({ view, hospital, path, notice, setNotice, onReload, onSaved }: {
+  view: View; hospital?: HospitalSettings; path: string; notice: string; setNotice: (s: string) => void;
+  onReload: () => void; onSaved: (v: View) => void;
 }) {
   // What this level has set, what applies here, and what it follows when it sets nothing.
   const own = hospital ? hospital.values : view.trust;
@@ -111,19 +124,27 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onSaved }: {
     Object.fromEntries(view.defs.map((d) => [d.key, { follow: !(d.key in own), value: initial(d, effective[d.key]) }])),
   );
   const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
   const [saving, setSaving] = useState(false);
   const set = (key: string, d: Partial<Draft>) => setDrafts({ ...drafts, [key]: { ...drafts[key], ...d } });
 
   const save = async () => {
     setError("");
+    setStale(false);
     setNotice("");
     const values: Values = {};
     for (const d of view.defs.filter(editable)) {
       const draft = drafts[d.key];
-      const value = d.kind === "dayList" ? parseDays(String(draft.value)) : d.kind === "obsRanges" ? rangesForSave(draft.value as RangesValue, d.default) : draft.value;
+      const value = d.kind === "dayList" ? parseDays(String(draft.value))
+        : d.kind === "obsRanges" ? rangesForSave(draft.value as RangesValue, d.default)
+          : d.kind === "promsThresholds" ? thresholdsForSave(draft.value as ThresholdsValue)
+            : draft.value;
+      const unchanged = d.kind === "obsRanges" ? sameRanges(draft.value as RangesValue, own[d.key], d.default)
+        : d.kind === "promsThresholds" ? sameThresholds(draft.value as ThresholdsValue, own[d.key])
+          : same(value, own[d.key]);
       if (draft.follow) {
         if (d.key in own) values[d.key] = null; // back to following
-      } else if (!(d.key in own) || !(d.kind === "obsRanges" ? sameRanges(draft.value as RangesValue, own[d.key], d.default) : same(value, own[d.key]))) {
+      } else if (!(d.key in own) || !unchanged) {
         values[d.key] = value;
       }
     }
@@ -133,12 +154,15 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onSaved }: {
     }
     setSaving(true);
     try {
-      // The ranges as this page loaded them: Go refuses the save if someone has changed them since.
-      const loaded = Object.fromEntries(view.defs.filter((d) => d.kind === "obsRanges" && d.key in values).map((d) => [d.key, own[d.key] ?? null]));
+      // A table setting as this page loaded it (the observation ranges, the PROMs thresholds): Go
+      // refuses the save if someone has changed it since, so one page left open can't put a whole
+      // table back as it last read it.
+      const loaded = Object.fromEntries(view.defs.filter((d) => isTable(d) && d.key in values).map((d) => [d.key, own[d.key] ?? null]));
       const v = await api<View>(path, { method: "PATCH", body: JSON.stringify({ hospitalId: hospital?.id ?? null, values, loaded }) });
       onSaved(v);
     } catch (e) {
       setError((e as Error).message);
+      setStale(isStale(e));
       setSaving(false);
     }
   };
@@ -184,7 +208,7 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onSaved }: {
       {notice && (
         <Alert color={notice === NOTHING ? "blue" : "green"} withCloseButton onClose={() => setNotice("")} role="status">{notice}</Alert>
       )}
-      {error && <Alert color="red">{error}</Alert>}
+      <SaveError error={error} stale={stale} onReload={onReload} />
       <Group justify="flex-end">
         <Button onClick={save} loading={saving}>Save {hospital ? hospital.name : "the trust"}'s settings</Button>
       </Group>
@@ -192,12 +216,19 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onSaved }: {
   );
 }
 
-/** A value as its field holds it: a day list as text, the observation ranges as a full table (S46). */
+/**
+ * A value as its field holds it: a day list as text, the observation ranges (S46) and the PROMs
+ * thresholds (S59) as a full table.
+ */
 function initial(d: SettingDef, value: unknown): unknown {
   if (d.kind === "dayList") return daysText(value);
   if (d.kind === "obsRanges") return rangesDraft(value, d.default);
+  if (d.kind === "promsThresholds") return thresholdsDraft(value);
   return value;
 }
+
+/** A setting that is a whole table in one value, so a save must say what the page loaded (Go: Def.Table). */
+const isTable = (d: SettingDef) => d.kind === "obsRanges" || d.kind === "promsThresholds";
 
 /** A setting shown but not editable here: an opt-in (Preopsis sets it), or a trust-only one at a hospital. */
 function ReadOnly({ def, value, hospital, choices }: { def: SettingDef; value: unknown; hospital: boolean; choices: Choices }) {
@@ -220,6 +251,8 @@ function show(def: SettingDef, value: unknown, { questionnaires, documents }: Ch
   if (def.kind === "questionnaire") return questionnaires.find((q) => q.id === value)?.name ?? "None";
   if (def.kind === "documentTemplate") return documentName(documents, value);
   if (def.kind === "obsRanges") return same(rangesDraft(value, def.default), rangesDraft(def.default, def.default)) ? "Preopsis's defaults" : "The trust's own";
+  if (def.kind === "promsThresholds") return isPlatformThresholds(value) ? "Preopsis's figures" : "The trust's own";
+  if (def.kind === "team") return def.choices?.find((c) => c.value === value)?.label ?? (String(value ?? "") || "Not set");
   return String(value ?? "") || "Not set";
 }
 
@@ -248,6 +281,11 @@ function Field({ def, value, disabled, choices: { questionnaires, documents, hos
       return <Textarea {...common} autosize minRows={2} maxRows={8} value={String(value ?? "")} onChange={(e) => onChange(e.currentTarget.value)} />;
     case "obsRanges":
       return <ObsRangesField def={def} value={value as RangesValue} disabled={disabled} onChange={onChange} />;
+    case "promsThresholds": // S59 (PRM-05): "much worse than baseline", per instrument
+      return <ThresholdsField def={def} value={value as ThresholdsValue} disabled={disabled} onChange={onChange} />;
+    case "team": // S59 (answers 2): who a PROMs review task goes to
+      return <Select {...common} w={260} allowDeselect={false} data={def.choices ?? []} value={String(value ?? "")}
+        onChange={(v) => onChange(v ?? "")} />;
     case "questionnaire": {
       const id = String(value ?? "");
       const data = [{ value: "", label: "None" }, ...questionnaires.map((q) => ({ value: q.id, label: q.name }))];
@@ -261,6 +299,28 @@ function Field({ def, value, disabled, choices: { questionnaires, documents, hos
     default: // url, email, phone
       return <TextInput {...common} value={String(value ?? "")} onChange={(e) => onChange(e.currentTarget.value)} />;
   }
+}
+
+/**
+ * The PROMs thresholds (S59 answers 1): a box per instrument, in the library's order, with the
+ * figure's own units and where Preopsis's figure comes from. A text box, as the ranges use, so what
+ * is typed stays as typed and Go's refusal names the instrument and its limits.
+ */
+function ThresholdsField({ def, value, disabled, onChange }: { def: SettingDef; value: ThresholdsValue; disabled: boolean; onChange: (v: unknown) => void }) {
+  return (
+    <Stack gap={6} role="group" aria-label={def.label}>
+      <Text size="sm" fw={500}>{def.label}</Text>
+      {def.help && <Text size="xs" c="dimmed">{def.help}</Text>}
+      {PROMS_MEASURES.map((m) => (
+        <Group key={m.instrument} gap="xs" align="flex-start" wrap="wrap">
+          <TextInput label={m.name} aria-label={`${m.name}: much worse than baseline`} w={300} size="xs" disabled={disabled}
+            inputMode="decimal" value={String(value[m.instrument] ?? "")}
+            description={`A fall of this much or more in the ${m.label.toLowerCase()}, from ${m.min} to ${m.max}. Preopsis's figure is ${m.default}.`}
+            onChange={(e) => onChange(withThreshold(value, m.instrument, e.currentTarget.value))} />
+        </Group>
+      ))}
+    </Stack>
+  );
 }
 
 const LIMIT_LABELS: Record<Limit, string> = { softMin: "Usual from", softMax: "Usual to", hardMin: "Refused below", hardMax: "Refused above" };

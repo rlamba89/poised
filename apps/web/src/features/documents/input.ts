@@ -9,6 +9,8 @@ import { asaLabel } from "@/features/episodes/asaGrades";
 import { addedLine, fileLabel, type FilesView } from "@/features/episodes/files";
 import { allCurrentAnswers, type EpisodeHQ } from "@/features/episodes/hq";
 import { valueText, type ObservationsView } from "@/features/episodes/observations";
+import { promsDocRows } from "@/features/episodes/promsResults";
+import type { PromsPanelData } from "@/features/episodes/promsWords";
 import { openFirst, taskHistory, teamLabel, type Task } from "@/features/episodes/tasks";
 import { patientName, STATUS_LABELS, type Episode, type EpisodeEvent } from "@/features/episodes/types";
 
@@ -77,6 +79,16 @@ export function fileItems(view: FilesView | "off" | null, error: string): DocIte
   if (!view) return error ? [{ text: "The files couldn't be loaded.", detail: "" }] : [];
   // A patient's own upload already says so in its "added" line.
   return view.files.filter((f) => !f.removedAt).map((f) => ({ text: f.name, detail: f.uploadedByPatient ? addedLine(f) : `${fileLabel(f)} · ${addedLine(f)}` }));
+}
+
+/**
+ * Each PROMs time point's score and change from baseline (S59, PRM-05); null with PROMs off at the
+ * hospital, so the block says so rather than looking empty.
+ */
+export function promsRows(on: boolean, view: PromsPanelData | "off" | null, error: string): DocRow[] | null {
+  if (!on || view === "off") return null;
+  if (!view) return error ? [{ label: "PROMs", value: "Couldn't be loaded" }] : [];
+  return promsDocRows(view);
 }
 
 /**

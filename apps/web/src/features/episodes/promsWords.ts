@@ -47,6 +47,11 @@ export type PromsPanelData = {
   withHq: boolean;
   lines: PanelLine[];
   forms: PanelForm[];
+  /** S59 (PRM-05): each instrument's "much worse than baseline" figure in force (the trust's, over
+   * Preopsis's), by instrument id. */
+  thresholds?: Record<string, number>;
+  /** The team a review task goes to at this hospital (S59 answers 2). */
+  reviewTeam?: string;
   /** PRM-04: the follow-ups are stopped — by staff (byName) or by the patient (null). */
   optedOut?: { at: string; reason: string; byName: string | null } | null;
 };

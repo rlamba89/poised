@@ -156,6 +156,12 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/pages/hospital/Proms")).Proms }),
           },
           {
+            // The PROMs report (S59, PRM-06): counts and averages per hospital and time point.
+            id: "proms-report",
+            path: `${h}/proms/report`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/Proms")).PromsReport }),
+          },
+          {
             // One instrument's preview (S56): fill it in and see the score.
             id: "proms-preview",
             path: `${h}/proms/:pid`,

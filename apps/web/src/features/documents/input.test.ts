@@ -84,7 +84,7 @@ describe("a document's lines", () => {
   });
   it("tasks: open ones first, each with its team, whether it's done and who did what", () => {
     const task = (over: Partial<Task>): Task => ({
-      id: "t", title: "Book an ECG", team: "nurse", createdAt: "2026-11-10T09:00:00Z", createdByName: "Cara Clinician", createdByRule: null,
+      id: "t", title: "Book an ECG", team: "nurse", createdAt: "2026-11-10T09:00:00Z", createdByName: "Cara Clinician", createdByRule: null, fromProms: false,
       doneAt: null, doneByName: null, reopenedAt: null, reopenedByName: null, ...over,
     });
     const got = taskItems([task({ id: "a", title: "Done one", doneAt: "2026-11-11T09:00:00Z", doneByName: "Val Clinician" }), task({ id: "b" })]);

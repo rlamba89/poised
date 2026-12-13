@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Alert, Anchor, Badge, Button, Card, Group, Loader, Stack, Table, Text, Title } from "@mantine/core";
-import { IconEye } from "@tabler/icons-react";
+import { IconChartBar, IconEye } from "@tabler/icons-react";
 import { api } from "@/lib/api";
 import { useHospital } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
@@ -25,11 +25,19 @@ export function PromsPage() {
 
   return (
     <Stack>
-      <Title order={3}>PROMs</Title>
-      <Text size="sm" c="dimmed">
-        Questionnaires a patient fills in before and after their operation. Each licensed one is used only where Preopsis's
-        platform admin has opted the hospital in; ask them to change it.
-      </Text>
+      <Group justify="space-between" align="flex-start" wrap="wrap">
+        <div style={{ maxWidth: 720 }}>
+          <Title order={3}>PROMs</Title>
+          <Text size="sm" c="dimmed">
+            Questionnaires a patient fills in before and after their operation. Each licensed one is used only where Preopsis's
+            platform admin has opted the hospital in; ask them to change it.
+          </Text>
+        </div>
+        {/* S59 (PRM-06): the report of how patients answered and how their scores changed. */}
+        <Button component={Link} to={`${base}/proms/report`} variant="light" leftSection={<IconChartBar size={16} />}>
+          PROMs report
+        </Button>
+      </Group>
 
       {data.instruments.map((ins) => {
         const anywhere = ins.hospitals.some((h) => h.allowed);

@@ -24,17 +24,22 @@ const input = (over: Partial<DocInput> = {}): DocInput => ({
   templateName: "Anaesthetist summary", hospital: "Hospital A1", nationalIdLabel: "NHS number", patientSent: true,
   details: { name: "Pat Example", hospitalNumber: "H123", nationalId: "", dateOfBirth: "1 Jan 1970", age: "56", procedure: "Hip replacement" },
   status: [{ label: "Status", value: "Ready for review" }],
-  observations: [], assessments: [], tasks: [], notes: [], sets: [], files: [],
+  observations: [], assessments: [], tasks: [], notes: [], sets: [], files: [], proms: [],
   ...over,
 });
 
 const one = (block: TemplateBlock, over: Partial<DocInput> = {}): DocBlock => documentBlocks([block], input(over))[0];
 
 describe("the block list", () => {
-  it("holds DOC-01's ten blocks", () => {
+  it("holds DOC-01's ten blocks, with S59's PROMs block", () => {
     expect(DOCUMENT_BLOCKS.map((b) => b.kind)).toEqual([
       "header", "patientDetails", "statusAsa", "observations", "assessments", "tasks", "generalNotes", "questionSet", "corrections", "files",
+      "proms",
     ]);
+  });
+  it("leaves the PROMs block out of Preopsis's templates (S59 answers 5: a POA document is pre-operative)", () => {
+    expect(PLATFORM_TEMPLATES.flatMap((t) => t.blocks).some((b) => b.kind === "proms")).toBe(false);
+    expect(newBlock("proms")).toEqual({ kind: "proms" });
   });
   it("has no sign-off block any more (Rahul, 21 Nov: the app records who did what)", () => {
     expect(checkTemplate([{ kind: "signOff" }])).toEqual(["Block 1: “signOff” isn't a block a document can hold."]);
@@ -72,7 +77,9 @@ describe("checkTemplate", () => {
   it("passes every platform template", () => {
     expect(PLATFORM_TEMPLATES.map((t) => t.name)).toEqual(["Full POA", "Anaesthetist summary", "GP letter"]);
     for (const t of PLATFORM_TEMPLATES) expect(checkTemplate(t.blocks)).toEqual([]);
-    expect(PLATFORM_TEMPLATES[0].blocks.map((b) => b.kind).sort()).toEqual(DOCUMENT_BLOCKS.map((b) => b.kind).sort());
+    // "Full POA" holds every block but PROMs, which is after the operation (S59 answers 5).
+    expect(PLATFORM_TEMPLATES[0].blocks.map((b) => b.kind).sort())
+      .toEqual(DOCUMENT_BLOCKS.map((b) => b.kind).filter((k) => k !== "proms").sort());
   });
 });
 
@@ -203,6 +210,33 @@ describe("documentBlocks", () => {
       const got = documentBlocks(t.blocks, { ...SAMPLE_DOCUMENT, templateName: t.name });
       expect(got.map((b) => b.kind)).toEqual(t.blocks.map((b) => b.kind));
       expect(got.filter((b) => b.empty).map((b) => b.kind)).toEqual([]);
+    }
+  });
+});
+
+// S59 (PRM-05, answers 5): the PROMs block, each time point's score and the change from baseline.
+describe("the PROMs block", () => {
+  const rows = [
+    { label: "Oxford Hip Score, before the operation", value: "Score 20 out of 48" },
+    { label: "Oxford Hip Score, 180 days after discharge", value: "Score 38 out of 48 · 18 better than baseline" },
+  ];
+  it("shows what it's given", () => {
+    expect(one({ kind: "proms" }, { proms: rows })).toEqual({ kind: "proms", title: "PROMs", rows });
+  });
+  it("says so when there's nothing, and when PROMs aren't on at the hospital", () => {
+    expect(one({ kind: "proms" }, { proms: [] })).toMatchObject({ rows: [], empty: "No PROMs questionnaires have been completed." });
+    expect(one({ kind: "proms" }, { proms: null })).toMatchObject({ rows: [], empty: "PROMs aren't turned on at this hospital." });
+  });
+  it("has something in the editor's sample patient, so the live preview isn't empty", () => {
+    expect((SAMPLE_DOCUMENT.proms ?? []).length).toBeGreaterThan(1);
+  });
+  // S59 test report 1: the sample showed an EQ-5D-5L row with "Health today 55 out of 100", which
+  // a real document never holds (the block writes the measure and the change, nothing else), so an
+  // author designing a template was promised the VAS.
+  it("shows the sample as a real document is written: the measure, then the change", () => {
+    const real = /^(Score \d+ out of 48|Index \d\.\d{3})( · (\d+(\.\d+)? (better|worse) than baseline|No change|No baseline))?$/;
+    for (const row of SAMPLE_DOCUMENT.proms ?? []) {
+      expect(row.value).toMatch(real);
     }
   });
 });

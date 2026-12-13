@@ -42,6 +42,7 @@ function Body({ block: b }: { block: Exclude<DocBlock, { kind: "header" }> }) {
     case "statusAsa":
     case "observations":
     case "assessments":
+    case "proms":
       return <Stack gap={6}>{b.rows.map((r) => <Detail key={r.label} label={r.label} value={r.value} />)}</Stack>;
     case "tasks":
     case "generalNotes":

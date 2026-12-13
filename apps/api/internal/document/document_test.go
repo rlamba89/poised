@@ -54,10 +54,19 @@ func TestCheckSaysWhatIsWrongInPlainWords(t *testing.T) {
 	}
 }
 
-// Ten since 21 Nov: the sign-off block was removed (Rahul: the app records who did what).
-func TestTheListHoldsTheTenBlocks(t *testing.T) {
-	if len(list.Blocks) != 10 || list.MaxBlocks != 40 {
+// DOC-01's ten blocks (the sign-off one was removed on 21 Nov: the app records who did what), plus
+// S59's PROMs block, which isn't in Preopsis's templates.
+func TestTheListHoldsTheBlocks(t *testing.T) {
+	if len(list.Blocks) != 11 || list.MaxBlocks != 40 {
 		t.Errorf("%d blocks, at most %d", len(list.Blocks), list.MaxBlocks)
+	}
+	if msg := Check(json.RawMessage(`[{"kind":"proms"}]`)); msg != "" {
+		t.Errorf("the PROMs block: %q", msg)
+	}
+	for _, d := range Defaults {
+		if strings.Contains(string(d.Blocks), `"proms"`) {
+			t.Errorf("%s holds the PROMs block, which is after the operation (S59 answers 5)", d.Name)
+		}
 	}
 }
 

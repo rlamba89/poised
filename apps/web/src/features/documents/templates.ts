@@ -71,7 +71,7 @@ export const forLabel = (t: Pick<Template, "platform" | "hospitalId" | "hospital
  * What a document must load beyond the episode and its HQ, from its blocks: every read of patient
  * data is an audit row, so nothing is read for a block the template hasn't got.
  */
-export function needs(blocks: TemplateBlock[]): { observations: boolean; assessments: boolean; tasks: boolean; files: boolean } {
+export function needs(blocks: TemplateBlock[]): { observations: boolean; assessments: boolean; tasks: boolean; files: boolean; proms: boolean } {
   const has = (kind: string) => blocks.some((b) => b.kind === kind);
-  return { observations: has("observations"), assessments: has("assessments"), tasks: has("tasks"), files: has("files") };
+  return { observations: has("observations"), assessments: has("assessments"), tasks: has("tasks"), files: has("files"), proms: has("proms") };
 }
