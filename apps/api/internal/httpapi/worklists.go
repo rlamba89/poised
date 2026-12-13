@@ -7,6 +7,7 @@ import (
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
@@ -40,12 +41,21 @@ func (s *server) listWorklists(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "settings", err)
 		return
 	}
-	s.writeWorklists(w, r, episode.Worklists(days), db.CountWorklistsParams{OrgID: orgID(r), HospitalIds: []uuid.UUID{hospitalID(r)}})
+	// S58: the PROMs follow-up tab only where PROMs are on (proms.Allowed with a check-in asks for
+	// PROMs alone, as a follow-up may be any instrument or check-in).
+	s.writeWorklists(w, r, episode.Worklists(days, proms.Allowed(v, proms.CheckIn)),
+		db.CountWorklistsParams{OrgID: orgID(r), HospitalIds: []uuid.UUID{hospitalID(r)}})
 }
 
 func (s *server) listTrustWorklists(w http.ResponseWriter, r *http.Request) {
 	p := here(r)
-	s.writeWorklists(w, r, episode.Worklists(0), db.CountWorklistsParams{OrgID: p.Org, AllHospitals: p.Role != role.None, HospitalIds: p.Hospitals})
+	promsOn, err := s.promsOnInTrust(r.Context(), p.Org) // on for the trust or any of its hospitals
+	if err != nil {
+		serverError(w, "settings", err)
+		return
+	}
+	s.writeWorklists(w, r, episode.Worklists(0, promsOn),
+		db.CountWorklistsParams{OrgID: p.Org, AllHospitals: p.Role != role.None, HospitalIds: p.Hospitals})
 }
 
 func (s *server) writeWorklists(w http.ResponseWriter, r *http.Request, lists []episode.Worklist, arg db.CountWorklistsParams) {

@@ -94,6 +94,18 @@ func lastNote(t *testing.T, w *clinic, id uuid.UUID) string {
 	return ev[len(ev)-1].Text
 }
 
+// dbNow is the database's own clock. A test that compares a row it stamps itself with one the
+// database stamped (episode_events.created_at defaults to now()) must use this, because the
+// database runs in Docker and its clock drifts a few milliseconds from the Mac's.
+func dbNow(t *testing.T, w *clinic) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := w.db.QueryRow(t.Context(), `SELECT now()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
 // yesterday is a date that's in the past at any hospital.
 func yesterday() string { return time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly) }
 

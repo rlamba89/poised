@@ -280,6 +280,10 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	// and confirms it; the browser pre-fills and scores it (assessments.go).
 	// S57: the episode's PROMs panel (its baselines, their state and result; the plan's lines).
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/proms", hosp(s.audited("proms.list", s.getEpisodeProms)))
+	// S58 (PRM-04): staff stop an episode's PROMs follow-ups on the patient's behalf, with a
+	// reason, and start them again at the patient's request.
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/proms/opt-out", hosp(s.audited("proms.opt_out", s.staffOptOutProms)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/proms/resume", hosp(s.audited("proms.resume", s.staffResumeProms)))
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/assessments", hosp(s.audited("assessment.list", s.listAssessments)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/assessments", hosp(s.audited("assessment.add", s.addAssessment)))
 	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/assessments/{fid}", hosp(s.audited("assessment.save", s.saveAssessment)))
@@ -341,6 +345,8 @@ func (s *server) patientRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/p/episodes/{eid}/submit", session(s.audited("link.submit", s.submitPatientForm)))
 	mux.HandleFunc("POST /api/p/episodes/{eid}/prefill/{cid}", session(s.audited("link.prefill", s.patientPrefillChoice)))
 	// S57 (PRM-02): a baseline PROMs form, by the HQ's own handlers.
+	// S58 (PRM-04): "Stop these follow-up questionnaires" on the patient's home.
+	mux.HandleFunc("POST /api/p/episodes/{eid}/proms/opt-out", session(s.audited("link.proms_opt_out", s.patientOptOutProms)))
 	mux.HandleFunc("GET /api/p/episodes/{eid}/proms/{pfid}", session(s.audited("link.proms_view", s.patientForm)))
 	mux.HandleFunc("PUT /api/p/episodes/{eid}/proms/{pfid}/answers/{cid}", session(s.audited("link.proms_save", s.savePatientForm)))
 	mux.HandleFunc("POST /api/p/episodes/{eid}/proms/{pfid}/submit", session(s.audited("link.proms_submit", s.submitPatientForm)))

@@ -54,7 +54,8 @@ type Worklist struct {
 
 // Worklists are the worklists, in the order the tabs show them, for a list whose "procedure within N days" is soonDays (the
 // hospital's worklists.soonDays setting), or 0 for a list of several hospitals, each with its own.
-func Worklists(soonDays int) []Worklist {
+// promsOn adds the PROMs follow-up worklist (S58 question 1), which only a place using PROMs has.
+func Worklists(soonDays int, promsOn bool) []Worklist {
 	soon := Worklist{Key: "procedure_soon", Label: "Procedure soon",
 		Help: "A planned procedure date within each hospital's number of days (its settings), and not yet Ready for admission."}
 	if soonDays > 0 {
@@ -65,7 +66,7 @@ func Worklists(soonDays int) []Worklist {
 		soon.Label = "Procedure within " + days
 		soon.Help = "A planned procedure date today or in the next " + days + ", and not yet Ready for admission."
 	}
-	return []Worklist{
+	lists := []Worklist{
 		{Key: "ready_for_review", Label: "Ready for review", Help: "The patient has sent their HQ, and the HQ review isn't complete."},
 		// S42 (EPI-02): until a clinician clicks Checked (S42 answers 1).
 		{Key: "auto_triaged", Label: "Auto-triaged", Help: "Moved on automatically by the HQ's rules; not yet checked by a clinician."},
@@ -75,11 +76,22 @@ func Worklists(soonDays int) []Worklist {
 		{Key: "on_hold", Label: "On hold", Help: "The episode is On hold."},
 		{Key: "open_tasks", Label: "Open tasks", Help: "At least one task that isn't done, for any team."},
 	}
+	if promsOn { // S58 (PRM-03, PRM-04): the episode is waiting for the patient to answer a follow-up
+		lists = append(lists, Worklist{Key: PromsFollowupWorklist, Label: "PROMs follow-up",
+			Help: "A PROMs follow-up questionnaire the patient has been asked for and hasn't answered."})
+	}
+	return lists
 }
 
-// IsWorklist reports whether key is one of the worklists.
+// PromsFollowupWorklist is the PROMs follow-up list's key (S58). It's the one worklist that needs
+// PROMs on where it's asked for: the handler answers an empty list otherwise (verification 6,
+// finding 3), as the tab isn't offered there.
+const PromsFollowupWorklist = "proms_followup"
+
+// IsWorklist reports whether key is one of the worklists, PROMs on or not: whether a place may
+// ask for the PROMs follow-up list is the handler's own check, not a bad request.
 func IsWorklist(key string) bool {
-	return slices.ContainsFunc(Worklists(0), func(w Worklist) bool { return w.Key == key })
+	return slices.ContainsFunc(Worklists(0, true), func(w Worklist) bool { return w.Key == key })
 }
 
 // StatusMessage is the message the patient may be sent after a move (EPI-08, S21 answers 4): the

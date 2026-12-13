@@ -70,3 +70,28 @@ func TestAllowed(t *testing.T) {
 		}
 	}
 }
+
+// AllowedKey is the check for a form's stored key (episode_forms.proms), which is a check-in's
+// "checkin:<id>" as well as an instrument's id (S58: a follow-up may be a check-in).
+func TestAllowedKey(t *testing.T) {
+	on := json.RawMessage("true")
+	promsOn := settings.Effective(settings.Platform(), settings.Values{"feature.proms": on}, nil)
+	both := settings.Effective(settings.Platform(), settings.Values{"feature.proms": on, "instrument.eq5d5l": on}, nil)
+	cases := []struct {
+		name string
+		v    settings.Values
+		key  string
+		want bool
+	}{
+		{"a check-in with PROMs on", promsOn, "checkin:7bb2e8f4-6f1a-4a2a-9c0e-2a7b1c3d4e5f", true},
+		{"a check-in with PROMs off", nil, "checkin:7bb2e8f4-6f1a-4a2a-9c0e-2a7b1c3d4e5f", false},
+		{"an instrument not opted in", promsOn, "eq5d5l", false},
+		{"an instrument opted in", both, "eq5d5l", true},
+		{"the bare word isn't a key", promsOn, CheckIn, true},
+	}
+	for _, c := range cases {
+		if got := AllowedKey(c.v, c.key); got != c.want {
+			t.Errorf("%s: AllowedKey = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

@@ -364,6 +364,12 @@ func (s *server) applyStatus(w http.ResponseWriter, r *http.Request, e db.GetEpi
 			return
 		}
 	}
+	// The PROMs follow-ups (S58, PRM-03): a discharge schedules them, its undo removes the ones
+	// nobody started, and cancelling or archiving ends them (question 6; un-archive doesn't bring
+	// them back). Each writes an automatic General notes line beside the move's own.
+	if !s.followupsOnStatusChange(ctx, w, q, orgID(r), hospitalID(r), e.ID, c, from, now.Timezone) {
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		serverError(w, "commit", err)
 		return
@@ -372,6 +378,44 @@ func (s *server) applyStatus(w http.ResponseWriter, r *http.Request, e db.GetEpi
 		s.statusMessage(r, e.ID, stem, c.to) // EPI-08 (S21): a failure is noted, never refused
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// followupsOnStatusChange does the PROMs follow-ups' side of a status change, in the move's own
+// transaction (S58): Discharge makes them, an Undo from Discharged removes the ones nobody has
+// started, and Cancel or Archive ends the open ones. It answers the request itself on failure.
+func (s *server) followupsOnStatusChange(ctx context.Context, w http.ResponseWriter, q *db.Queries,
+	org, hospital, episodeID uuid.UUID, c statusChange, from string, zone *string) bool {
+	note := ""
+	switch {
+	case c.move == episode.Discharge:
+		var err error
+		if note, err = s.makeFollowups(ctx, q, org, hospital, episodeID, c.date, s.location(zone)); err != nil {
+			serverError(w, "schedule PROMs follow-ups", err)
+			return false
+		}
+	case c.move == episode.Undo && from == episode.Discharged:
+		var err error
+		if note, err = dropFollowups(ctx, q, episodeID); err != nil {
+			serverError(w, "remove PROMs follow-ups", err)
+			return false
+		}
+	default:
+		if reason := followupStatusReason(c.move); reason != "" {
+			var err error
+			if note, err = closeFollowups(ctx, q, episodeID, reason); err != nil {
+				serverError(w, "stop PROMs follow-ups", err)
+				return false
+			}
+		}
+	}
+	if note == "" {
+		return true
+	}
+	if err := q.AddAutomaticEpisodeEventNow(ctx, db.AddAutomaticEpisodeEventNowParams{EpisodeID: episodeID, Text: note}); err != nil {
+		serverError(w, "note", err)
+		return false
+	}
+	return true
 }
 
 // withReason is a General notes line with the reason after it, if one was given.

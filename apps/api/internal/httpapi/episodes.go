@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,24 +54,45 @@ func (s *server) listPublishedHQs(w http.ResponseWriter, r *http.Request) {
 
 // listEpisodes is one hospital's episodes, newest first, optionally of one status.
 func (s *server) listEpisodes(w http.ResponseWriter, r *http.Request) {
-	s.writeEpisodes(w, r, db.ListEpisodesParams{OrgID: orgID(r), HospitalIds: []uuid.UUID{hospitalID(r)}})
+	s.writeEpisodes(w, r, db.ListEpisodesParams{OrgID: orgID(r), HospitalIds: []uuid.UUID{hospitalID(r)}},
+		func(ctx context.Context) (bool, error) {
+			v, err := s.hospitalSettings(ctx, orgID(r), hospitalID(r))
+			return err == nil && proms.Allowed(v, proms.CheckIn), err
+		})
 }
 
 // listTrustEpisodes is "All hospitals" (STF-03): every hospital's episodes for a trust-wide
 // member, else those of the hospitals the caller is a member of.
 func (s *server) listTrustEpisodes(w http.ResponseWriter, r *http.Request) {
 	p := here(r)
-	s.writeEpisodes(w, r, db.ListEpisodesParams{OrgID: p.Org, AllHospitals: p.Role != role.None, HospitalIds: p.Hospitals})
+	s.writeEpisodes(w, r, db.ListEpisodesParams{OrgID: p.Org, AllHospitals: p.Role != role.None, HospitalIds: p.Hospitals},
+		func(ctx context.Context) (bool, error) { return s.promsOnInTrust(ctx, p.Org) })
 }
 
-// writeEpisodes answers a list, with ?status= and ?worklist= (S21, EPI-02) applied.
-func (s *server) writeEpisodes(w http.ResponseWriter, r *http.Request, arg db.ListEpisodesParams) {
+// writeEpisodes answers a list, with ?status= and ?worklist= (S21, EPI-02) applied. promsOn says
+// whether PROMs are on in this scope, read only for the PROMs follow-up worklist.
+func (s *server) writeEpisodes(w http.ResponseWriter, r *http.Request, arg db.ListEpisodesParams,
+	promsOn func(context.Context) (bool, error)) {
 	arg.Status = r.URL.Query().Get("status")
 	arg.Worklist = r.URL.Query().Get("worklist")
 	arg.IncludeArchived = r.URL.Query().Get("archived") == "true" // "Show archived" (S22): left out otherwise
 	if arg.Worklist != "" && !episode.IsWorklist(arg.Worklist) {
 		writeError(w, http.StatusBadRequest, "Choose a worklist.")
 		return
+	}
+	// The PROMs follow-up list goes with its tab where PROMs are off (verification 6, finding 3):
+	// the tab was hidden there, but the URL typed by hand still listed the episodes, so the
+	// episode GET's mark and this list said different things.
+	if arg.Worklist == episode.PromsFollowupWorklist {
+		on, err := promsOn(r.Context())
+		if err != nil {
+			serverError(w, "settings", err)
+			return
+		}
+		if !on {
+			writeJSON(w, http.StatusOK, []db.ListEpisodesRow{})
+			return
+		}
 	}
 	if arg.HospitalIds == nil {
 		arg.HospitalIds = []uuid.UUID{}
@@ -287,6 +309,9 @@ func (s *server) getEpisode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	promsOn := proms.Allowed(v, proms.CheckIn) // S57: the PROMs panel
+	// S58: the "PROMs follow-up" mark is a PROMs thing, so it goes with PROMs, as the worklist and
+	// the panel do (test report 1, "found while exploring" 2).
+	e.PromsFollowUp = e.PromsFollowUp && promsOn
 	// A message held for Checked (S42) is shown as waiting only while the episode is at the status
 	// it tells the patient about (S44c): it stays held through On hold or an archive, for an Undo or
 	// an un-archive back, and Checked sends it only there.
@@ -402,6 +427,9 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 				serverError(w, "swap PROMs plan", err)
 				return false
 			}
+			if !s.followupsOnProcedureChange(w, r, q, e) { // S58: and its follow-ups, if it's discharged
+				return false
+			}
 			return s.swapProcedureInfo(w, r, q, e.ID, next.procedure)
 		}
 		return true
@@ -416,6 +444,29 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// followupsOnProcedureChange remakes a discharged episode's PROMs follow-ups for its new procedure
+// (S58 verification 3, finding 1; answer 9), in the PATCH's own transaction, with its General
+// notes line. Before the discharge there is nothing to remake: the forms are made then, from the
+// plan the episode holds by that time. It answers the request itself on failure.
+func (s *server) followupsOnProcedureChange(w http.ResponseWriter, r *http.Request, q *db.Queries, e db.GetEpisodeRow) bool {
+	if e.Status != episode.Discharged || !e.DischargedAt.Valid {
+		return true
+	}
+	note, err := s.remakeFollowups(r.Context(), q, orgID(r), hospitalID(r), e.ID, e.DischargedAt, s.location(e.HospitalTimeZone))
+	if err != nil {
+		serverError(w, "remake PROMs follow-ups", err)
+		return false
+	}
+	if note == "" {
+		return true
+	}
+	if err := q.AddAutomaticEpisodeEventNow(r.Context(), db.AddAutomaticEpisodeEventNowParams{EpisodeID: e.ID, Text: note}); err != nil {
+		serverError(w, "note", err)
+		return false
+	}
+	return true
 }
 
 // swapProcedureInfo replaces the Information items an episode copied from its procedure with its

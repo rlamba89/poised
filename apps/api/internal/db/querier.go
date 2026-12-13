@@ -36,6 +36,16 @@ type Querier interface {
 	// A clinician's item, last in the list; 0 rows if the episode already has it.
 	AddEpisodeInfo(ctx context.Context, arg AddEpisodeInfoParams) (int64, error)
 	AddFile(ctx context.Context, arg AddFileParams) (uuid.UUID, error)
+	// One follow-up form, made at discharge. Discharging again with another date moves one the patient
+	// has never been asked for (question 2: "a changed discharge date moves them"), whatever its
+	// status: a follow-up means "N days after **this** discharge", so a row made by a discharge that
+	// has been undone and redated belongs to the new date, and gets the new discharge's status and
+	// reason as well (verification 5, finding 1). One already open for the patient, or finished, keeps
+	// its dates, and no row is counted, so the General notes say only what was really scheduled
+	// (verification 1, finding 2). status is 'open', or 'opted_out' with its reason while the
+	// episode's follow-ups are stopped (PRM-04): nothing may be asked for, and a resume brings them
+	// back.
+	AddFollowupForm(ctx context.Context, arg AddFollowupFormParams) (int64, error)
 	// What the evaluate service gave for a sent form (S41): its result and version, or the error.
 	AddFormOutput(ctx context.Context, arg AddFormOutputParams) error
 	AddHit(ctx context.Context, arg AddHitParams) error
@@ -46,6 +56,12 @@ type Querier interface {
 	AddPatientFile(ctx context.Context, arg AddPatientFileParams) (uuid.UUID, error)
 	// Makes the user a superadmin (A-21); nothing changes if they already are.
 	AddPlatformAdmin(ctx context.Context, userID uuid.UUID) error
+	// The PROMs follow-up job (S58, PRM-03): one per episode, made when it's discharged. It opens each
+	// follow-up form on its due day with its message, reminds once 7 days later and marks the window's
+	// end Missed (internal/proms.Decide decides; the job does what it says).
+	// The episode's follow-up job, made or brought forward at discharge (a new discharge date can
+	// make the first one earlier).
+	AddPromsFollowupJob(ctx context.Context, arg AddPromsFollowupJobParams) error
 	// One baseline form (S57). A line the episode already has a form for (a started one kept through
 	// a change of procedure) isn't added twice.
 	AddPromsForm(ctx context.Context, arg AddPromsFormParams) error
@@ -95,6 +111,15 @@ type Querier interface {
 	ClearProcedureInfo(ctx context.Context, episodeID uuid.UUID) error
 	// The same, when the HQ's answers fill nothing any more: the set has no answers again.
 	ClearUntouchedPromsPrefill(ctx context.Context, arg ClearUntouchedPromsPrefillParams) error
+	// One follow-up ends without an answer: its window closed while the hospital couldn't ask for it
+	// (PRM-08). No row: it was answered or ended meanwhile.
+	CloseFollowupForm(ctx context.Context, arg CloseFollowupFormParams) (int64, error)
+	// Every open follow-up of the episode ends without an answer: opted out (question 4), or closed
+	// because the episode was cancelled or archived, or the account closed (question 6).
+	CloseOpenFollowups(ctx context.Context, arg CloseOpenFollowupsParams) (int64, error)
+	// The account closed, so there's nobody to ask: every open PROMs follow-up of the records'
+	// episodes ends without an answer (S58 question 6). Returns each episode, for its General notes.
+	CloseRecordsFollowupForms(ctx context.Context, arg CloseRecordsFollowupFormsParams) ([]uuid.UUID, error)
 	CompleteReview(ctx context.Context, arg CompleteReviewParams) (int64, error)
 	// No row: it's already done.
 	CompleteTask(ctx context.Context, arg CompleteTaskParams) (int64, error)
@@ -105,6 +130,9 @@ type Querier interface {
 	// brought back). One the episode already has (a clinician added it) keeps its row.
 	CopyProcedureInfo(ctx context.Context, arg CopyProcedureInfoParams) error
 	CountHits(ctx context.Context, arg CountHitsParams) (int32, error)
+	// How many of the episode's follow-ups are still open (not due yet, or waiting for an answer):
+	// whether it keeps its "PROMs follow-up" job and mark.
+	CountOpenFollowups(ctx context.Context, episodeID uuid.UUID) (int32, error)
 	// The trust's whole-trust admins other than this user.
 	CountOtherTrustAdmins(ctx context.Context, arg CountOtherTrustAdminsParams) (int64, error)
 	// a cancelled (S20 answers 5) or archived (S22) episode's follow-up stops
@@ -176,14 +204,35 @@ type Querier interface {
 	DeleteMembership(ctx context.Context, arg DeleteMembershipParams) error
 	DeleteOptionList(ctx context.Context, arg DeleteOptionListParams) (int64, error)
 	DeleteQuestionnaire(ctx context.Context, arg DeleteQuestionnaireParams) error
-	// A change of procedure (S57 answers 2): the PROMs forms nobody has started go (their pre-filled
-	// answers with them); a started or sent one stays.
-	DeleteUnstartedPromsForms(ctx context.Context, episodeID uuid.UUID) error
+	// A change of procedure (S57 answers 2): the baseline PROMs forms nobody has started go (their
+	// pre-filled answers with them); a started or sent one stays.
+	// Only the baselines: the follow-ups after discharge are a schedule of their own, remade from the
+	// new plan by DeleteUnstartedFollowupForms and makeFollowups (verification 3, finding 1), so
+	// sweeping them up here left a discharged episode with none at all.
+	DeleteUnstartedBaselineForms(ctx context.Context, episodeID uuid.UUID) error
+	// Undoing the discharge (question 2), and the first half of a change of procedure (answer 9): the
+	// follow-up forms nobody has started go; a started or finished one stays, with its answers.
+	//
+	// "Nobody has started" is still open, **or** never asked for at all, whatever its status
+	// (verification 5, finding 1): a follow-up means "N days after **this** discharge", so one left
+	// Opted out by a stop, or Closed or Missed before the patient could be asked, was dated from the
+	// discharge being undone and must go with it. Taking only `open` rows left those behind for a
+	// resume months later to revive, and nothing could ever re-date them. One the patient has been
+	// asked for and that has finished keeps its row, because it records that they were asked.
+	//
+	// keep names the lines the caller is about to write, as '<proms>:<days>' (verification 6, finding
+	// 1): one of those the patient has **already been asked for** stays as it is, because the new
+	// plan asks the very same instrument at the very same time point, and AddFollowupForm's own guard
+	// then leaves it alone. Without it a change of procedure threw away opened_at and told_at and
+	// asked the patient a second time for the same questionnaire. The undo passes none: every
+	// unstarted form goes with the discharge that dated it.
+	DeleteUnstartedFollowupForms(ctx context.Context, arg DeleteUnstartedFollowupFormsParams) (int64, error)
 	DeleteUserOrgMemberships(ctx context.Context, arg DeleteUserOrgMembershipsParams) error
 	DraftNameExists(ctx context.Context, arg DraftNameExistsParams) (bool, error)
 	DropOldHits(ctx context.Context, arg DropOldHitsParams) error
 	EndPatientSession(ctx context.Context, arg EndPatientSessionParams) error
 	// The episode's copy of its plan, for its PROMs panel, with its hospital's name ("not at …").
+	// S58: with the episode's opt-out (PRM-04) and who stopped it.
 	EpisodePromsPlan(ctx context.Context, id uuid.UUID) (EpisodePromsPlanRow, error)
 	// AWS reported that a message wasn't delivered (S17). No row: it isn't an episode's message (a
 	// sign-in link), or it's already marked.
@@ -213,7 +262,10 @@ type Querier interface {
 	// Cancelling or archiving (S22): the episode's follow-up (reminders, "not responding") stops.
 	FinishEpisodeJobs(ctx context.Context, episodeID uuid.NullUUID) error
 	FinishJob(ctx context.Context, arg FinishJobParams) error
-	// Their reminders stop too: each would send a new link.
+	// Nothing is left to follow up (the discharge was undone, or every form is finished).
+	FinishPromsFollowupJob(ctx context.Context, episodeID uuid.NullUUID) error
+	// Their reminders stop too: each would send a new link. S58: and their PROMs follow-up jobs, whose
+	// forms CloseRecordsFollowupForms has just closed (question 6).
 	FinishRecordsFollowups(ctx context.Context, patientIds []uuid.UUID) error
 	GetAccount(ctx context.Context, id uuid.UUID) (GetAccountRow, error)
 	GetAnaesthetistGrade(ctx context.Context, arg GetAnaesthetistGradeParams) (GetAnaesthetistGradeRow, error)
@@ -276,6 +328,10 @@ type Querier interface {
 	GetPlatformDefaultTemplate(ctx context.Context) (GetPlatformDefaultTemplateRow, error)
 	// One of the trust's procedures, as stored, for a change.
 	GetProcedure(ctx context.Context, arg GetProcedureParams) (GetProcedureRow, error)
+	// What the PROMs follow-up decides on: whether the patient has opted out (PRM-04), the hospital's
+	// zone and settings (the instrument must still be allowed there, PRM-08) and whether both the
+	// trust and the hospital are active. No row: cancelled or archived, so the follow-ups have ended.
+	GetPromsFollowup(ctx context.Context, id uuid.UUID) (GetPromsFollowupRow, error)
 	// MESSAGING=capture only: how far ahead of real time the jobs timer runs, and its last run.
 	GetQAJobsClock(ctx context.Context) (GetQAJobsClockRow, error)
 	GetQuestionnaire(ctx context.Context, arg GetQuestionnaireParams) (GetQuestionnaireRow, error)
@@ -331,7 +387,8 @@ type Querier interface {
 	// entered in error, who marked it, when and why.
 	ListAnaesthetistGrades(ctx context.Context, episodeID uuid.UUID) ([]ListAnaesthetistGradesRow, error)
 	// The hospital's episodes either rule could archive (episode.ArchiveDue decides): discharged,
-	// before admission, or cancelled. unarchived_at: the latest un-archive, if any.
+	// before admission, or cancelled. unarchived_at: the latest un-archive, if any. proms_open: one of
+	// its PROMs follow-ups is still open, so auto-archive waits for it (S58 question 1).
 	ListArchiveCandidates(ctx context.Context, hospitalID uuid.UUID) ([]ListArchiveCandidatesRow, error)
 	// The episode's assessments, oldest first, each with its version's content and the clinician's
 	// row (none until the first save). Confirmed: validated_at, by updated_by. The name is the
@@ -368,7 +425,9 @@ type Querier interface {
 	// The episode's PROMs forms, oldest first, each with its instrument's one Question Set, the
 	// patient's answers so far (with what was pre-filled), who sent it and its latest result: for the
 	// HQ's form (asked with it), the patient's home and the episode's PROMs panel. A licensed
-	// instrument has one Question Set; a check-in (S58) would give a row per set.
+	// instrument has one Question Set; a check-in (S58) gives a row per set. S58 adds a follow-up's
+	// dates and what has been sent (due_at, closes_at, opened_at, reminded_at, told_at), so the panel
+	// and the home can say which time point it is and where it has got to.
 	ListEpisodePromsForms(ctx context.Context, episodeID uuid.UUID) ([]ListEpisodePromsFormsRow, error)
 	// One trust's episodes: at every hospital when all_hospitals (a trust-wide member's "All
 	// hospitals", STF-03), else only at the hospitals listed. Optionally of one status, and of one
@@ -385,6 +444,8 @@ type Querier interface {
 	// changed who can see it, and who removed it.
 	// S52: who entered a patient's upload on their behalf, and whether the patient removed it (from their answer).
 	ListFiles(ctx context.Context, arg ListFilesParams) ([]ListFilesRow, error)
+	// The episode's follow-ups as the schedule reads them, earliest first.
+	ListFollowupForms(ctx context.Context, episodeID uuid.UUID) ([]ListFollowupFormsRow, error)
 	// The person's home (PX-08): every episode of every record joined to their account, in every
 	// trust, newest first, with the hospital's name. Suspended trusts and hospitals are left out
 	// (ORG-03). org, hospital and patient ids are for the audit log, never sent.
@@ -579,12 +640,21 @@ type Querier interface {
 	MatchingPromsVersion(ctx context.Context, arg MatchingPromsVersionParams) (uuid.UUID, error)
 	// The user's role in one membership: the whole trust (hospital_id NULL) or one hospital.
 	MembershipRole(ctx context.Context, arg MembershipRoleParams) (string, error)
+	// The window closed with no answer (PRM-03). No row: it was answered or ended meanwhile.
+	MissFollowupForm(ctx context.Context, arg MissFollowupFormParams) (int64, error)
 	// Staff see it on each of the records' episodes, dated at the episode's hospital.
 	NoteAccountClosed(ctx context.Context, arg NoteAccountClosedParams) error
 	NoteQAJobsTick(ctx context.Context, arg NoteQAJobsTickParams) error
 	// The procedure's name if an episode at this hospital can be given it now (ListProceduresOffered);
 	// no row if it can't.
 	OfferedProcedureName(ctx context.Context, arg OfferedProcedureNameParams) (string, error)
+	// Takes the form's open step before its message is sent, so it goes at most once even if two
+	// runners decide together. reminded: the reminder day had passed too, so it's dealt with now and
+	// the patient gets one message, not two. No row: another runner took it, or it isn't open.
+	OpenFollowupForm(ctx context.Context, arg OpenFollowupFormParams) (int64, error)
+	// The patient stops this episode's follow-ups (by NULL), or staff do for them with a reason.
+	// No row: they were already stopped.
+	OptOutEpisodeProms(ctx context.Context, arg OptOutEpisodePromsParams) (int64, error)
 	// The right date of birth on an invite link: the episode's count starts again. No row: the link
 	// was locked meanwhile.
 	PassInviteDob(ctx context.Context, id uuid.UUID) (int64, error)
@@ -619,6 +689,12 @@ type Querier interface {
 	// Publishes the draft and retires the version published before it (LCY-01), in one statement.
 	// Returns 0 when the version is no longer a draft.
 	PublishVersion(ctx context.Context, arg PublishVersionParams) (int64, error)
+	// PROMs follow-ups after discharge (session S58; PRM-03, PRM-04). The forms are made when the
+	// episode is discharged (question 2), with their due and closing dates from internal/proms.Dates;
+	// internal/jobs opens each one on its due day, reminds once and marks the window's end Missed.
+	// The trust's check-in's newest published version, for a plan line that asks one after discharge.
+	// No row: it has none published, so that line can't be asked.
+	PublishedCheckInVersion(ctx context.Context, arg PublishedCheckInVersionParams) (PublishedCheckInVersionRow, error)
 	// The trust's questionnaires that have a published version: the choices for its default HQ, and a
 	// procedure's. Never a check-in (S56).
 	PublishedQuestionnairesInOrg(ctx context.Context, orgID uuid.UUID) ([]PublishedQuestionnairesInOrgRow, error)
@@ -640,6 +716,8 @@ type Querier interface {
 	// dropped, so the next share tries again. (A claim is made only when the one before it was older
 	// than the window, so nothing is lost.)
 	ReleaseFileMessage(ctx context.Context, arg ReleaseFileMessageParams) error
+	// The same for the one reminder. No row: already sent, or the form isn't open any more.
+	RemindFollowupForm(ctx context.Context, arg RemindFollowupFormParams) (int64, error)
 	// S52: a file taken out of the patient's HQ answer (before they send) is marked removed: by the staff
 	// member entering the answers on their behalf, or by no one (the patient). Only the patient's own
 	// upload; no row if it's removed already.
@@ -649,6 +727,9 @@ type Querier interface {
 	RemoveEpisodeInfo(ctx context.Context, arg RemoveEpisodeInfoParams) (string, error)
 	// No row: it's already removed.
 	RemoveFile(ctx context.Context, arg RemoveFileParams) (int64, error)
+	// Staff turn the follow-ups back on at the patient's request (question 4): the ones opted out
+	// whose window hasn't closed are open again, keeping what was already sent, so no message repeats.
+	ReopenFollowups(ctx context.Context, arg ReopenFollowupsParams) (int64, error)
 	// No row: it's already open.
 	ReopenTask(ctx context.Context, arg ReopenTaskParams) (int64, error)
 	// A rule requires the anaesthetist's ASA grade before Ready for admission (S43). No row: a rule
@@ -660,6 +741,8 @@ type Querier interface {
 	ResetEpisodeDob(ctx context.Context, id uuid.UUID) error
 	// MESSAGING=capture only (local, QA): a tester's fresh start.
 	ResetRateLimits(ctx context.Context) error
+	// Staff turn them back on. No row: they weren't stopped.
+	ResumeEpisodeProms(ctx context.Context, id uuid.UUID) (int64, error)
 	RetireAssessmentVersions(ctx context.Context, questionnaireID uuid.UUID) error
 	// Unused sign-in links to the account's mobile or email stop working, unless another account
 	// signs in with that contact too (twins sharing a phone, S15): theirs carries on.
@@ -788,10 +871,14 @@ type Querier interface {
 	// Only while the episode is HQ not complete (S20: the transition table; not once cancelled).
 	SubmitPatientHQ(ctx context.Context, arg SubmitPatientHQParams) (int64, error)
 	// Sends a PROMs form, freezing the patient's answers (SavePatientAnswers saves only while it's
-	// open). submitted_by: staff on the patient's behalf, NULL for the patient. No row: already sent.
+	// open). submitted_by: staff on the patient's behalf, NULL for the patient. No row: already sent,
+	// or a follow-up whose window has closed (verification 2, finding 2: the job may not have marked
+	// it Missed yet, and a late answer isn't a 6-month score). A baseline has no window.
 	SubmitPromsForm(ctx context.Context, arg SubmitPromsFormParams) (int64, error)
 	// No row: it's already superseded or entered in error.
 	SupersedeObservation(ctx context.Context, arg SupersedeObservationParams) (int64, error)
+	// A message reached the patient. Without this the episode shows "Not told" (S58 question 5).
+	TellFollowupForm(ctx context.Context, arg TellFollowupFormParams) error
 	// Every patient request: the session's account, if the session is live (not signed out, seen
 	// since idle_since) and its link wasn't replaced by a resend or locked. It counts as activity.
 	// A link's expiry governs only opening it: a session from a 15-minute sign-in link lasts like any

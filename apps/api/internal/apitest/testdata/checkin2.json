@@ -1,0 +1,44 @@
+{
+  "name": "Two-part check-in",
+  "description": "A trust's own check-in (or HQ) of two patient Question Sets, for S58's follow-ups: the same keys in both, so a follow-up built from it would be pre-filled from an HQ built from it.",
+  "chapters": [
+    {
+      "name": "How you are",
+      "audience": "patient",
+      "content": {
+        "pages": [
+          {
+            "name": "p_how",
+            "elements": [
+              {
+                "type": "radiogroup",
+                "name": "q_wound",
+                "title": "How is your wound?",
+                "choices": [
+                  { "value": "o_fine", "text": "Healing well" },
+                  { "value": "o_red", "text": "Red or sore" }
+                ]
+              },
+              { "type": "boolean", "name": "q_pain", "title": "Is your pain under control?" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Getting about",
+      "audience": "patient",
+      "content": {
+        "pages": [
+          {
+            "name": "p_about",
+            "elements": [
+              { "type": "boolean", "name": "q_stairs", "title": "Can you manage the stairs?" },
+              { "type": "comment", "name": "q_other", "title": "Anything else?" }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

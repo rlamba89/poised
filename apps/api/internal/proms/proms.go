@@ -12,6 +12,7 @@ import (
 	"embed"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
@@ -92,6 +93,18 @@ func Allowed(v settings.Values, instrument string) bool {
 	}
 	d, ok := Lookup(instrument)
 	return ok && on(v, d.OptIn)
+}
+
+// CheckInPrefix starts a check-in's key in episode_forms.proms and a plan line's Key().
+const CheckInPrefix = "checkin:"
+
+// AllowedKey is Allowed for a form's stored key (episode_forms.proms, a plan line's Key()): an
+// instrument's id, or a check-in's "checkin:<id>", which needs only PROMs switched on.
+func AllowedKey(v settings.Values, key string) bool {
+	if strings.HasPrefix(key, CheckInPrefix) {
+		return Allowed(v, CheckIn)
+	}
+	return Allowed(v, key)
 }
 
 func on(v settings.Values, key string) bool {

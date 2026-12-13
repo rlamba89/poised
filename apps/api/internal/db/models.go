@@ -139,6 +139,9 @@ type Episode struct {
 	FileMessageAt             pgtype.Timestamptz `json:"fileMessageAt"`
 	PromsPlan                 json.RawMessage    `json:"promsPlan"`
 	PromsWithHq               bool               `json:"promsWithHq"`
+	PromsOptedOutAt           pgtype.Timestamptz `json:"promsOptedOutAt"`
+	PromsOptedOutBy           uuid.NullUUID      `json:"promsOptedOutBy"`
+	PromsOptedOutReason       string             `json:"promsOptedOutReason"`
 }
 
 type EpisodeAnswer struct {
@@ -182,21 +185,25 @@ type EpisodeFlag struct {
 }
 
 type EpisodeForm struct {
-	ID          uuid.UUID          `json:"id"`
-	EpisodeID   uuid.UUID          `json:"episodeId"`
-	VersionID   uuid.UUID          `json:"versionId"`
-	Kind        string             `json:"kind"`
-	Status      string             `json:"status"`
-	DueAt       pgtype.Timestamptz `json:"dueAt"`
-	ClosesAt    pgtype.Timestamptz `json:"closesAt"`
-	SubmittedAt pgtype.Timestamptz `json:"submittedAt"`
-	SubmittedBy uuid.NullUUID      `json:"submittedBy"`
-	CreatedAt   time.Time          `json:"createdAt"`
-	PrefilledAt pgtype.Timestamptz `json:"prefilledAt"`
-	Assessment  *string            `json:"assessment"`
-	Proms       *string            `json:"proms"`
-	PromsAt     *string            `json:"promsAt"`
-	PromsDays   *int32             `json:"promsDays"`
+	ID           uuid.UUID          `json:"id"`
+	EpisodeID    uuid.UUID          `json:"episodeId"`
+	VersionID    uuid.UUID          `json:"versionId"`
+	Kind         string             `json:"kind"`
+	Status       string             `json:"status"`
+	DueAt        pgtype.Timestamptz `json:"dueAt"`
+	ClosesAt     pgtype.Timestamptz `json:"closesAt"`
+	SubmittedAt  pgtype.Timestamptz `json:"submittedAt"`
+	SubmittedBy  uuid.NullUUID      `json:"submittedBy"`
+	CreatedAt    time.Time          `json:"createdAt"`
+	PrefilledAt  pgtype.Timestamptz `json:"prefilledAt"`
+	Assessment   *string            `json:"assessment"`
+	Proms        *string            `json:"proms"`
+	PromsAt      *string            `json:"promsAt"`
+	PromsDays    *int32             `json:"promsDays"`
+	ClosedReason *string            `json:"closedReason"`
+	OpenedAt     pgtype.Timestamptz `json:"openedAt"`
+	RemindedAt   pgtype.Timestamptz `json:"remindedAt"`
+	ToldAt       pgtype.Timestamptz `json:"toldAt"`
 }
 
 type EpisodeInfoItem struct {

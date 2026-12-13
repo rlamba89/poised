@@ -19,6 +19,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/patient"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
 
@@ -45,7 +46,7 @@ const (
 	signinTTL = 15 * time.Minute // PAT-05
 	// maxNameLength is the longest first name or surname the sign-in link's name step reads.
 	maxNameLength = 100
-	verifyTTL = 24 * time.Hour
+	verifyTTL     = 24 * time.Hour
 
 	signinLinkExpired = "This sign-in link has expired or has already been used. Please ask for a new one."
 	signinLocked      = "This link is locked because the details were entered wrongly too many times. Please ask for a new sign-in link."
@@ -421,8 +422,13 @@ type homeEpisode struct {
 	// The card shows its Files (S51): the hospital has files, and the episode is open (not cancelled
 	// or archived, even once sent: patientFileEpisode refuses then).
 	FilesOn bool `json:"filesOn"`
-	// Its PROMs once the HQ is sent (S57 answers 4): to fill in on their own, or sent.
+	// Its PROMs once the HQ is sent (S57 answers 4): to fill in on their own, or sent. S58: and
+	// each follow-up after discharge the job has opened.
 	Proms []homeProms `json:"proms"`
+	// S58 (PRM-04): the episode has PROMs follow-ups, so the card offers "Stop these follow-up
+	// questionnaires"; and whether they're already stopped.
+	PromsFollowUps bool `json:"promsFollowUps"`
+	PromsStopped   bool `json:"promsStopped"`
 }
 
 // patientHome is GET /api/p/home: every episode of every trust's record of the person, newest
@@ -473,16 +479,22 @@ func (s *server) patientHome(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// S57 (answers 4): the PROMs to fill in on their own, and those sent, once the HQ is sent.
+		// S58: and the follow-ups after discharge the job has opened, whatever the HQ's state.
+		// The whole PROMs block goes with the episode's state and with PROMs at the hospital
+		// (verification 1, finding 3), as the staff mark and the worklist do.
+		promsHere := readOnly(e.Status) == "" && proms.Allowed(v, proms.CheckIn)
 		promsList := []homeProms{}
-		if state == "sent" && readOnly(e.Status) == "" {
-			if promsList, err = s.homePromsOf(ctx, e.ID, v); err != nil {
+		if promsHere {
+			if promsList, err = s.homePromsOf(ctx, e.ID, v, e.PatientSubmittedAt.Valid, s.location(e.Timezone)); err != nil {
 				serverError(w, "PROMs", err)
 				return
 			}
 		}
 		episodes = append(episodes, homeEpisode{ID: e.ID, PatientName: strings.TrimSpace(e.FirstName) + " " + strings.TrimSpace(e.LastName), Hospital: e.HospitalName, QuestionnaireName: e.QuestionnaireName,
 			Procedure: e.Procedure, CreatedAt: e.CreatedAt, State: state, Sent: e.PatientSubmittedAt.Valid, FilesOn: on && readOnly(e.Status) == "",
-			Proms: promsList})
+			Proms: promsList,
+			// PRM-04 (S58 question 4): "Stop these follow-up questionnaires", once it has any.
+			PromsFollowUps: e.HasFollowUps && promsHere, PromsStopped: e.PromsOptedOutAt.Valid && promsHere})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"firstName": firstName,
@@ -777,6 +789,32 @@ func (s *server) closeAccount(w http.ResponseWriter, r *http.Request) {
 		do   func() error
 	}{
 		{"revoke invites", func() error { return q.RevokeRecordsInvites(ctx, ids) }},
+		// S58 question 6: there's nobody left to ask, so every waiting PROMs follow-up closes, with
+		// a General notes line on its episode beside NoteAccountClosed's.
+		{"stop PROMs follow-ups", func() error {
+			reason := proms.ReasonAccountClosed
+			closed, err := q.CloseRecordsFollowupForms(ctx, db.CloseRecordsFollowupFormsParams{PatientIds: ids, Reason: &reason})
+			if err != nil {
+				return err
+			}
+			// One line per episode, however many of its follow-ups closed: the same line twice
+			// doesn't say which (test report 1, "found while exploring" 4).
+			perEpisode := map[uuid.UUID]int64{}
+			order := []uuid.UUID{}
+			for _, eid := range closed {
+				if perEpisode[eid] == 0 {
+					order = append(order, eid)
+				}
+				perEpisode[eid]++
+			}
+			for _, eid := range order {
+				if err := q.AddAutomaticEpisodeEventNow(ctx, db.AddAutomaticEpisodeEventNowParams{EpisodeID: eid,
+					Text: followupNote(perEpisode[eid], "closed: "+reason)}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
 		{"stop reminders", func() error { return q.FinishRecordsFollowups(ctx, ids) }},
 		{"revoke sign-in links", func() error {
 			return q.RevokeAccountSigninLinks(ctx, db.RevokeAccountSigninLinksParams{AccountID: acc.ID, Mobile: acc.Mobile, Email: acc.Email})

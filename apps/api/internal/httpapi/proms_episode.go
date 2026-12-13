@@ -66,10 +66,14 @@ func copyPromsPlan(ctx context.Context, q *db.Queries, org, hospital, episode uu
 	return nil
 }
 
-// swapPromsPlan is a change of procedure: the PROMs forms nobody started go, and the new
+// swapPromsPlan is a change of procedure: the baseline PROMs forms nobody started go, and the new
 // procedure's plan and baselines come (a started form stays, and its line isn't added again).
+//
+// The follow-ups after discharge are not touched here: they are a schedule, not a copy of the
+// plan, so the caller remakes them with remakeFollowups once the new plan is stored (verification
+// 3, finding 1).
 func swapPromsPlan(ctx context.Context, q *db.Queries, org, hospital, episode uuid.UUID, procedure uuid.NullUUID) error {
-	if err := q.DeleteUnstartedPromsForms(ctx, episode); err != nil {
+	if err := q.DeleteUnstartedBaselineForms(ctx, episode); err != nil {
 		return err
 	}
 	return copyPromsPlan(ctx, q, org, hospital, episode, procedure)

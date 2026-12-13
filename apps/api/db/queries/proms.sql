@@ -55,11 +55,14 @@ INSERT INTO episode_forms (episode_id, version_id, kind, proms, proms_at, proms_
 VALUES (sqlc.arg(episode_id), sqlc.arg(version_id), 'proms', sqlc.arg(proms), sqlc.arg(at), sqlc.narg(days))
 ON CONFLICT (episode_id, proms, proms_at, coalesce(proms_days, 0)) WHERE kind = 'proms' DO NOTHING;
 
--- name: DeleteUnstartedPromsForms :exec
--- A change of procedure (S57 answers 2): the PROMs forms nobody has started go (their pre-filled
--- answers with them); a started or sent one stays.
+-- name: DeleteUnstartedBaselineForms :exec
+-- A change of procedure (S57 answers 2): the baseline PROMs forms nobody has started go (their
+-- pre-filled answers with them); a started or sent one stays.
+-- Only the baselines: the follow-ups after discharge are a schedule of their own, remade from the
+-- new plan by DeleteUnstartedFollowupForms and makeFollowups (verification 3, finding 1), so
+-- sweeping them up here left a discharged episode with none at all.
 DELETE FROM episode_forms f
-WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.status = 'open'
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'baseline' AND f.status = 'open'
   AND NOT EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started);
 
 -- name: RefillPromsAnswers :exec
@@ -82,8 +85,11 @@ WHERE f.id = a.episode_form_id AND f.id = sqlc.arg(form_id) AND f.kind = 'proms'
 -- The episode's PROMs forms, oldest first, each with its instrument's one Question Set, the
 -- patient's answers so far (with what was pre-filled), who sent it and its latest result: for the
 -- HQ's form (asked with it), the patient's home and the episode's PROMs panel. A licensed
--- instrument has one Question Set; a check-in (S58) would give a row per set.
+-- instrument has one Question Set; a check-in (S58) gives a row per set. S58 adds a follow-up's
+-- dates and what has been sent (due_at, closes_at, opened_at, reminded_at, told_at), so the panel
+-- and the home can say which time point it is and where it has got to.
 SELECT f.id, f.proms::text AS proms, f.proms_at::text AS proms_at, f.proms_days, f.status, f.submitted_at, f.created_at,
+       f.due_at, f.closes_at, f.opened_at, f.reminded_at, f.told_at, f.closed_reason, -- S58's follow-ups
        q.name, c.id AS chapter_id, c.name AS chapter_name, c.content,
        a.data AS answers, coalesce(a.revision, 0)::int AS revision, a.prefill, a.prefill_choice, a.prefill_choice_at,
        coalesce(a.started, false)::boolean AS started, eu.name AS entered_by_name, su.name AS submitted_by_name,
@@ -101,9 +107,12 @@ ORDER BY f.created_at, f.proms_at, coalesce(f.proms_days, 0), f.proms, f.id, c.p
 
 -- name: SubmitPromsForm :execrows
 -- Sends a PROMs form, freezing the patient's answers (SavePatientAnswers saves only while it's
--- open). submitted_by: staff on the patient's behalf, NULL for the patient. No row: already sent.
+-- open). submitted_by: staff on the patient's behalf, NULL for the patient. No row: already sent,
+-- or a follow-up whose window has closed (verification 2, finding 2: the job may not have marked
+-- it Missed yet, and a late answer isn't a 6-month score). A baseline has no window.
 UPDATE episode_forms SET status = 'submitted', submitted_at = now(), submitted_by = sqlc.narg(submitted_by)
-WHERE id = sqlc.arg(form_id) AND kind = 'proms' AND status = 'open';
+WHERE id = sqlc.arg(form_id) AND kind = 'proms' AND status = 'open'
+  AND (closes_at IS NULL OR closes_at > now());
 
 -- name: PromsFormAnswers :one
 -- The patient's answers to a PROMs form's one Question Set ('{}' with none), for its result.
@@ -112,5 +121,103 @@ FROM episode_forms f WHERE f.id = $1;
 
 -- name: EpisodePromsPlan :one
 -- The episode's copy of its plan, for its PROMs panel, with its hospital's name ("not at …").
-SELECT e.proms_plan, e.proms_with_hq, h.name AS hospital_name
-FROM episodes e JOIN hospitals h ON h.id = e.hospital_id WHERE e.id = $1;
+-- S58: with the episode's opt-out (PRM-04) and who stopped it.
+SELECT e.proms_plan, e.proms_with_hq, h.name AS hospital_name, h.timezone,
+       e.proms_opted_out_at, e.proms_opted_out_by, e.proms_opted_out_reason, u.name AS proms_opted_out_by_name
+FROM episodes e JOIN hospitals h ON h.id = e.hospital_id
+LEFT JOIN users u ON u.id = e.proms_opted_out_by
+WHERE e.id = $1;
+
+-- PROMs follow-ups after discharge (session S58; PRM-03, PRM-04). The forms are made when the
+-- episode is discharged (question 2), with their due and closing dates from internal/proms.Dates;
+-- internal/jobs opens each one on its due day, reminds once and marks the window's end Missed.
+
+-- name: PublishedCheckInVersion :one
+-- The trust's check-in's newest published version, for a plan line that asks one after discharge.
+-- No row: it has none published, so that line can't be asked.
+SELECT v.id AS version_id, q.name
+FROM questionnaires q
+JOIN questionnaire_versions v ON v.questionnaire_id = q.id AND v.status = 'published'
+WHERE q.id = sqlc.arg(id) AND q.org_id = sqlc.arg(org_id)::uuid AND q.checkin
+  AND (q.hospital_id IS NULL OR q.hospital_id = sqlc.arg(hospital_id)::uuid)
+ORDER BY v.version_no DESC
+LIMIT 1;
+
+-- name: AddFollowupForm :execrows
+-- One follow-up form, made at discharge. Discharging again with another date moves one the patient
+-- has never been asked for (question 2: "a changed discharge date moves them"), whatever its
+-- status: a follow-up means "N days after **this** discharge", so a row made by a discharge that
+-- has been undone and redated belongs to the new date, and gets the new discharge's status and
+-- reason as well (verification 5, finding 1). One already open for the patient, or finished, keeps
+-- its dates, and no row is counted, so the General notes say only what was really scheduled
+-- (verification 1, finding 2). status is 'open', or 'opted_out' with its reason while the
+-- episode's follow-ups are stopped (PRM-04): nothing may be asked for, and a resume brings them
+-- back.
+INSERT INTO episode_forms (episode_id, version_id, kind, proms, proms_at, proms_days, due_at, closes_at, status, closed_reason)
+VALUES (sqlc.arg(episode_id), sqlc.arg(version_id), 'proms', sqlc.arg(proms), 'after_discharge', sqlc.arg(days),
+        sqlc.arg(due_at), sqlc.arg(closes_at), sqlc.arg(status), sqlc.narg(reason))
+ON CONFLICT (episode_id, proms, proms_at, coalesce(proms_days, 0)) WHERE kind = 'proms'
+DO UPDATE SET version_id = EXCLUDED.version_id, due_at = EXCLUDED.due_at, closes_at = EXCLUDED.closes_at,
+              status = EXCLUDED.status, closed_reason = EXCLUDED.closed_reason
+WHERE episode_forms.opened_at IS NULL AND episode_forms.status <> 'submitted';
+
+-- name: DeleteUnstartedFollowupForms :execrows
+-- Undoing the discharge (question 2), and the first half of a change of procedure (answer 9): the
+-- follow-up forms nobody has started go; a started or finished one stays, with its answers.
+--
+-- "Nobody has started" is still open, **or** never asked for at all, whatever its status
+-- (verification 5, finding 1): a follow-up means "N days after **this** discharge", so one left
+-- Opted out by a stop, or Closed or Missed before the patient could be asked, was dated from the
+-- discharge being undone and must go with it. Taking only `open` rows left those behind for a
+-- resume months later to revive, and nothing could ever re-date them. One the patient has been
+-- asked for and that has finished keeps its row, because it records that they were asked.
+--
+-- keep names the lines the caller is about to write, as '<proms>:<days>' (verification 6, finding
+-- 1): one of those the patient has **already been asked for** stays as it is, because the new
+-- plan asks the very same instrument at the very same time point, and AddFollowupForm's own guard
+-- then leaves it alone. Without it a change of procedure threw away opened_at and told_at and
+-- asked the patient a second time for the same questionnaire. The undo passes none: every
+-- unstarted form goes with the discharge that dated it.
+DELETE FROM episode_forms f
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'after_discharge'
+  AND f.status <> 'submitted' AND (f.status = 'open' OR f.opened_at IS NULL)
+  AND NOT (f.opened_at IS NOT NULL
+    AND (f.proms || ':' || coalesce(f.proms_days, 0)) = ANY (coalesce(sqlc.arg(keep)::text[], '{}'::text[])))
+  AND NOT EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started);
+
+-- name: CountOpenFollowups :one
+-- How many of the episode's follow-ups are still open (not due yet, or waiting for an answer):
+-- whether it keeps its "PROMs follow-up" job and mark.
+SELECT count(*)::int FROM episode_forms
+WHERE episode_id = $1 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open';
+
+-- name: CloseOpenFollowups :execrows
+-- Every open follow-up of the episode ends without an answer: opted out (question 4), or closed
+-- because the episode was cancelled or archived, or the account closed (question 6).
+UPDATE episode_forms SET status = sqlc.arg(status), closed_reason = sqlc.arg(reason)
+WHERE episode_id = sqlc.arg(episode_id) AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open';
+
+-- name: CloseFollowupForm :execrows
+-- One follow-up ends without an answer: its window closed while the hospital couldn't ask for it
+-- (PRM-08). No row: it was answered or ended meanwhile.
+UPDATE episode_forms SET status = 'closed', closed_reason = sqlc.arg(reason)
+WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open';
+
+-- name: ReopenFollowups :execrows
+-- Staff turn the follow-ups back on at the patient's request (question 4): the ones opted out
+-- whose window hasn't closed are open again, keeping what was already sent, so no message repeats.
+UPDATE episode_forms SET status = 'open', closed_reason = NULL
+WHERE episode_id = sqlc.arg(episode_id) AND kind = 'proms' AND proms_at = 'after_discharge'
+  AND status = 'opted_out' AND closes_at > sqlc.arg(now)::timestamptz;
+
+-- name: OptOutEpisodeProms :execrows
+-- The patient stops this episode's follow-ups (by NULL), or staff do for them with a reason.
+-- No row: they were already stopped.
+UPDATE episodes SET proms_opted_out_at = sqlc.arg(now)::timestamptz, proms_opted_out_by = sqlc.narg(user_id),
+       proms_opted_out_reason = sqlc.arg(reason)
+WHERE id = sqlc.arg(id) AND proms_opted_out_at IS NULL;
+
+-- name: ResumeEpisodeProms :execrows
+-- Staff turn them back on. No row: they weren't stopped.
+UPDATE episodes SET proms_opted_out_at = NULL, proms_opted_out_by = NULL, proms_opted_out_reason = ''
+WHERE id = sqlc.arg(id) AND proms_opted_out_at IS NOT NULL;

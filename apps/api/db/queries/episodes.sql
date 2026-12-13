@@ -99,7 +99,11 @@ SELECT e.id, e.status, e.procedure_id, coalesce(pr.name, '')::text AS procedure,
        -- S43: the rule requiring the anaesthetist's ASA grade, and the statuses the rules suggest
        e.anaesthetist_asa_required_by, e.rule_suggestions,
        -- S44a: the hospital's time zone (NULL: the deployment's), for the age on the day of sending
-       h.timezone AS hospital_time_zone
+       h.timezone AS hospital_time_zone,
+       -- S58: the "PROMs follow-up" mark while one is open (question 1), and the opt-out (PRM-04)
+       EXISTS (SELECT 1 FROM episode_forms pf WHERE pf.episode_id = e.id AND pf.kind = 'proms'
+               AND pf.proms_at = 'after_discharge' AND pf.status = 'open')::boolean AS proms_follow_up,
+       e.proms_opted_out_at
 FROM episodes e
 JOIN hospitals h ON h.id = e.hospital_id
 JOIN patients p ON p.id = e.patient_id
@@ -254,6 +258,9 @@ ORDER BY ev.created_at, ev.seq; -- seq: notes written at the same time, in the o
 SELECT e.id, e.status, e.archived_from, -- S29: archived from Cancelled still says cancelled
        f.submitted_at AS patient_submitted_at, f.version_id, f.id AS form_id, f.prefilled_at,
        f.kind, f.proms, f.proms_at, f.proms_days, e.proms_with_hq,
+       -- S58: a follow-up opens only on its due day, and ends Missed, Opted out or Closed.
+       f.status AS form_status, f.opened_at AS form_opened_at, f.closes_at AS form_closes_at,
+       f.closed_reason, e.proms_opted_out_at,
        hq.id AS hq_form_id, hq.version_id AS hq_version_id, hq.submitted_at AS hq_submitted_at, hqq.name AS hq_name,
        e.org_id, e.hospital_id, e.patient_id, p.account_id, -- for the checks and the audit log, never sent to the patient
        e.procedure_id, v.rules AS version_rules, -- for the evaluate service on send (S41)

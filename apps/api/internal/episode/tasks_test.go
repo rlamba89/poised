@@ -51,25 +51,32 @@ func TestWorklists(t *testing.T) {
 	// The fixed worklists, in the agreed order (S21 answers 2), with Auto-triaged after Ready for
 	// review (S42: the quick check after an automatic decision).
 	want := []string{"ready_for_review", "auto_triaged", "not_responding", "anaesthetic_review", "procedure_soon", "on_hold", "open_tasks"}
-	if got := keys(Worklists(14)); strings.Join(got, ",") != strings.Join(want, ",") {
+	if got := keys(Worklists(14, false)); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("Worklists = %v, want %v", got, want)
 	}
-	for _, w := range Worklists(14) {
+	// S58 (question 1): the PROMs follow-up list, last, and only where PROMs are on.
+	if got := keys(Worklists(14, true)); strings.Join(got, ",") != strings.Join(append(want, "proms_followup"), ",") {
+		t.Errorf("with PROMs on, Worklists = %v, want the PROMs follow-up list last", got)
+	}
+	if !IsWorklist("proms_followup") {
+		t.Error("proms_followup: want IsWorklist, so a place without PROMs can still ask for the (empty) list")
+	}
+	for _, w := range Worklists(14, true) {
 		if w.Label == "" || w.Help == "" || !IsWorklist(w.Key) {
 			t.Errorf("worklist %+v: want a label, a help line and IsWorklist", w)
 		}
 	}
-	soon := Worklists(10)[4]
+	soon := Worklists(10, false)[4]
 	if soon.Label != "Procedure within 10 days" || !strings.Contains(soon.Help, "next 10 days") {
 		t.Errorf("one hospital's soon worklist = %+v, want its days", soon)
 	}
-	if one := Worklists(1)[4]; one.Label != "Procedure within 1 day" || !strings.Contains(one.Help, "next 1 day,") {
+	if one := Worklists(1, false)[4]; one.Label != "Procedure within 1 day" || !strings.Contains(one.Help, "next 1 day,") {
 		t.Errorf("one day = %+v, want the singular", one)
 	}
-	if soon := Worklists(0)[4]; soon.Label != "Procedure soon" || !strings.Contains(soon.Help, "each hospital's") {
+	if soon := Worklists(0, false)[4]; soon.Label != "Procedure soon" || !strings.Contains(soon.Help, "each hospital's") {
 		t.Errorf("several hospitals' soon worklist = %+v, want no one number of days", soon)
 	}
-	if a := Worklists(14)[1]; a.Label != "Auto-triaged" || a.Help != "Moved on automatically by the HQ's rules; not yet checked by a clinician." {
+	if a := Worklists(14, false)[1]; a.Label != "Auto-triaged" || a.Help != "Moved on automatically by the HQ's rules; not yet checked by a clinician." {
 		t.Errorf("auto-triaged = %+v", a)
 	}
 	for _, k := range []string{"", "all", "Ready_for_review", "Auto_triaged"} {

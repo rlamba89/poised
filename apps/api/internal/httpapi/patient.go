@@ -23,6 +23,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
 	"github.com/rlamba89/poised/apps/api/internal/files"
 	"github.com/rlamba89/poised/apps/api/internal/prefill"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 	"github.com/rlamba89/poised/apps/api/internal/triage"
 )
@@ -346,6 +347,9 @@ func (s *server) loadForm(w http.ResponseWriter, r *http.Request) (form, bool) {
 	if e.Kind == "proms" && !s.promsAllowedHere(r.Context(), w, f) { // S57, PRM-08
 		return f, false
 	}
+	if e.Kind == "proms" && deref(e.PromsAt) == proms.AfterDischarge && !followupOpen(w, e, s.clock.Now()) { // S58
+		return f, false
+	}
 	// Archived since it was cancelled, the patient's form still says cancelled, as their home does
 	// (S29; Rahul, 25 Oct), sent or not. Staff get the archived episode's 409 below.
 	archivedCancelled := e.Status == episode.Archived && e.ArchivedFrom != nil && *e.ArchivedFrom == episode.Cancelled
@@ -365,6 +369,38 @@ func (s *server) loadForm(w http.ResponseWriter, r *http.Request) (form, bool) {
 		return f, false
 	}
 	return f, true
+}
+
+// followupOpen answers 403 itself unless a PROMs follow-up can be filled in now (S58): it opens
+// on its due day, when the job asks the patient for it, and ends when its window closes, the
+// patient (or staff) stop the follow-ups, or the episode ends. A sent one stays open to view, as
+// a baseline does.
+func followupOpen(w http.ResponseWriter, e db.GetEpisodeFormRow, now time.Time) bool {
+	msg := ""
+	switch e.FormStatus {
+	case proms.FormOpen:
+		switch {
+		case !e.FormOpenedAt.Valid:
+			msg = "This questionnaire isn't open yet. You'll be asked for it when it's due."
+		case e.FormClosesAt.Valid && !now.Before(e.FormClosesAt.Time):
+			// The window has closed but the job hasn't marked it Missed yet (its backoff, a
+			// stopped runner, an outage): a late answer isn't the measure PRM-03 asks for, so it
+			// is refused in the same words as a Missed one (verification 2, finding 2).
+			msg = "The time for answering this questionnaire has passed."
+		}
+	case proms.FormSubmitted: // already answered: still theirs to view
+	case proms.FormMissed:
+		msg = "The time for answering this questionnaire has passed."
+	case proms.FormOptedOut:
+		msg = "These follow-up questionnaires were stopped."
+	default:
+		msg = "This questionnaire is closed."
+	}
+	if msg == "" {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": msg, "code": "promsClosed"})
+	return false
 }
 
 type patientChapter struct {
@@ -397,8 +433,11 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 		serverError(w, "list chapters", err)
 		return
 	}
-	if f.Kind == "proms" { // S57: from this episode's HQ (PRM-02)
-		if !f.PatientSubmittedAt.Valid {
+	if f.Kind == "proms" { // S57: a baseline from this episode's HQ (PRM-02)
+		// Never a follow-up after discharge (S58, verification 1): it measures how the patient is
+		// now, so it opens empty however many keys it shares with the HQ — a trust's recovery
+		// check-in, built from the same starter library, shares them all.
+		if deref(f.PromsAt) == proms.Baseline && !f.PatientSubmittedAt.Valid {
 			target := make([]prefill.Chapter, len(rows))
 			for i, c := range rows {
 				target[i] = prefill.Chapter{ID: c.ID.String(), Audience: c.Audience, Content: c.Content}
@@ -484,15 +523,20 @@ func (s *server) today(zone *string) time.Time {
 
 // inZone is t at the hospital (its time zone, or the deployment's: A-20).
 func (s *server) inZone(zone *string, t time.Time) time.Time {
+	return t.In(s.location(zone))
+}
+
+// location is the hospital's time zone, or the deployment's when it has none (A-20).
+func (s *server) location(zone *string) *time.Location {
 	name := s.cfg.Country.TimeZone
-	if zone != nil {
+	if zone != nil && *zone != "" {
 		name = *zone
 	}
 	loc, err := time.LoadLocation(name)
 	if err != nil { // checked when set; the deployment's was checked at start-up
 		loc = time.UTC
 	}
-	return t.In(loc)
+	return loc
 }
 
 // ageOn is the age in whole years on the day today.

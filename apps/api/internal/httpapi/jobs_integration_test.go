@@ -25,6 +25,8 @@ type jobsSummary struct {
 	AsOf                                   time.Time
 	Jobs, Reminders, NotResponding, Failed int
 	AutoArchives, Archived                 int // S22
+	// S58: the PROMs follow-ups opened with their message, reminded, Missed and closed.
+	PromsDue, PromsReminders, PromsMissed, PromsClosed int
 }
 
 func runJobs(t *testing.T, c *apitest.Client, asOf time.Time) jobsSummary {
@@ -481,7 +483,9 @@ func TestEpisodeDobLock(t *testing.T) {
 		t.Helper()
 		r := w.clinician.Do("GET", at(w.a, "/episodes/"+id.String()), nil)
 		r.Want(t, http.StatusOK)
-		var got struct{ Invite *struct{ LockedAt *time.Time } }
+		var got struct {
+			Invite *struct{ LockedAt *time.Time }
+		}
 		r.Decode(t, &got)
 		if got.Invite == nil {
 			t.Fatal("no invite")

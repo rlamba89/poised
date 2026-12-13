@@ -42,7 +42,9 @@ func TestEveryKeyHasAValidDefault(t *testing.T) {
 		"statusMessages.cancelledSms", "statusMessages.cancelledEmail", "templates.readyForAdmissionSms",
 		"templates.readyForAdmissionEmail", "templates.cancelledSms", "templates.cancelledEmail",
 		// S51: the "file shared" message's switches and templates.
-		"fileMessages.sharedSms", "fileMessages.sharedEmail", "templates.fileSharedSms", "templates.fileSharedEmail"} {
+		"fileMessages.sharedSms", "fileMessages.sharedEmail", "templates.fileSharedSms", "templates.fileSharedEmail",
+		// S58: the PROMs follow-up messages' templates (question 3).
+		"templates.promsDueSms", "templates.promsDueEmail", "templates.promsReminderSms", "templates.promsReminderEmail"} {
 		if d, ok := Lookup(k); !ok || d.Level != Hospital {
 			t.Errorf("%s should be a setting a hospital can override", k)
 		}
@@ -260,6 +262,58 @@ func TestFileSharedMessage(t *testing.T) {
 	i := slices.IndexFunc(Defs, func(d Def) bool { return d.Key == "templates.cancelledEmail" })
 	if i < 0 || i+1 >= len(Defs) || Defs[i+1].Key != "fileMessages.sharedSms" {
 		t.Error("the file message's settings should follow the status messages'")
+	}
+}
+
+// The PROMs follow-up messages (S58 question 3, PRM-03): a "follow-up due" and a "follow-up
+// reminder", each by text and by email, editable per hospital. They always go (the patient opts
+// out instead, PRM-04), so they have no switch. Each must hold {{link}}, the sign-in page, and
+// none of them can name the procedure or the instrument: there's no placeholder for either, and
+// the defaults say how to stop (question 4).
+func TestPromsFollowupMessages(t *testing.T) {
+	file, _ := Lookup("templates.fileSharedEmail")
+	vars := map[string]string{"firstName": "Sam", "hospital": "Hospital A1", "link": "https://app.example/signin"}
+	for _, key := range []string{"templates.promsDueSms", "templates.promsDueEmail", "templates.promsReminderSms", "templates.promsReminderEmail"} {
+		d, ok := Lookup(key)
+		if !ok || d.Kind != Template || d.LinkOptional || d.Level != Hospital || d.OptIn {
+			t.Errorf("%s = %+v, want a hospital template needing {{link}}", key, d)
+		}
+		if d.Group == file.Group || d.Group == "" {
+			t.Errorf("%s group = %q, want its own", key, d.Group)
+		}
+		got, err := Fill(Platform(), key, vars)
+		if err != nil || !strings.Contains(got, "Hello Sam") || !strings.Contains(got, "Hospital A1") ||
+			!strings.Contains(got, "https://app.example/signin") {
+			t.Errorf("%s filled = %q, %v", key, got, err)
+		}
+		// Every message says how to stop them (question 4).
+		if !strings.Contains(strings.ToLower(got), "stop") {
+			t.Errorf("%s filled = %q, want it to say how to stop these questionnaires", key, got)
+		}
+		// It never names the procedure or the instrument.
+		for _, bad := range []string{"hip", "knee", "EQ-5D", "Oxford"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("%s names %q", key, bad)
+			}
+		}
+		if _, msg := Validate(key, raw(`"{{hospital}}: your {{procedure}} questions: {{link}}"`)); msg == "" {
+			t.Errorf("%s took a placeholder for the procedure", key)
+		}
+		if _, msg := Validate(key, raw(`"{{hospital}} would like to know how you are."`)); !strings.HasSuffix(msg,
+			"the message must include {{link}}, so the patient can sign in to answer the questions.") {
+			t.Errorf("%s without {{link}}: %q", key, msg)
+		}
+	}
+	// The reminder's wording is a reminder's, and it differs from the first message.
+	due, _ := Fill(Platform(), "templates.promsDueSms", vars)
+	again, _ := Fill(Platform(), "templates.promsReminderSms", vars)
+	if due == again || !strings.Contains(strings.ToLower(again), "reminder") {
+		t.Errorf("the reminder text %q should differ from the first %q and read as a reminder", again, due)
+	}
+	// After the file message, so the Settings page keeps the patient messages together.
+	i := slices.IndexFunc(Defs, func(d Def) bool { return d.Key == "templates.fileSharedEmail" })
+	if i < 0 || i+1 >= len(Defs) || Defs[i+1].Key != "templates.promsDueSms" {
+		t.Error("the PROMs follow-up templates should follow the file message's")
 	}
 }
 

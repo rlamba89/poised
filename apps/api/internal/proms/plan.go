@@ -38,7 +38,7 @@ type Line struct {
 // Key names the line's questionnaire: the instrument's id, or "checkin:<id>".
 func (l Line) Key() string {
 	if l.CheckIn != nil {
-		return "checkin:" + l.CheckIn.String()
+		return CheckInPrefix + l.CheckIn.String()
 	}
 	return l.Instrument
 }

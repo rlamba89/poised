@@ -29,6 +29,28 @@ func (q *Queries) AddAutoArchiveJob(ctx context.Context, arg AddAutoArchiveJobPa
 	return err
 }
 
+const addPromsFollowupJob = `-- name: AddPromsFollowupJob :exec
+
+INSERT INTO jobs (kind, episode_id, run_at) VALUES ('proms_followup', $1, $2)
+ON CONFLICT (episode_id) WHERE kind = 'proms_followup' AND done_at IS NULL
+DO UPDATE SET run_at = least(jobs.run_at, EXCLUDED.run_at), attempts = 0, last_error = ''
+`
+
+type AddPromsFollowupJobParams struct {
+	EpisodeID uuid.NullUUID `json:"episodeId"`
+	RunAt     time.Time     `json:"runAt"`
+}
+
+// The PROMs follow-up job (S58, PRM-03): one per episode, made when it's discharged. It opens each
+// follow-up form on its due day with its message, reminds once 7 days later and marks the window's
+// end Missed (internal/proms.Decide decides; the job does what it says).
+// The episode's follow-up job, made or brought forward at discharge (a new discharge date can
+// make the first one earlier).
+func (q *Queries) AddPromsFollowupJob(ctx context.Context, arg AddPromsFollowupJobParams) error {
+	_, err := q.db.Exec(ctx, addPromsFollowupJob, arg.EpisodeID, arg.RunAt)
+	return err
+}
+
 const autoArchiveEpisode = `-- name: AutoArchiveEpisode :execrows
 UPDATE episodes SET archived_from = status, status = 'archived', revision = revision + 1
 WHERE id = $1 AND status = $2 AND last_activity_at = $3
@@ -144,6 +166,16 @@ func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) error {
 	return err
 }
 
+const finishPromsFollowupJob = `-- name: FinishPromsFollowupJob :exec
+UPDATE jobs SET done_at = now() WHERE episode_id = $1 AND kind = 'proms_followup' AND done_at IS NULL
+`
+
+// Nothing is left to follow up (the discharge was undone, or every form is finished).
+func (q *Queries) FinishPromsFollowupJob(ctx context.Context, episodeID uuid.NullUUID) error {
+	_, err := q.db.Exec(ctx, finishPromsFollowupJob, episodeID)
+	return err
+}
+
 const getArchivePolicy = `-- name: GetArchivePolicy :one
 SELECT h.timezone, h.settings AS hospital_settings, o.settings AS org_settings,
        (o.status = 'active' AND h.status = 'active')::boolean AS open
@@ -222,6 +254,46 @@ func (q *Queries) GetFollowup(ctx context.Context, id uuid.UUID) (GetFollowupRow
 	return i, err
 }
 
+const getPromsFollowup = `-- name: GetPromsFollowup :one
+SELECT e.id, e.org_id, e.hospital_id, e.proms_opted_out_at,
+       (o.status = 'active' AND h.status = 'active')::boolean AS open,
+       h.timezone, h.settings AS hospital_settings, o.settings AS org_settings
+FROM episodes e
+JOIN hospitals h ON h.id = e.hospital_id
+JOIN orgs o ON o.id = e.org_id
+WHERE e.id = $1 AND e.status NOT IN ('cancelled', 'archived')
+`
+
+type GetPromsFollowupRow struct {
+	ID               uuid.UUID          `json:"id"`
+	OrgID            uuid.UUID          `json:"orgId"`
+	HospitalID       uuid.UUID          `json:"hospitalId"`
+	PromsOptedOutAt  pgtype.Timestamptz `json:"promsOptedOutAt"`
+	Open             bool               `json:"open"`
+	Timezone         *string            `json:"timezone"`
+	HospitalSettings json.RawMessage    `json:"hospitalSettings"`
+	OrgSettings      json.RawMessage    `json:"orgSettings"`
+}
+
+// What the PROMs follow-up decides on: whether the patient has opted out (PRM-04), the hospital's
+// zone and settings (the instrument must still be allowed there, PRM-08) and whether both the
+// trust and the hospital are active. No row: cancelled or archived, so the follow-ups have ended.
+func (q *Queries) GetPromsFollowup(ctx context.Context, id uuid.UUID) (GetPromsFollowupRow, error) {
+	row := q.db.QueryRow(ctx, getPromsFollowup, id)
+	var i GetPromsFollowupRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.HospitalID,
+		&i.PromsOptedOutAt,
+		&i.Open,
+		&i.Timezone,
+		&i.HospitalSettings,
+		&i.OrgSettings,
+	)
+	return i, err
+}
+
 const getQAJobsClock = `-- name: GetQAJobsClock :one
 SELECT offset_minutes, last_tick_at, last_tick_as_of FROM qa_jobs_clock
 `
@@ -275,7 +347,9 @@ func (q *Queries) HospitalsWithoutAutoArchive(ctx context.Context) ([]HospitalsW
 }
 
 const listArchiveCandidates = `-- name: ListArchiveCandidates :many
-SELECT e.id, e.status, e.discharged_at, e.last_activity_at, u.created_at AS unarchived_at
+SELECT e.id, e.status, e.discharged_at, e.last_activity_at, u.created_at AS unarchived_at,
+       EXISTS (SELECT 1 FROM episode_forms f WHERE f.episode_id = e.id AND f.kind = 'proms'
+               AND f.proms_at = 'after_discharge' AND f.status = 'open')::boolean AS proms_open
 FROM episodes e
 LEFT JOIN episode_status_events u ON u.episode_id = e.id AND u.move = 'unarchive'
     AND NOT EXISTS (SELECT 1 FROM episode_status_events v WHERE v.episode_id = e.id AND v.move = 'unarchive' AND v.seq > u.seq)
@@ -289,10 +363,12 @@ type ListArchiveCandidatesRow struct {
 	DischargedAt   pgtype.Date        `json:"dischargedAt"`
 	LastActivityAt time.Time          `json:"lastActivityAt"`
 	UnarchivedAt   pgtype.Timestamptz `json:"unarchivedAt"`
+	PromsOpen      bool               `json:"promsOpen"`
 }
 
 // The hospital's episodes either rule could archive (episode.ArchiveDue decides): discharged,
-// before admission, or cancelled. unarchived_at: the latest un-archive, if any.
+// before admission, or cancelled. unarchived_at: the latest un-archive, if any. proms_open: one of
+// its PROMs follow-ups is still open, so auto-archive waits for it (S58 question 1).
 func (q *Queries) ListArchiveCandidates(ctx context.Context, hospitalID uuid.UUID) ([]ListArchiveCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listArchiveCandidates, hospitalID)
 	if err != nil {
@@ -308,6 +384,62 @@ func (q *Queries) ListArchiveCandidates(ctx context.Context, hospitalID uuid.UUI
 			&i.DischargedAt,
 			&i.LastActivityAt,
 			&i.UnarchivedAt,
+			&i.PromsOpen,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFollowupForms = `-- name: ListFollowupForms :many
+SELECT f.id, f.proms::text AS proms, f.proms_days, f.status, f.due_at, f.closes_at, f.opened_at, f.reminded_at, f.told_at,
+       q.name
+FROM episode_forms f
+JOIN questionnaire_versions v ON v.id = f.version_id
+JOIN questionnaires q ON q.id = v.questionnaire_id
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'after_discharge'
+ORDER BY f.due_at, f.proms, f.id
+`
+
+type ListFollowupFormsRow struct {
+	ID         uuid.UUID          `json:"id"`
+	Proms      string             `json:"proms"`
+	PromsDays  *int32             `json:"promsDays"`
+	Status     string             `json:"status"`
+	DueAt      pgtype.Timestamptz `json:"dueAt"`
+	ClosesAt   pgtype.Timestamptz `json:"closesAt"`
+	OpenedAt   pgtype.Timestamptz `json:"openedAt"`
+	RemindedAt pgtype.Timestamptz `json:"remindedAt"`
+	ToldAt     pgtype.Timestamptz `json:"toldAt"`
+	Name       string             `json:"name"`
+}
+
+// The episode's follow-ups as the schedule reads them, earliest first.
+func (q *Queries) ListFollowupForms(ctx context.Context, episodeID uuid.UUID) ([]ListFollowupFormsRow, error) {
+	rows, err := q.db.Query(ctx, listFollowupForms, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFollowupFormsRow{}
+	for rows.Next() {
+		var i ListFollowupFormsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Proms,
+			&i.PromsDays,
+			&i.Status,
+			&i.DueAt,
+			&i.ClosesAt,
+			&i.OpenedAt,
+			&i.RemindedAt,
+			&i.ToldAt,
+			&i.Name,
 		); err != nil {
 			return nil, err
 		}
@@ -350,6 +482,25 @@ func (q *Queries) MarkNotResponding(ctx context.Context, arg MarkNotRespondingPa
 	return result.RowsAffected(), nil
 }
 
+const missFollowupForm = `-- name: MissFollowupForm :execrows
+UPDATE episode_forms SET status = 'missed', closed_reason = $1
+WHERE id = $2 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+`
+
+type MissFollowupFormParams struct {
+	Reason *string   `json:"reason"`
+	ID     uuid.UUID `json:"id"`
+}
+
+// The window closed with no answer (PRM-03). No row: it was answered or ended meanwhile.
+func (q *Queries) MissFollowupForm(ctx context.Context, arg MissFollowupFormParams) (int64, error) {
+	result, err := q.db.Exec(ctx, missFollowupForm, arg.Reason, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const noteQAJobsTick = `-- name: NoteQAJobsTick :exec
 UPDATE qa_jobs_clock SET last_tick_at = $1::timestamptz, last_tick_as_of = $2::timestamptz
 `
@@ -362,6 +513,49 @@ type NoteQAJobsTickParams struct {
 func (q *Queries) NoteQAJobsTick(ctx context.Context, arg NoteQAJobsTickParams) error {
 	_, err := q.db.Exec(ctx, noteQAJobsTick, arg.At, arg.AsOf)
 	return err
+}
+
+const openFollowupForm = `-- name: OpenFollowupForm :execrows
+UPDATE episode_forms SET opened_at = $1::timestamptz,
+       reminded_at = CASE WHEN $2::boolean THEN $1::timestamptz ELSE NULL END
+WHERE id = $3 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open' AND opened_at IS NULL
+`
+
+type OpenFollowupFormParams struct {
+	Now      time.Time `json:"now"`
+	Reminded bool      `json:"reminded"`
+	ID       uuid.UUID `json:"id"`
+}
+
+// Takes the form's open step before its message is sent, so it goes at most once even if two
+// runners decide together. reminded: the reminder day had passed too, so it's dealt with now and
+// the patient gets one message, not two. No row: another runner took it, or it isn't open.
+func (q *Queries) OpenFollowupForm(ctx context.Context, arg OpenFollowupFormParams) (int64, error) {
+	result, err := q.db.Exec(ctx, openFollowupForm, arg.Now, arg.Reminded, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const remindFollowupForm = `-- name: RemindFollowupForm :execrows
+UPDATE episode_forms SET reminded_at = $1::timestamptz
+WHERE id = $2 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+  AND opened_at IS NOT NULL AND reminded_at IS NULL
+`
+
+type RemindFollowupFormParams struct {
+	Now time.Time `json:"now"`
+	ID  uuid.UUID `json:"id"`
+}
+
+// The same for the one reminder. No row: already sent, or the form isn't open any more.
+func (q *Queries) RemindFollowupForm(ctx context.Context, arg RemindFollowupFormParams) (int64, error) {
+	result, err := q.db.Exec(ctx, remindFollowupForm, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const rescheduleJob = `-- name: RescheduleJob :exec
@@ -411,5 +605,21 @@ type StartFollowupParams struct {
 // it. Later invites (Resend) change nothing.
 func (q *Queries) StartFollowup(ctx context.Context, arg StartFollowupParams) error {
 	_, err := q.db.Exec(ctx, startFollowup, arg.Now, arg.EpisodeID)
+	return err
+}
+
+const tellFollowupForm = `-- name: TellFollowupForm :exec
+UPDATE episode_forms SET told_at = $1::timestamptz
+WHERE id = $2 AND kind = 'proms' AND proms_at = 'after_discharge' AND told_at IS NULL
+`
+
+type TellFollowupFormParams struct {
+	Now time.Time `json:"now"`
+	ID  uuid.UUID `json:"id"`
+}
+
+// A message reached the patient. Without this the episode shows "Not told" (S58 question 5).
+func (q *Queries) TellFollowupForm(ctx context.Context, arg TellFollowupFormParams) error {
+	_, err := q.db.Exec(ctx, tellFollowupForm, arg.Now, arg.ID)
 	return err
 }

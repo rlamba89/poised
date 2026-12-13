@@ -100,8 +100,14 @@ WHERE id = sqlc.arg(id) AND used_at IS NULL AND locked_at IS NULL AND revoked_at
 -- trust, newest first, with the hospital's name. Suspended trusts and hospitals are left out
 -- (ORG-03). org, hospital and patient ids are for the audit log, never sent.
 SELECT e.id, e.created_at, e.status, e.archived_from, coalesce(pr.name, '')::text AS procedure, f.submitted_at AS patient_submitted_at, e.org_id, e.hospital_id, e.patient_id,
-       p.first_name, p.last_name, h.name AS hospital_name, q.name AS questionnaire_name,
-       EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started)::boolean AS started
+       p.first_name, p.last_name, h.name AS hospital_name, h.timezone, q.name AS questionnaire_name,
+       EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started)::boolean AS started,
+       -- S58 (PRM-04): whether the episode has a PROMs follow-up still waiting, so the card can
+       -- offer "Stop these follow-up questionnaires" (test report 1, "found while exploring" 3:
+       -- never when they're all over), and whether they're already stopped.
+       EXISTS (SELECT 1 FROM episode_forms pf WHERE pf.episode_id = e.id AND pf.kind = 'proms'
+               AND pf.proms_at = 'after_discharge' AND pf.status = 'open')::boolean AS has_follow_ups,
+       e.proms_opted_out_at
 FROM patients p
 JOIN episodes e ON e.patient_id = p.id
 JOIN hospitals h ON h.id = e.hospital_id
@@ -181,10 +187,20 @@ UPDATE login_links SET revoked_at = now()
 WHERE kind = 'invite' AND revoked_at IS NULL AND patient_id = ANY(sqlc.arg(patient_ids)::uuid[]);
 
 -- name: FinishRecordsFollowups :exec
--- Their reminders stop too: each would send a new link.
+-- Their reminders stop too: each would send a new link. S58: and their PROMs follow-up jobs, whose
+-- forms CloseRecordsFollowupForms has just closed (question 6).
 UPDATE jobs SET done_at = now()
-WHERE kind = 'followup' AND done_at IS NULL
+WHERE kind IN ('followup', 'proms_followup') AND done_at IS NULL
   AND episode_id IN (SELECT e.id FROM episodes e WHERE e.patient_id = ANY(sqlc.arg(patient_ids)::uuid[]));
+
+-- name: CloseRecordsFollowupForms :many
+-- The account closed, so there's nobody to ask: every open PROMs follow-up of the records'
+-- episodes ends without an answer (S58 question 6). Returns each episode, for its General notes.
+UPDATE episode_forms f SET status = 'closed', closed_reason = sqlc.arg(reason)
+FROM episodes e
+WHERE e.id = f.episode_id AND e.patient_id = ANY(sqlc.arg(patient_ids)::uuid[])
+  AND f.kind = 'proms' AND f.proms_at = 'after_discharge' AND f.status = 'open'
+RETURNING f.episode_id;
 
 -- name: RevokeAccountSigninLinks :exec
 -- Unused sign-in links to the account's mobile or email stop working, unless another account

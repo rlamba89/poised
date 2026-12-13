@@ -113,6 +113,16 @@ type homeEpisode struct {
 	Procedure         string
 	State             string
 	Sent              bool
+	// S57, S58: the episode's PROMs on the card, and whether it has follow-ups the patient can stop.
+	Proms []struct {
+		ID       uuid.UUID
+		Name     string
+		State    string
+		Days     *int32
+		ClosesAt *time.Time
+	}
+	PromsFollowUps bool
+	PromsStopped   bool
 }
 
 type home struct {
@@ -490,7 +500,7 @@ func TestSignin(t *testing.T) {
 	w := newPeople(t)
 	p := newPerson("1984-09-21")
 	ep := w.recordIn(t, p, w.a, w.hq, w.cara)
-	w.anon.AsPatient(t, ep.Link, p.dob) // their first visit made their account
+	w.anon.AsPatient(t, ep.Link, p.dob)                 // their first visit made their account
 	fresh := func() { w.anon.Clock.Add(2 * time.Hour) } // past every rate limit's window
 
 	t.Run("happy path: a link by email, Continue, the date of birth, then the home", func(t *testing.T) {

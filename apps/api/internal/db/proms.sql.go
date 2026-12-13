@@ -14,6 +14,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addFollowupForm = `-- name: AddFollowupForm :execrows
+INSERT INTO episode_forms (episode_id, version_id, kind, proms, proms_at, proms_days, due_at, closes_at, status, closed_reason)
+VALUES ($1, $2, 'proms', $3, 'after_discharge', $4,
+        $5, $6, $7, $8)
+ON CONFLICT (episode_id, proms, proms_at, coalesce(proms_days, 0)) WHERE kind = 'proms'
+DO UPDATE SET version_id = EXCLUDED.version_id, due_at = EXCLUDED.due_at, closes_at = EXCLUDED.closes_at,
+              status = EXCLUDED.status, closed_reason = EXCLUDED.closed_reason
+WHERE episode_forms.opened_at IS NULL AND episode_forms.status <> 'submitted'
+`
+
+type AddFollowupFormParams struct {
+	EpisodeID uuid.UUID          `json:"episodeId"`
+	VersionID uuid.UUID          `json:"versionId"`
+	Proms     *string            `json:"proms"`
+	Days      *int32             `json:"days"`
+	DueAt     pgtype.Timestamptz `json:"dueAt"`
+	ClosesAt  pgtype.Timestamptz `json:"closesAt"`
+	Status    string             `json:"status"`
+	Reason    *string            `json:"reason"`
+}
+
+// One follow-up form, made at discharge. Discharging again with another date moves one the patient
+// has never been asked for (question 2: "a changed discharge date moves them"), whatever its
+// status: a follow-up means "N days after **this** discharge", so a row made by a discharge that
+// has been undone and redated belongs to the new date, and gets the new discharge's status and
+// reason as well (verification 5, finding 1). One already open for the patient, or finished, keeps
+// its dates, and no row is counted, so the General notes say only what was really scheduled
+// (verification 1, finding 2). status is 'open', or 'opted_out' with its reason while the
+// episode's follow-ups are stopped (PRM-04): nothing may be asked for, and a resume brings them
+// back.
+func (q *Queries) AddFollowupForm(ctx context.Context, arg AddFollowupFormParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addFollowupForm,
+		arg.EpisodeID,
+		arg.VersionID,
+		arg.Proms,
+		arg.Days,
+		arg.DueAt,
+		arg.ClosesAt,
+		arg.Status,
+		arg.Reason,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addPromsForm = `-- name: AddPromsForm :exec
 INSERT INTO episode_forms (episode_id, version_id, kind, proms, proms_at, proms_days)
 VALUES ($1, $2, 'proms', $3, $4, $5)
@@ -58,40 +105,155 @@ func (q *Queries) ClearUntouchedPromsPrefill(ctx context.Context, arg ClearUntou
 	return err
 }
 
-const deleteUnstartedPromsForms = `-- name: DeleteUnstartedPromsForms :exec
+const closeFollowupForm = `-- name: CloseFollowupForm :execrows
+UPDATE episode_forms SET status = 'closed', closed_reason = $1
+WHERE id = $2 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+`
+
+type CloseFollowupFormParams struct {
+	Reason *string   `json:"reason"`
+	ID     uuid.UUID `json:"id"`
+}
+
+// One follow-up ends without an answer: its window closed while the hospital couldn't ask for it
+// (PRM-08). No row: it was answered or ended meanwhile.
+func (q *Queries) CloseFollowupForm(ctx context.Context, arg CloseFollowupFormParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeFollowupForm, arg.Reason, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const closeOpenFollowups = `-- name: CloseOpenFollowups :execrows
+UPDATE episode_forms SET status = $1, closed_reason = $2
+WHERE episode_id = $3 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+`
+
+type CloseOpenFollowupsParams struct {
+	Status    string    `json:"status"`
+	Reason    *string   `json:"reason"`
+	EpisodeID uuid.UUID `json:"episodeId"`
+}
+
+// Every open follow-up of the episode ends without an answer: opted out (question 4), or closed
+// because the episode was cancelled or archived, or the account closed (question 6).
+func (q *Queries) CloseOpenFollowups(ctx context.Context, arg CloseOpenFollowupsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeOpenFollowups, arg.Status, arg.Reason, arg.EpisodeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countOpenFollowups = `-- name: CountOpenFollowups :one
+SELECT count(*)::int FROM episode_forms
+WHERE episode_id = $1 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+`
+
+// How many of the episode's follow-ups are still open (not due yet, or waiting for an answer):
+// whether it keeps its "PROMs follow-up" job and mark.
+func (q *Queries) CountOpenFollowups(ctx context.Context, episodeID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countOpenFollowups, episodeID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const deleteUnstartedBaselineForms = `-- name: DeleteUnstartedBaselineForms :exec
 DELETE FROM episode_forms f
-WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.status = 'open'
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'baseline' AND f.status = 'open'
   AND NOT EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started)
 `
 
-// A change of procedure (S57 answers 2): the PROMs forms nobody has started go (their pre-filled
-// answers with them); a started or sent one stays.
-func (q *Queries) DeleteUnstartedPromsForms(ctx context.Context, episodeID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteUnstartedPromsForms, episodeID)
+// A change of procedure (S57 answers 2): the baseline PROMs forms nobody has started go (their
+// pre-filled answers with them); a started or sent one stays.
+// Only the baselines: the follow-ups after discharge are a schedule of their own, remade from the
+// new plan by DeleteUnstartedFollowupForms and makeFollowups (verification 3, finding 1), so
+// sweeping them up here left a discharged episode with none at all.
+func (q *Queries) DeleteUnstartedBaselineForms(ctx context.Context, episodeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUnstartedBaselineForms, episodeID)
 	return err
 }
 
+const deleteUnstartedFollowupForms = `-- name: DeleteUnstartedFollowupForms :execrows
+DELETE FROM episode_forms f
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'after_discharge'
+  AND f.status <> 'submitted' AND (f.status = 'open' OR f.opened_at IS NULL)
+  AND NOT (f.opened_at IS NOT NULL
+    AND (f.proms || ':' || coalesce(f.proms_days, 0)) = ANY (coalesce($2::text[], '{}'::text[])))
+  AND NOT EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started)
+`
+
+type DeleteUnstartedFollowupFormsParams struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	Keep      []string  `json:"keep"`
+}
+
+// Undoing the discharge (question 2), and the first half of a change of procedure (answer 9): the
+// follow-up forms nobody has started go; a started or finished one stays, with its answers.
+//
+// "Nobody has started" is still open, **or** never asked for at all, whatever its status
+// (verification 5, finding 1): a follow-up means "N days after **this** discharge", so one left
+// Opted out by a stop, or Closed or Missed before the patient could be asked, was dated from the
+// discharge being undone and must go with it. Taking only `open` rows left those behind for a
+// resume months later to revive, and nothing could ever re-date them. One the patient has been
+// asked for and that has finished keeps its row, because it records that they were asked.
+//
+// keep names the lines the caller is about to write, as '<proms>:<days>' (verification 6, finding
+// 1): one of those the patient has **already been asked for** stays as it is, because the new
+// plan asks the very same instrument at the very same time point, and AddFollowupForm's own guard
+// then leaves it alone. Without it a change of procedure threw away opened_at and told_at and
+// asked the patient a second time for the same questionnaire. The undo passes none: every
+// unstarted form goes with the discharge that dated it.
+func (q *Queries) DeleteUnstartedFollowupForms(ctx context.Context, arg DeleteUnstartedFollowupFormsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnstartedFollowupForms, arg.EpisodeID, arg.Keep)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const episodePromsPlan = `-- name: EpisodePromsPlan :one
-SELECT e.proms_plan, e.proms_with_hq, h.name AS hospital_name
-FROM episodes e JOIN hospitals h ON h.id = e.hospital_id WHERE e.id = $1
+SELECT e.proms_plan, e.proms_with_hq, h.name AS hospital_name, h.timezone,
+       e.proms_opted_out_at, e.proms_opted_out_by, e.proms_opted_out_reason, u.name AS proms_opted_out_by_name
+FROM episodes e JOIN hospitals h ON h.id = e.hospital_id
+LEFT JOIN users u ON u.id = e.proms_opted_out_by
+WHERE e.id = $1
 `
 
 type EpisodePromsPlanRow struct {
-	PromsPlan    json.RawMessage `json:"promsPlan"`
-	PromsWithHq  bool            `json:"promsWithHq"`
-	HospitalName string          `json:"hospitalName"`
+	PromsPlan           json.RawMessage    `json:"promsPlan"`
+	PromsWithHq         bool               `json:"promsWithHq"`
+	HospitalName        string             `json:"hospitalName"`
+	Timezone            *string            `json:"timezone"`
+	PromsOptedOutAt     pgtype.Timestamptz `json:"promsOptedOutAt"`
+	PromsOptedOutBy     uuid.NullUUID      `json:"promsOptedOutBy"`
+	PromsOptedOutReason string             `json:"promsOptedOutReason"`
+	PromsOptedOutByName *string            `json:"promsOptedOutByName"`
 }
 
 // The episode's copy of its plan, for its PROMs panel, with its hospital's name ("not at …").
+// S58: with the episode's opt-out (PRM-04) and who stopped it.
 func (q *Queries) EpisodePromsPlan(ctx context.Context, id uuid.UUID) (EpisodePromsPlanRow, error) {
 	row := q.db.QueryRow(ctx, episodePromsPlan, id)
 	var i EpisodePromsPlanRow
-	err := row.Scan(&i.PromsPlan, &i.PromsWithHq, &i.HospitalName)
+	err := row.Scan(
+		&i.PromsPlan,
+		&i.PromsWithHq,
+		&i.HospitalName,
+		&i.Timezone,
+		&i.PromsOptedOutAt,
+		&i.PromsOptedOutBy,
+		&i.PromsOptedOutReason,
+		&i.PromsOptedOutByName,
+	)
 	return i, err
 }
 
 const listEpisodePromsForms = `-- name: ListEpisodePromsForms :many
 SELECT f.id, f.proms::text AS proms, f.proms_at::text AS proms_at, f.proms_days, f.status, f.submitted_at, f.created_at,
+       f.due_at, f.closes_at, f.opened_at, f.reminded_at, f.told_at, f.closed_reason, -- S58's follow-ups
        q.name, c.id AS chapter_id, c.name AS chapter_name, c.content,
        a.data AS answers, coalesce(a.revision, 0)::int AS revision, a.prefill, a.prefill_choice, a.prefill_choice_at,
        coalesce(a.started, false)::boolean AS started, eu.name AS entered_by_name, su.name AS submitted_by_name,
@@ -116,6 +278,12 @@ type ListEpisodePromsFormsRow struct {
 	Status          string             `json:"status"`
 	SubmittedAt     pgtype.Timestamptz `json:"submittedAt"`
 	CreatedAt       time.Time          `json:"createdAt"`
+	DueAt           pgtype.Timestamptz `json:"dueAt"`
+	ClosesAt        pgtype.Timestamptz `json:"closesAt"`
+	OpenedAt        pgtype.Timestamptz `json:"openedAt"`
+	RemindedAt      pgtype.Timestamptz `json:"remindedAt"`
+	ToldAt          pgtype.Timestamptz `json:"toldAt"`
+	ClosedReason    *string            `json:"closedReason"`
 	Name            string             `json:"name"`
 	ChapterID       uuid.UUID          `json:"chapterId"`
 	ChapterName     string             `json:"chapterName"`
@@ -135,7 +303,9 @@ type ListEpisodePromsFormsRow struct {
 // The episode's PROMs forms, oldest first, each with its instrument's one Question Set, the
 // patient's answers so far (with what was pre-filled), who sent it and its latest result: for the
 // HQ's form (asked with it), the patient's home and the episode's PROMs panel. A licensed
-// instrument has one Question Set; a check-in (S58) would give a row per set.
+// instrument has one Question Set; a check-in (S58) gives a row per set. S58 adds a follow-up's
+// dates and what has been sent (due_at, closes_at, opened_at, reminded_at, told_at), so the panel
+// and the home can say which time point it is and where it has got to.
 func (q *Queries) ListEpisodePromsForms(ctx context.Context, episodeID uuid.UUID) ([]ListEpisodePromsFormsRow, error) {
 	rows, err := q.db.Query(ctx, listEpisodePromsForms, episodeID)
 	if err != nil {
@@ -153,6 +323,12 @@ func (q *Queries) ListEpisodePromsForms(ctx context.Context, episodeID uuid.UUID
 			&i.Status,
 			&i.SubmittedAt,
 			&i.CreatedAt,
+			&i.DueAt,
+			&i.ClosesAt,
+			&i.OpenedAt,
+			&i.RemindedAt,
+			&i.ToldAt,
+			&i.ClosedReason,
 			&i.Name,
 			&i.ChapterID,
 			&i.ChapterName,
@@ -210,6 +386,34 @@ func (q *Queries) MatchingPromsVersion(ctx context.Context, arg MatchingPromsVer
 	var version_id uuid.UUID
 	err := row.Scan(&version_id)
 	return version_id, err
+}
+
+const optOutEpisodeProms = `-- name: OptOutEpisodeProms :execrows
+UPDATE episodes SET proms_opted_out_at = $1::timestamptz, proms_opted_out_by = $2,
+       proms_opted_out_reason = $3
+WHERE id = $4 AND proms_opted_out_at IS NULL
+`
+
+type OptOutEpisodePromsParams struct {
+	Now    time.Time     `json:"now"`
+	UserID uuid.NullUUID `json:"userId"`
+	Reason string        `json:"reason"`
+	ID     uuid.UUID     `json:"id"`
+}
+
+// The patient stops this episode's follow-ups (by NULL), or staff do for them with a reason.
+// No row: they were already stopped.
+func (q *Queries) OptOutEpisodeProms(ctx context.Context, arg OptOutEpisodePromsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, optOutEpisodeProms,
+		arg.Now,
+		arg.UserID,
+		arg.Reason,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const procedurePromsPlan = `-- name: ProcedurePromsPlan :one
@@ -300,6 +504,40 @@ func (q *Queries) PublishPromsVersion(ctx context.Context, arg PublishPromsVersi
 	return version_id, err
 }
 
+const publishedCheckInVersion = `-- name: PublishedCheckInVersion :one
+
+SELECT v.id AS version_id, q.name
+FROM questionnaires q
+JOIN questionnaire_versions v ON v.questionnaire_id = q.id AND v.status = 'published'
+WHERE q.id = $1 AND q.org_id = $2::uuid AND q.checkin
+  AND (q.hospital_id IS NULL OR q.hospital_id = $3::uuid)
+ORDER BY v.version_no DESC
+LIMIT 1
+`
+
+type PublishedCheckInVersionParams struct {
+	ID         uuid.UUID `json:"id"`
+	OrgID      uuid.UUID `json:"orgId"`
+	HospitalID uuid.UUID `json:"hospitalId"`
+}
+
+type PublishedCheckInVersionRow struct {
+	VersionID uuid.UUID `json:"versionId"`
+	Name      string    `json:"name"`
+}
+
+// PROMs follow-ups after discharge (session S58; PRM-03, PRM-04). The forms are made when the
+// episode is discharged (question 2), with their due and closing dates from internal/proms.Dates;
+// internal/jobs opens each one on its due day, reminds once and marks the window's end Missed.
+// The trust's check-in's newest published version, for a plan line that asks one after discharge.
+// No row: it has none published, so that line can't be asked.
+func (q *Queries) PublishedCheckInVersion(ctx context.Context, arg PublishedCheckInVersionParams) (PublishedCheckInVersionRow, error) {
+	row := q.db.QueryRow(ctx, publishedCheckInVersion, arg.ID, arg.OrgID, arg.HospitalID)
+	var i PublishedCheckInVersionRow
+	err := row.Scan(&i.VersionID, &i.Name)
+	return i, err
+}
+
 const refillPromsAnswers = `-- name: RefillPromsAnswers :exec
 UPDATE episode_answers a SET data = $1, prefill = $2, updated_at = now()
 FROM episode_forms f
@@ -328,6 +566,41 @@ func (q *Queries) RefillPromsAnswers(ctx context.Context, arg RefillPromsAnswers
 	return err
 }
 
+const reopenFollowups = `-- name: ReopenFollowups :execrows
+UPDATE episode_forms SET status = 'open', closed_reason = NULL
+WHERE episode_id = $1 AND kind = 'proms' AND proms_at = 'after_discharge'
+  AND status = 'opted_out' AND closes_at > $2::timestamptz
+`
+
+type ReopenFollowupsParams struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	Now       time.Time `json:"now"`
+}
+
+// Staff turn the follow-ups back on at the patient's request (question 4): the ones opted out
+// whose window hasn't closed are open again, keeping what was already sent, so no message repeats.
+func (q *Queries) ReopenFollowups(ctx context.Context, arg ReopenFollowupsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reopenFollowups, arg.EpisodeID, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const resumeEpisodeProms = `-- name: ResumeEpisodeProms :execrows
+UPDATE episodes SET proms_opted_out_at = NULL, proms_opted_out_by = NULL, proms_opted_out_reason = ''
+WHERE id = $1 AND proms_opted_out_at IS NOT NULL
+`
+
+// Staff turn them back on. No row: they weren't stopped.
+func (q *Queries) ResumeEpisodeProms(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, resumeEpisodeProms, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setEpisodePromsPlan = `-- name: SetEpisodePromsPlan :exec
 UPDATE episodes SET proms_plan = $1, proms_with_hq = $2 WHERE id = $3
 `
@@ -348,6 +621,7 @@ func (q *Queries) SetEpisodePromsPlan(ctx context.Context, arg SetEpisodePromsPl
 const submitPromsForm = `-- name: SubmitPromsForm :execrows
 UPDATE episode_forms SET status = 'submitted', submitted_at = now(), submitted_by = $1
 WHERE id = $2 AND kind = 'proms' AND status = 'open'
+  AND (closes_at IS NULL OR closes_at > now())
 `
 
 type SubmitPromsFormParams struct {
@@ -356,7 +630,9 @@ type SubmitPromsFormParams struct {
 }
 
 // Sends a PROMs form, freezing the patient's answers (SavePatientAnswers saves only while it's
-// open). submitted_by: staff on the patient's behalf, NULL for the patient. No row: already sent.
+// open). submitted_by: staff on the patient's behalf, NULL for the patient. No row: already sent,
+// or a follow-up whose window has closed (verification 2, finding 2: the job may not have marked
+// it Missed yet, and a late answer isn't a 6-month score). A baseline has no window.
 func (q *Queries) SubmitPromsForm(ctx context.Context, arg SubmitPromsFormParams) (int64, error) {
 	result, err := q.db.Exec(ctx, submitPromsForm, arg.SubmittedBy, arg.FormID)
 	if err != nil {

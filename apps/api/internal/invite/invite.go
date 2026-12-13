@@ -260,19 +260,37 @@ func (s Sender) SendStatus(ctx context.Context, episodeID uuid.UUID, stem, statu
 // Email, whose {{link}} is the sign-in page. on and the error are as SendStatus's.
 func (s Sender) SendFileShared(ctx context.Context, episodeID uuid.UUID) (res Result, on bool, err error) {
 	return s.sendNotice(ctx, episodeID, notice{
-		switches: "fileMessages.shared", templates: "templates.fileShared", kind: "file",
+		switches: "fileMessages.shared", anyContact: true, templates: "templates.fileShared", kind: "file",
 		subject: func(hospital string) string { return hospital + ": a document has been shared with you" },
 	})
 }
 
+// SendPromsFollowUp asks the patient to answer a PROMs follow-up questionnaire (S58, PRM-03):
+// the message on its due day, or, with reminder, the one reminder 7 days later. It never names
+// the procedure or the instrument (S58 answers 3), and its {{link}} is the sign-in page.
+//
+// It has no switch: a follow-up the hospital asked for is always sent, and it's the patient who
+// stops them (PRM-04), so on is always true. The error is as SendStatus's.
+func (s Sender) SendPromsFollowUp(ctx context.Context, episodeID uuid.UUID, reminder bool) (res Result, on bool, err error) {
+	n := notice{always: true, anyContact: true, templates: "templates.promsDue", kind: "proms",
+		subject: func(hospital string) string { return hospital + ": how are you getting on?" }}
+	if reminder {
+		n.templates, n.subject = "templates.promsReminder",
+			func(hospital string) string { return hospital + ": a reminder about your questions" }
+	}
+	return s.sendNotice(ctx, episodeID, n)
+}
+
 // notice is a message to the patient about their episode that carries no new link: a status
-// message (S21) or the "file shared" message (S51).
+// message (S21), the "file shared" message (S51) or a PROMs follow-up (S58).
 type notice struct {
-	switches  string // the setting keys of its switches, without "Sms" / "Email"
-	templates string // and of its templates
-	kind      string // as episode_messages records it
-	status    *string
-	subject   func(hospital string) string
+	switches   string // the setting keys of its switches, without "Sms" / "Email"; "" with always
+	always     bool   // it has no switch: it is always sent (S58's PROMs follow-ups)
+	anyContact bool   // one contact is enough: the other's absence isn't a problem (S51, S58)
+	templates  string // the setting keys of its templates
+	kind       string // as episode_messages records it
+	status     *string
+	subject    func(hospital string) string
 }
 
 func (s Sender) sendNotice(ctx context.Context, episodeID uuid.UUID, n notice) (res Result, on bool, err error) {
@@ -285,15 +303,17 @@ func (s Sender) sendNotice(ctx context.Context, episodeID uuid.UUID, n notice) (
 	if err != nil {
 		return Result{}, false, err
 	}
-	var smsOn, emailOn bool
-	if err := settings.Get(v, n.switches+"Sms", &smsOn); err != nil {
-		return Result{}, false, err
-	}
-	if err := settings.Get(v, n.switches+"Email", &emailOn); err != nil {
-		return Result{}, false, err
-	}
-	if !smsOn && !emailOn {
-		return Result{}, false, nil
+	smsOn, emailOn := n.always, n.always
+	if !n.always {
+		if err := settings.Get(v, n.switches+"Sms", &smsOn); err != nil {
+			return Result{}, false, err
+		}
+		if err := settings.Get(v, n.switches+"Email", &emailOn); err != nil {
+			return Result{}, false, err
+		}
+		if !smsOn && !emailOn {
+			return Result{}, false, nil
+		}
 	}
 	useSMS := smsOn && d.Mobile != "" && patient.SMSAllowed(d.Mobile, s.PhoneCountry)
 	useEmail := emailOn && d.Email != ""
@@ -303,10 +323,10 @@ func (s Sender) sendNotice(ctx context.Context, episodeID uuid.UUID, n notice) (
 	switch noMobile, noEmail := smsOn && d.Mobile == "", emailOn && d.Email == ""; {
 	case noMobile && noEmail:
 		res.Problems = append(res.Problems, "The patient has no mobile or email.")
-	case n.kind == "file" && (useSMS || useEmail):
-		// The file message goes "to whichever contacts the patient has" (S51 answers 1), both
-		// switches on by default: one contact is enough, so the other's absence isn't a problem.
-		// A status message's switches are each the hospital's own choice, so it is.
+	case n.anyContact && (useSMS || useEmail):
+		// These go "to whichever contacts the patient has" (the file message, S51 answers 1; a PROMs
+		// follow-up, S58): one contact is enough, so the other's absence isn't a problem. A status
+		// message's switches are each the hospital's own choice, so it is.
 	case noMobile:
 		res.Problems = append(res.Problems, "The patient has no mobile.")
 	case noEmail:

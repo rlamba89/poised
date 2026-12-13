@@ -10,8 +10,9 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/role"
 )
 
-// Statuses are the incumbent's Full HQ states (statemodel.go) with readable keys, then the ones after
-// the POA (saas-requirements §5.2). `recovery` (C9) isn't built yet.
+// Statuses are the incumbent's Full HQ states (statemodel.go) with readable keys, then the ones
+// after the POA (saas-requirements §5.2). There is no `recovery` status (S58 question 1): an
+// episode waiting for a PROMs follow-up stays Discharged, marked, and auto-archive waits for it.
 const (
 	HQNotComplete     = "hq_not_complete"     // Incumbent "primary"
 	ReadyForReview    = "ready_for_review"    // "review": the patient has submitted (triage)

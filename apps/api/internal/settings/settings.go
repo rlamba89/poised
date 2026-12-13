@@ -110,6 +110,7 @@ const (
 	gWorklists = "Worklists"
 	gStatus    = "Messages when the status changes"
 	gFiles     = "Message when a file is shared"
+	gProms     = "Messages for PROMs follow-ups"
 	gObs       = "Observations"
 	gDocs      = "Documents"
 )
@@ -119,6 +120,13 @@ const fileLinkFor = "sign in to see the document"
 
 // fileMessageHelp is the file message's switches' help (S51).
 var fileMessageHelp = fmt.Sprintf("Several files shared within %d minutes send one message. It never names the file.", int(files.MessageWindow.Minutes()))
+
+// promsLinkFor is why a PROMs follow-up message needs {{link}} (S58).
+const promsLinkFor = "sign in to answer the questions"
+
+// promsTemplateHelp is the follow-up messages' help (S58 question 3 and 4).
+const promsTemplateHelp = "Use {{firstName}}, {{hospital}} and {{link}}. {{link}} is required: it opens the patient's sign-in page. " +
+	"The message can't name the procedure or the questionnaire, and it should say how to stop these follow-ups."
 
 const (
 	templateHelp       = "Use {{firstName}}, {{hospital}} and {{link}}. {{link}} is required."
@@ -228,6 +236,30 @@ var Defs = []Def{
 	{Key: "templates.fileSharedEmail", Label: "File shared email", Group: gFiles, Level: Hospital, Kind: Template,
 		Help: templateHelp + " It opens the patient's sign-in page.", Max: 5000, LinkFor: fileLinkFor,
 		Default: j("Hello {{firstName}},\n\n{{hospital}} has shared a document with you. To see it, sign in here:\n{{link}}\n\nIf you have any questions, please contact the hospital.")},
+	// S58 (PRM-03, answers 3): the PROMs follow-up messages. Two each, "follow-up due" (sent on the
+	// due day) and "follow-up reminder" (7 days later), by text and by email, editable per hospital.
+	// They have no switch: a follow-up the hospital asked for is always sent, and it's the patient
+	// who stops them (PRM-04). {{link}} (the sign-in page) is required, and there's no placeholder
+	// for the procedure or the instrument, so a message can never name either.
+	{Key: "templates.promsDueSms", Label: "PROMs follow-up text message", Group: gProms, Level: Hospital, Kind: Template,
+		Help: promsTemplateHelp, Max: 600, LinkFor: promsLinkFor,
+		Default: j("Hello {{firstName}}, {{hospital}} would like to know how you are getting on. Please answer a few short questions: {{link}} " +
+			"To stop these questionnaires, sign in and choose Stop these follow-up questionnaires.")},
+	{Key: "templates.promsDueEmail", Label: "PROMs follow-up email", Group: gProms, Level: Hospital, Kind: Template,
+		Help: promsTemplateHelp, Max: 5000, LinkFor: promsLinkFor,
+		Default: j("Hello {{firstName}},\n\n{{hospital}} would like to know how you are getting on since your operation. " +
+			"Please sign in and answer a few short questions:\n\n{{link}}\n\n" +
+			"If you would rather not answer any more of these, sign in and choose Stop these follow-up questionnaires. " +
+			"If you have any questions, please contact the hospital.")},
+	{Key: "templates.promsReminderSms", Label: "PROMs follow-up reminder text message", Group: gProms, Level: Hospital, Kind: Template,
+		Help: promsTemplateHelp, Max: 600, LinkFor: promsLinkFor,
+		Default: j("Hello {{firstName}}, a reminder from {{hospital}}: there are still a few short questions waiting for you: {{link}} " +
+			"To stop these questionnaires, sign in and choose Stop these follow-up questionnaires.")},
+	{Key: "templates.promsReminderEmail", Label: "PROMs follow-up reminder email", Group: gProms, Level: Hospital, Kind: Template,
+		Help: promsTemplateHelp, Max: 5000, LinkFor: promsLinkFor,
+		Default: j("Hello {{firstName}},\n\nThis is a reminder from {{hospital}}: there are still a few short questions waiting for you " +
+			"about how you are getting on. Please sign in to answer them:\n\n{{link}}\n\n" +
+			"If you would rather not answer any more of these, sign in and choose Stop these follow-up questionnaires.")},
 	// S55 answers 2: what the POA Summary's Print opens.
 	{Key: "documents.default", Label: "Default document", Group: gDocs, Level: Hospital, Kind: DocumentTemplate,
 		Help:    "What the POA Summary's Print opens. Until you choose one, or if the one chosen is retired, it's Preopsis's default document.",

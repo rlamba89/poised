@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/rlamba89/poised/apps/api/internal/chapter"
 	"github.com/rlamba89/poised/apps/api/internal/db"
@@ -47,7 +48,7 @@ func (s *server) promsAllowedHere(ctx context.Context, w http.ResponseWriter, f 
 		serverError(w, "settings", err)
 		return false
 	}
-	if f.Proms == nil || !proms.Allowed(v, *f.Proms) {
+	if f.Proms == nil || !proms.AllowedKey(v, *f.Proms) {
 		writeError(w, http.StatusForbidden, promsFormOff)
 		return false
 	}
@@ -60,6 +61,17 @@ func promsTimeWords(at string, days *int32) string {
 		return "before the operation"
 	}
 	return fmt.Sprintf("%d days after discharge", *days)
+}
+
+// lastAnswerDay is the last day a follow-up can be answered, as the hospital's own date: its
+// window closes at the start of the next day there, so the day before it is the last. "" for a
+// form with no window (a baseline). The patient is told this day, and a browser in another time
+// zone would read the closing moment as a different date (verification 1, finding 5).
+func lastAnswerDay(closes pgtype.Timestamptz, zone *time.Location) string {
+	if !closes.Valid {
+		return ""
+	}
+	return closes.Time.In(zone).AddDate(0, 0, -1).Format(time.DateOnly)
 }
 
 // prefillProms fills the PROMs form's sets that have no patient answers yet from this episode's HQ
@@ -164,6 +176,12 @@ type hqPromsForm struct {
 	Prefill    *setPrefill     `json:"prefill"`
 }
 
+// askedWithHq reports whether a PROMs form belongs with the HQ: a baseline still open. A
+// follow-up after discharge (S58) is never part of the HQ: it's asked months later, on its own.
+func askedWithHq(r db.ListEpisodePromsFormsRow) bool {
+	return r.Status == proms.FormOpen && r.PromsAt == proms.Baseline
+}
+
 // hqProms are the HQ's PROMs sections: its episode's open PROMs forms the hospital may use, while
 // they're asked with the HQ and it isn't sent; each pre-filled from the HQ first.
 func (s *server) hqProms(ctx context.Context, f form) ([]hqPromsForm, error) {
@@ -180,7 +198,7 @@ func (s *server) hqProms(ctx context.Context, f form) ([]hqPromsForm, error) {
 		return nil, err
 	}
 	for _, r := range rows {
-		if r.Status != "open" || !proms.Allowed(v, r.Proms) {
+		if !askedWithHq(r) || !proms.AllowedKey(v, r.Proms) {
 			continue
 		}
 		if !r.Started { // no answers yet, or only pre-filled: the HQ's may fill some in, or have changed
@@ -193,7 +211,7 @@ func (s *server) hqProms(ctx context.Context, f form) ([]hqPromsForm, error) {
 		return nil, err
 	}
 	for _, r := range rows {
-		if r.Status != "open" || !proms.Allowed(v, r.Proms) {
+		if !askedWithHq(r) || !proms.AllowedKey(v, r.Proms) {
 			continue
 		}
 		content, _, err := chapter.ForPatient(r.Content)
@@ -298,7 +316,7 @@ func (s *server) sendStartedProms(ctx context.Context, q *db.Queries, f form) ([
 	var notes []string
 	sent := map[uuid.UUID]bool{}
 	for _, r := range rows {
-		if r.Status != "open" || !r.Started || sent[r.ID] || !proms.Allowed(v, r.Proms) {
+		if !askedWithHq(r) || !r.Started || sent[r.ID] || !proms.AllowedKey(v, r.Proms) {
 			continue
 		}
 		sent[r.ID] = true
@@ -321,23 +339,75 @@ type promsFormView struct {
 	Name            string          `json:"name"`
 	At              string          `json:"at"`
 	Days            *int32          `json:"days"`
-	State           string          `json:"state"` // not_started, started, completed
+	State           string          `json:"state"` // not_due, not_started, started, completed, missed, opted_out, closed
 	SubmittedAt     *time.Time      `json:"submittedAt"`
 	SubmittedByName *string         `json:"submittedByName"` // staff on the patient's behalf; null: the patient
 	EnteredByName   *string         `json:"enteredByName"`   // staff who entered answers for them, if any
 	Result          json.RawMessage `json:"result"`          // packages/clinical's promsResult, as stored
 	ResultError     *string         `json:"resultError"`     // the evaluate service couldn't work it out
+	// A follow-up's time point and where it has got to (S58): when it opens and closes, when the
+	// job opened it and reminded, whether a message reached the patient ("Not told", answers 5),
+	// and why it ended without an answer.
+	DueAt    *time.Time `json:"dueAt"`
+	ClosesAt *time.Time `json:"closesAt"`
+	// The last day it can be answered, as the hospital's own date (YYYY-MM-DD): a window closes at
+	// the hospital's local midnight, so only the server can turn that moment into the right day
+	// (verification 1, finding 5).
+	LastDay      *string    `json:"lastDay"`
+	OpenedAt     *time.Time `json:"openedAt"`
+	RemindedAt   *time.Time `json:"remindedAt"`
+	Told         bool       `json:"told"`
+	ClosedReason *string    `json:"closedReason"`
 }
 
-// promsState is a form's state for staff and the patient's home.
-func promsState(r db.ListEpisodePromsFormsRow) string {
-	switch {
-	case r.Status == "submitted":
+// followupView fills in a follow-up's dates and message state, with the last day it can be
+// answered at the hospital (zone).
+func followupView(v *promsFormView, f db.ListEpisodePromsFormsRow, zone *time.Location) {
+	v.ClosedReason = f.ClosedReason
+	v.Told = f.ToldAt.Valid
+	if day := lastAnswerDay(f.ClosesAt, zone); day != "" {
+		v.LastDay = &day
+	}
+	for _, d := range []struct {
+		from pgtype.Timestamptz
+		to   **time.Time
+	}{{f.DueAt, &v.DueAt}, {f.ClosesAt, &v.ClosesAt}, {f.OpenedAt, &v.OpenedAt}, {f.RemindedAt, &v.RemindedAt}} {
+		if d.from.Valid {
+			t := d.from.Time
+			*d.to = &t
+		}
+	}
+}
+
+// promsState is a form's state for staff and the patient's home. A baseline is not_started,
+// started or completed; a follow-up (S58) is also not_due before its due day, and ends missed,
+// opted_out or closed (internal/proms's statuses and reasons). started is the whole form's, not
+// this row's: a check-in has a row per Question Set (verification 1, finding 4).
+func promsState(r db.ListEpisodePromsFormsRow, started bool) string {
+	switch r.Status {
+	case proms.FormSubmitted:
 		return "completed"
-	case r.Started:
+	case proms.FormMissed, proms.FormOptedOut, proms.FormClosed:
+		return r.Status
+	}
+	switch {
+	case r.PromsAt == proms.AfterDischarge && !r.OpenedAt.Valid:
+		return "not_due" // the job opens it on its due day; until then nobody sees it
+	case started:
 		return "started"
 	}
 	return "not_started"
+}
+
+// formsStarted says, per form, whether any of its Question Sets has been started. A licensed
+// instrument has one set, but a trust's check-in (S58's follow-ups) has as many as it was built
+// with, so the first row's own `started` isn't the form's.
+func formsStarted(rows []db.ListEpisodePromsFormsRow) map[uuid.UUID]bool {
+	out := map[uuid.UUID]bool{}
+	for _, r := range rows {
+		out[r.ID] = out[r.ID] || r.Started
+	}
+	return out
 }
 
 // getEpisodeProms is the episode's PROMs panel (S57): its baselines with their state and result,
@@ -355,7 +425,7 @@ func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !proms.Allowed(v, proms.CheckIn) {
-		writeError(w, http.StatusForbidden, "PROMs aren't switched on at this hospital.")
+		writeError(w, http.StatusForbidden, promsHospitalOff)
 		return
 	}
 	plan, err := s.q.EpisodePromsPlan(ctx, e.ID)
@@ -369,41 +439,77 @@ func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	forms := []promsFormView{}
+	started := formsStarted(rows)
 	for _, f := range rows {
 		if len(forms) > 0 && forms[len(forms)-1].ID == f.ID {
 			continue // a form of more than one Question Set (a check-in, S58): once
 		}
-		view := promsFormView{ID: f.ID, Instrument: f.Proms, Name: f.Name, At: f.PromsAt, Days: f.PromsDays, State: promsState(f),
+		view := promsFormView{ID: f.ID, Instrument: f.Proms, Name: f.Name, At: f.PromsAt, Days: f.PromsDays, State: promsState(f, started[f.ID]),
 			SubmittedByName: f.SubmittedByName, EnteredByName: f.EnteredByName, Result: f.Result, ResultError: f.ResultError}
 		if f.SubmittedAt.Valid {
 			view.SubmittedAt = &f.SubmittedAt.Time
 		}
+		followupView(&view, f, s.location(plan.Timezone))
 		forms = append(forms, view)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hospital": plan.HospitalName, "withHq": plan.PromsWithHq, "lines": plan.PromsPlan, "forms": forms})
+	out := map[string]any{"hospital": plan.HospitalName, "withHq": plan.PromsWithHq, "lines": plan.PromsPlan, "forms": forms}
+	if plan.PromsOptedOutAt.Valid { // PRM-04 (S58 question 4): who stopped them, when and why
+		out["optedOut"] = map[string]any{"at": plan.PromsOptedOutAt.Time, "reason": plan.PromsOptedOutReason,
+			"byName": plan.PromsOptedOutByName}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
-// homeProms are the PROMs an episode's card on the patient's home lists (S57 answers 4): once its
-// HQ is sent, each PROMs form the hospital may use, to do (open) or sent. Before that they're
-// inside the HQ, or (asked separately) not yet asked.
+// homeProms are the PROMs an episode's card on the patient's home lists: its baselines once the
+// HQ is sent (S57 answers 4), to do or sent; and each follow-up the job has opened (S58), to do,
+// sent, or ended without an answer, with the last day it can be answered.
 type homeProms struct {
 	ID    uuid.UUID `json:"id"`
 	Name  string    `json:"name"`
-	State string    `json:"state"` // to_do, in_progress, sent
+	State string    `json:"state"` // to_do, in_progress, sent, missed, opted_out, closed
+	// A follow-up's time point (S58): its days after discharge, and the day its window closes, so
+	// the card can say "6 months after your operation" and "please answer by …".
+	Days     *int32     `json:"days"`
+	ClosesAt *time.Time `json:"closesAt"`
+	// The last day it can be answered, as the hospital's own date (YYYY-MM-DD): "Please answer by
+	// …" (verification 1, finding 5).
+	LastDay *string `json:"lastDay"`
 }
 
-func (s *server) homePromsOf(ctx context.Context, episode uuid.UUID, v settings.Values) ([]homeProms, error) {
+// homePromsOf lists the episode's PROMs for the patient's home. hqSent says whether they have
+// sent their HQ: before that a baseline is inside the HQ, or not yet asked for.
+func (s *server) homePromsOf(ctx context.Context, episode uuid.UUID, v settings.Values, hqSent bool, zone *time.Location) ([]homeProms, error) {
 	out := []homeProms{}
 	rows, err := s.q.ListEpisodePromsForms(ctx, episode)
 	if err != nil {
 		return nil, err
 	}
+	started := formsStarted(rows)
 	for _, f := range rows {
-		if (len(out) > 0 && out[len(out)-1].ID == f.ID) || !proms.Allowed(v, f.Proms) {
+		if (len(out) > 0 && out[len(out)-1].ID == f.ID) || !proms.AllowedKey(v, f.Proms) {
 			continue
 		}
-		state := map[string]string{"completed": "sent", "started": "in_progress", "not_started": "to_do"}[promsState(f)]
-		out = append(out, homeProms{ID: f.ID, Name: f.Name, State: state})
+		state := promsState(f, started[f.ID])
+		// The patient hasn't been asked for it yet: a baseline is inside their HQ until they send
+		// it, and a follow-up is nobody's business until the job opens it on its due day. That is
+		// every follow-up without an opened_at, whatever its status (verification 4, finding 2):
+		// one that ended first — Missed, Opted out or Closed — would otherwise be listed with
+		// words about a questionnaire the patient was never shown.
+		if (f.PromsAt == proms.Baseline && !hqSent) || (f.PromsAt == proms.AfterDischarge && !f.OpenedAt.Valid) {
+			continue
+		}
+		item := homeProms{ID: f.ID, Name: f.Name, Days: f.PromsDays,
+			State: map[string]string{"completed": "sent", "started": "in_progress", "not_started": "to_do"}[state]}
+		if item.State == "" {
+			item.State = state // missed, opted_out, closed: ended without an answer (S58)
+		}
+		if f.PromsAt == proms.AfterDischarge && f.ClosesAt.Valid {
+			t := f.ClosesAt.Time
+			item.ClosesAt = &t
+			day := lastAnswerDay(f.ClosesAt, zone)
+			item.LastDay = &day
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

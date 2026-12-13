@@ -6,8 +6,9 @@ import (
 )
 
 // The daily auto-archive (EPI-05, S22 answers 3 and 4). A job per hospital runs at 02:00 there
-// (internal/jobs), reads its episodes and archives each one ArchiveDue says is due. "After the
-// last PROMs form closes" waits for C9.
+// (internal/jobs), reads its episodes and archives each one ArchiveDue says is due. A discharged
+// episode with a PROMs follow-up still open waits for it (S58 question 1: there is no `recovery`
+// status, so the wait is here).
 
 // ArchiveFacts is what ArchiveDue needs to know about one episode.
 type ArchiveFacts struct {
@@ -15,6 +16,7 @@ type ArchiveFacts struct {
 	DischargedAt time.Time // the discharge date, as a date (midnight UTC); zero: none
 	LastActivity time.Time // the newest write to the episode (episodes.last_activity_at)
 	UnarchivedAt time.Time // the latest un-archive; zero: never un-archived
+	PromsOpen    bool      // a PROMs follow-up is still open (S58): the discharge rule waits for it
 }
 
 // ArchivePolicy is the hospital's effective settings (its own, else its trust's, else the
@@ -36,9 +38,9 @@ var preOp = map[string]bool{HQNotComplete: true, ReadyForReview: true, ReadyForP
 // status history names it ("Auto-archive: 30 days after discharge"). It is pure: the job reads
 // the episode, asks, then archives.
 //
-//   - Discharged: N days after the discharge date, at the hospital (day N is due). An episode
-//     un-archived since counts its N days from the un-archive, so it isn't archived again the
-//     next night.
+//   - Discharged: N days after the discharge date, at the hospital (day N is due), and not while
+//     a PROMs follow-up is still open (S58 question 1). An episode un-archived since counts its N
+//     days from the un-archive, so it isn't archived again the next night.
 //   - Before admission, or cancelled: M months after the last write to it (answers, status,
 //     notes, tasks, messages sent; an un-archive is one too).
 //   - Admitted, archived, or any other status: never.
@@ -48,7 +50,7 @@ func ArchiveDue(f ArchiveFacts, p ArchivePolicy, now time.Time) (string, bool) {
 		zone = time.UTC
 	}
 	switch {
-	case f.Status == Discharged && !f.DischargedAt.IsZero() && p.DaysAfterDischarge > 0:
+	case f.Status == Discharged && !f.DischargedAt.IsZero() && p.DaysAfterDischarge > 0 && !f.PromsOpen:
 		y, m, d := now.In(zone).Date()
 		today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 		from := f.DischargedAt

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rlamba89/poised/apps/api/internal/apitest"
 	"github.com/rlamba89/poised/apps/api/internal/delivery"
@@ -218,7 +217,11 @@ func TestStatusMessages(t *testing.T) {
 		if err := w.db.QueryRow(t.Context(), `SELECT provider_id FROM episode_messages WHERE episode_id = $1 AND kind = 'status'`, e.ID).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if err := delivery.Record(t.Context(), w.db, delivery.Failure{ProviderID: id, Channel: "email", Reason: "it bounced"}, time.Now()); err != nil {
+		// The failure's moment comes from the database's clock, not Go's: the "sent by email" note
+		// above was stamped by the database (AddEpisodeEvent's default), so comparing the two
+		// against each other needs one clock. The database runs in Docker, whose clock drifts a few
+		// milliseconds from the Mac's, which used to reorder the two notes now and then.
+		if err := delivery.Record(t.Context(), w.db, delivery.Failure{ProviderID: id, Channel: "email", Reason: "it bounced"}, dbNow(t, w)); err != nil {
 			t.Fatal(err)
 		}
 		want := "The Ready for admission email wasn't delivered: it bounced. Check the patient's email address, and tell them another way."

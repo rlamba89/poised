@@ -31,6 +31,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/invite"
+	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
 
@@ -49,7 +50,13 @@ type Summary struct {
 	NotResponding int       `json:"notResponding"` // episodes marked "not responding"
 	AutoArchives  int       `json:"autoArchives"`  // hospitals' auto-archive jobs run (S22)
 	Archived      int       `json:"archived"`      // episodes they archived
-	Failed        int       `json:"failed"`        // jobs that failed; each is tried again later
+	// S58 (PRM-03): the PROMs follow-ups opened with their message, reminded, Missed at the
+	// window's end, and closed because the hospital may not ask for them any more.
+	PromsDue       int `json:"promsDue"`
+	PromsReminders int `json:"promsReminders"`
+	PromsMissed    int `json:"promsMissed"`
+	PromsClosed    int `json:"promsClosed"`
+	Failed         int `json:"failed"` // jobs that failed; each is tried again later
 }
 
 // maxPerRun bounds one RunDue, so a backlog can't run past a Lambda's time limit; the rest wait
@@ -91,6 +98,8 @@ func (r Runner) runOne(ctx context.Context, now time.Time, sum *Summary) (bool, 
 	switch job.Kind {
 	case "followup":
 		next, err = r.followup(ctx, job.EpisodeID.UUID, now, sum)
+	case "proms_followup": // S58 (PRM-03): the episode's PROMs follow-ups after discharge
+		next, err = r.promsFollowup(ctx, job.EpisodeID.UUID, now, sum)
 	case "auto_archive":
 		sum.AutoArchives++
 		next, err = r.autoArchive(ctx, job.HospitalID.UUID, now, sum)
@@ -258,7 +267,7 @@ func (r Runner) autoArchive(ctx context.Context, hospitalID uuid.UUID, now time.
 		return time.Time{}, err
 	}
 	for _, e := range episodes {
-		f := episode.ArchiveFacts{Status: e.Status, LastActivity: e.LastActivityAt}
+		f := episode.ArchiveFacts{Status: e.Status, LastActivity: e.LastActivityAt, PromsOpen: e.PromsOpen}
 		if e.DischargedAt.Valid {
 			f.DischargedAt = e.DischargedAt.Time
 		}
@@ -282,9 +291,14 @@ func (r Runner) autoArchive(ctx context.Context, hospitalID uuid.UUID, now time.
 
 // archive archives one episode by rule, in one transaction, as a super clinician's archive is
 // (statuses.go): the status and archived_from, the status history naming the rule (no user), an
-// Automatic General notes line, and its follow-up stopped, all dated now: the run's time, which is
-// a later one for a run "as of" then (S22 test report 1, F-2). false: the episode changed since it
-// was read, so it's left for the next run to decide again.
+// Automatic General notes line, its follow-up stopped and its open PROMs follow-ups closed, all
+// dated now: the run's time, which is a later one for a run "as of" then (S22 test report 1, F-2).
+// false: the episode changed since it was read, so it's left for the next run to decide again.
+//
+// The PROMs follow-ups (S58, verification 3 finding 3): the discharge rule waits for an open one
+// (episode.ArchiveDue), but the "months without activity" rule covers a cancelled episode and
+// doesn't, so they are closed here in the same words the clinician's Archive writes. Nothing is
+// sent: closing a follow-up never messages the patient.
 func (r Runner) archive(ctx context.Context, e db.ListArchiveCandidatesRow, rule string, now time.Time) (bool, error) {
 	tx, err := r.Pool.Begin(ctx)
 	if err != nil {
@@ -306,6 +320,17 @@ func (r Runner) archive(ctx context.Context, e db.ListArchiveCandidatesRow, rule
 	}
 	if err := q.FinishEpisodeJobs(ctx, uuid.NullUUID{UUID: e.ID, Valid: true}); err != nil {
 		return false, err
+	}
+	reason := proms.ReasonArchived
+	closed, err := q.CloseOpenFollowups(ctx, db.CloseOpenFollowupsParams{EpisodeID: e.ID,
+		Status: proms.FormClosed, Reason: &reason})
+	if err != nil {
+		return false, err
+	}
+	if note := proms.ClosedNote(closed, reason); note != "" {
+		if err := q.AddAutomaticEpisodeEvent(ctx, db.AddAutomaticEpisodeEventParams{EpisodeID: e.ID, Text: note, At: now}); err != nil {
+			return false, err
+		}
 	}
 	return true, tx.Commit(ctx)
 }

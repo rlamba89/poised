@@ -53,6 +53,15 @@ func TestArchiveDue(t *testing.T) {
 		{"a discharge long ago doesn't count once admitted again", ArchiveFacts{Status: Admitted, DischargedAt: date(2025, 1, 1),
 			LastActivity: now.AddDate(-2, 0, 0)}, defaults, now, ""},
 
+		// S58 question 1: no `recovery` status; auto-archive waits for the last PROMs follow-up.
+		{"a PROMs follow-up still open: not yet", ArchiveFacts{Status: Discharged, DischargedAt: date(2026, 5, 15),
+			LastActivity: recent, PromsOpen: true}, defaults, now, ""},
+		{"the last follow-up ended: due", ArchiveFacts{Status: Discharged, DischargedAt: date(2026, 5, 15),
+			LastActivity: recent}, defaults, now, "Auto-archive: 30 days after discharge"},
+		{"a cancelled episode's follow-ups are closed with it, so the months rule still runs",
+			ArchiveFacts{Status: Cancelled, LastActivity: now.AddDate(0, -7, 0), PromsOpen: true}, defaults, now,
+			"Auto-archive: 6 months without activity"},
+
 		// M months without activity, for pre-op episodes.
 		{"untouched for 6 months", ArchiveFacts{Status: OnHold, LastActivity: now.AddDate(0, -6, 0)},
 			defaults, now, "Auto-archive: 6 months without activity"},

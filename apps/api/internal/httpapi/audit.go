@@ -60,7 +60,9 @@ var auditActions = map[string]string{
 	"observation.add":     "Recorded an observation",
 	"observation.correct": "Corrected an observation",
 	"observation.error":   "Marked an observation entered in error",
-	"proms.list":          "Opened an episode's PROMs",       // S57
+	"proms.list":          "Opened an episode's PROMs",             // S57
+	"proms.opt_out":       "Stopped an episode's PROMs follow-ups", // S58, PRM-04
+	"proms.resume":        "Started an episode's PROMs follow-ups again",
 	"assessment.list":     "Opened an episode's assessments", // S47
 	"assessment.add":      "Added an assessment",
 	"assessment.save":     "Saved an assessment's answers",
@@ -109,7 +111,8 @@ var auditActions = map[string]string{
 	"link.proms_view":              "Patient opened a PROMs questionnaire", // S57
 	"link.proms_save":              "Patient saved PROMs answers",
 	"link.proms_submit":            "Patient sent a PROMs questionnaire",
-	"home.view":                    "Patient opened their home", // S15: a row per hospital it listed
+	"link.proms_opt_out":           "Patient stopped their PROMs follow-ups", // S58, PRM-04
+	"home.view":                    "Patient opened their home",              // S15: a row per hospital it listed
 	"account.join":                 "Patient's record joined their sign-in account",
 	"contact.update":               "Patient changed their contact details",
 	"account.close":                "Patient closed their account", // S22: a row per trust whose records it unlinked
