@@ -92,6 +92,12 @@ class SessionFolder(unittest.TestCase):
         f = c.read_folder(folder({"brief.md": "", "verify.md": VERIFY_FIX}))
         self.assertEqual((f.verifications, f.verdict), (1, "Needs fixes"))
 
+    def test_reads_a_verdict_written_in_the_heading(self):
+        # S59's verifier wrote "## Verification 1 (13 Dec 2026): **Verified**" and no Verdict line.
+        verify = "# S99 verification\n\n## Verification 1 (13 Dec 2026): **Verified**\n\nReviewed...\n"
+        f = c.read_folder(folder({"brief.md": "", "verify.md": verify}))
+        self.assertEqual((f.verifications, f.verdict), (1, "Verified"))
+
     def test_a_heading_that_names_an_earlier_verification_is_not_one(self):
         verify = VERIFY_OK.replace("## Verification 1 (", "## Verification 1's findings: all fixed\n\n## Verification 1 (")
         self.assertEqual(c.read_folder(folder({"brief.md": "", "verify.md": verify})).verifications, 2)

@@ -61,7 +61,10 @@ class Folder:
 
 # The report's first count, "N passed, M failed", with or without "Summary:" before it.
 SUMMARY_RE = re.compile(r"\d+ passed, (\d+) failed", re.IGNORECASE)
-VERDICT_RE = re.compile(r"\*\*Verdict:\s*(Verified|Needs fixes)", re.IGNORECASE)
+# The newest verdict: a "**Verdict: Verified.**" line, or in the heading itself,
+# "## Verification 1 (13 Dec 2026): **Verified**" (S59's verifier).
+VERDICT_RE = re.compile(r"\*\*Verdict:\s*(Verified|Needs fixes)|^## Verification \d+[^\n]*\*\*(Verified|Needs fixes)",
+                        re.IGNORECASE | re.MULTILINE)
 
 
 def read_folder(path):
@@ -94,7 +97,7 @@ def read_folder(path):
         newest_report_failures=failures,
         # "## Verification 2 — 6 Dec", not "## Verification 1's findings" (S58's second verdict)
         verifications=len(re.findall(r"^## Verification \d+(?:\s|$)", verify, re.MULTILINE)),
-        verdict=verdict.group(1).capitalize() if verdict else None,
+        verdict=(verdict.group(1) or verdict.group(2)).capitalize() if verdict else None,
         verdict_after_report=bool(verify) and mtime(path / "verify.md") > (mtime(reports[-1]) if reports else 0),
     )
 
