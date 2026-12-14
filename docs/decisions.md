@@ -33,6 +33,15 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 14 Dec 2026: S60's questions, the care-pathway timeline (PB-741, Rahul)
+
+- **Two sessions:** S60 builds the timeline (four anchors; three kinds of step: a form, information, a staff task; the editor; re-dating). S61 adds patient messages, the HQ sent by the timeline, repeats and non-completion flags.
+- **Pathways are a shared library of the trust's, and a procedure points to one.** At first Claude recommended keeping the pathway on the procedure, in place of `proms_plan`. Rahul asked why not a library. Claude's reason, that it kept S57 and S58 as they are, didn't hold: episodes copy the steps when they're made either way. Information and tasks are usually common to many procedures, so a library changes them once. Episodes keep their own copy, so a change reaches new episodes only.
+- **Anchors:** listing, the POA date, the planned operation and discharge, before or after. A step waits for a date not yet known, and moves when its date moves unless it's done.
+- **Information** appears quietly on its day (no message in S60). **The patient's opt-out** stops the questionnaires only.
+
+Recorded in [S60's answers](sessions/S60-pathway-timeline/answers.md) and its brief.
+
 ### 13 Dec 2026: S59, PROMs results, the review task and the report
 
 Built as the brief and `answers.md` say (Rahul chose the recommended option for all five questions,
@@ -2236,7 +2245,7 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 
 ## 5. Open items (as of 8 Oct 2026)
 
-- ~~**Rahul to decide (19 Nov):** should C9's PROMs schedule be built as the general pathway timeline (PB-741)?~~ **Answered 5 Dec: PROMs now, timeline-ready** (§2, 5 Dec). Still to do: put that in PB-741's Decision field in Jira, and write the brief for the pathway-timeline session that follows S59.
+- ~~**Rahul to decide (19 Nov):** should C9's PROMs schedule be built as the general pathway timeline (PB-741)?~~ **Answered 5 Dec: PROMs now, timeline-ready** (§2, 5 Dec). Still to do: put that in PB-741's Decision field in Jira. The brief is written (S60, 14 Dec).
 - ~~**Jira stories may be stale (19 Nov):** PB-420 and PB-389 had stayed To Do after C7 built them, so other stories built since S18 may also still say To Do. Check them against the sessions.~~ **Done 5 Dec:** the built Build sub-tasks are marked Done (§2, 5 Dec).
 - ~~Rahul to decide (S47 verification 2): which HQ answers STOP-Bang's pre-fill uses mid-validation~~ **Answered 6 Nov (Rahul):** the clinician's copy once started. See 6 Nov "S47 verification 3: Rahul's answers" in §2.
 - ~~Rahul to decide (S47, 5 Nov): should a confirmed assessment say when a value it used has changed since~~ **Answered 6 Nov (Rahul):** yes, a line on the card. See the same entry in §2.
