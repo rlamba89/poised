@@ -2,24 +2,20 @@ package proms
 
 import (
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-// The follow-up schedule (plan C9, session S58; PRM-03, PRM-04). It is pure: the job reads the
-// episode, asks Decide, then does what it says.
+// The schedule of an episode's questionnaires (plan C9, sessions S58 and S60; PRM-03, PRM-04, and
+// PB-741's care-pathway timeline). It is pure: the job reads the episode, asks Decide, then does
+// what it says.
 //
 // It is written over **anchor + offset + window**, not over PROMs (Rahul, 5 Dec: PB-741, "PROMs
-// now, timeline-ready"). A line says "this many days after that date, open for this many days";
-// nothing here knows what is being asked (an instrument, a check-in) or which date the anchor is.
-// Discharge is the only anchor built now; a later session adds the others (listing, the POA date,
-// the planned operation) and other kinds (an HQ send, information, a task, a message) by naming
-// them, without changing Dates or Decide.
-
-// Anchor is the date a line counts from. Discharge is the only one now.
-const Discharge = "discharge"
+// now, timeline-ready"). A step says "this many days from that date, open for this many days";
+// nothing here knows what is being asked (an instrument, a check-in) or which date the anchor is,
+// and S60's four dated anchors (listing, the POA date, the operation, discharge) needed no change
+// to Dates or Decide. The anchors themselves, and the steps, are internal/pathway's.
 
 // A follow-up form's statuses (episode_forms.status, migration 00048). Open and Submitted are the
 // HQ's too; the others are a follow-up's ways of ending without an answer.
@@ -34,13 +30,15 @@ const (
 // ReminderAfter is how many days after the due day a follow-up's one reminder goes (PRM-03).
 const ReminderAfter = 7
 
-// The words stored in episode_forms.closed_reason: why a follow-up ended without an answer. The
-// panel and the patient's home say them, so they are written for a patient to read too.
+// The words stored in episode_forms.closed_reason: why a scheduled questionnaire ended without an
+// answer. The panel and the patient's home say them, so they are written for a patient to read
+// too, and none of them names a point in the care (test report 2, "found while exploring" 2): a
+// pathway asks some of these before the operation, where "follow-up" reads as a mistake.
 const (
 	ReasonMissed        = "the window closed without an answer"
 	ReasonNotAsked      = "the window closed before the patient could be asked"
-	ReasonPatientOptOut = "the patient stopped the follow-up questionnaires"
-	ReasonStaffOptOut   = "the hospital stopped the follow-up questionnaires"
+	ReasonPatientOptOut = "the patient stopped these questionnaires"
+	ReasonStaffOptOut   = "the hospital stopped these questionnaires"
 	ReasonCancelled     = "the episode was cancelled"
 	ReasonArchived      = "the episode was archived"
 	ReasonAccountClosed = "the patient closed their account"
@@ -207,19 +205,4 @@ const aDay = 24 * time.Hour
 // be answered on its one day.
 func tooLateToAsk(f Followup, now time.Time) bool {
 	return f.ClosesAt.Sub(now) < aDay && f.ClosesAt.Sub(f.DueAt) > aDay
-}
-
-// FollowupLines are the lines of an episode's plan that a discharge opens: those after discharge,
-// earliest first, keeping the plan's order on the same day. A line the hospital couldn't use when
-// the episode was made is included: whether it may use it is decided again on the day of
-// discharge (S58 brief), so the caller asks proms.Allowed then.
-func FollowupLines(lines []EpisodeLine) []Line {
-	out := []Line{}
-	for _, l := range lines {
-		if l.At == AfterDischarge {
-			out = append(out, l.Line)
-		}
-	}
-	slices.SortStableFunc(out, func(a, b Line) int { return a.Days - b.Days })
-	return out
 }

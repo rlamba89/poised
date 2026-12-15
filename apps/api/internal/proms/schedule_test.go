@@ -1,6 +1,7 @@
 package proms
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -179,27 +180,6 @@ func TestDatesFollowANewDischargeDate(t *testing.T) {
 	}
 }
 
-// FollowupLines are the plan's lines a discharge opens, in the order they're asked.
-func TestFollowupLines(t *testing.T) {
-	cid := uuid.New()
-	lines := []EpisodeLine{
-		{Line: Line{Instrument: "eq5d5l", At: Baseline}},
-		{Line: Line{Instrument: "oxfordhip", At: AfterDischarge, Days: 180, Window: 28}},
-		{Line: Line{CheckIn: &cid, At: AfterDischarge, Days: 7, Window: 14}},
-		{Line: Line{Instrument: "eq5d5l", At: AfterDischarge, Days: 180, Window: 28}, NotAllowed: true},
-	}
-	got := FollowupLines(lines)
-	if len(got) != 3 {
-		t.Fatalf("lines = %+v, want the three after discharge (a line not allowed when the episode was made is decided again at discharge)", got)
-	}
-	if got[0].Days != 7 || got[0].CheckIn == nil {
-		t.Errorf("first = %+v, want the 7-day check-in: the earliest first", got[0])
-	}
-	if got[1].Instrument != "oxfordhip" || got[2].Instrument != "eq5d5l" {
-		t.Errorf("lines = %+v, want the same day in the plan's order", got)
-	}
-}
-
 // NextSend is the next morning the job looks again while a follow-up is held back because the
 // hospital may not ask for its instrument now (PRM-08; verification 4, finding 1). The opt-ins are
 // meant to be switched (ORG-05), so a day's "off" must not lose the whole window: nothing else
@@ -232,5 +212,36 @@ func TestNextSend(t *testing.T) {
 				t.Errorf("NextSend(%s) = %s, want a moment still to come", c.now, got)
 			}
 		})
+	}
+}
+
+// The reasons a questionnaire ended without an answer are shown to staff and to the patient, and
+// a pathway asks some of these before the operation (S60), so none of them may call one a
+// "follow-up" (test report 2, "found while exploring" 2: an episode whose only dated questionnaire
+// was 14 days before the operation read "Opted out: the patient stopped the follow-up
+// questionnaires"). The same rule as the four templates' (S60 test report 1, F2): no point in the
+// care is named.
+func TestReasonsNameNoPointInTheCare(t *testing.T) {
+	reasons := map[string]string{
+		"missed":        ReasonMissed,
+		"not asked":     ReasonNotAsked,
+		"patient":       ReasonPatientOptOut,
+		"staff":         ReasonStaffOptOut,
+		"cancelled":     ReasonCancelled,
+		"archived":      ReasonArchived,
+		"account":       ReasonAccountClosed,
+		"not used here": ReasonNotUsedHere,
+	}
+	for name, reason := range reasons {
+		for _, bad := range []string{"follow-up", "follow up", "operation", "discharge", "recovery"} {
+			if strings.Contains(strings.ToLower(reason), bad) {
+				t.Errorf("the %s reason %q names %q", name, reason, bad)
+			}
+		}
+	}
+	// The two opt-out reasons still say who stopped them, because the panel and the patient's
+	// home say them as they are.
+	if !strings.Contains(ReasonPatientOptOut, "patient") || !strings.Contains(ReasonStaffOptOut, "hospital") {
+		t.Errorf("the opt-out reasons should still say who stopped them: %q, %q", ReasonPatientOptOut, ReasonStaffOptOut)
 	}
 }
