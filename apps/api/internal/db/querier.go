@@ -51,17 +51,23 @@ type Querier interface {
 	AddHit(ctx context.Context, arg AddHitParams) error
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	AddObservation(ctx context.Context, arg AddObservationParams) (uuid.UUID, error)
+	// --- Information steps (S60 answers 4) ---
+	// One information step's item on the episode, shown from its day and not before. The step's own id
+	// keeps it to one row, so a change of the dates finds it again rather than adding another; an item
+	// the episode already has from its procedure's list keeps that row (it's shown at once).
+	AddPathwayInfo(ctx context.Context, arg AddPathwayInfoParams) error
+	// The pathway job (S58's PROMs follow-up job, widened in S60): one per episode. It opens each
+	// scheduled form on its due day with its message, reminds once 7 days later, marks the window's end
+	// Missed (internal/proms.Decide decides; the job does what it says), and makes each task step's
+	// task on its day (S60).
+	// The episode's pathway job, made or brought forward whenever its steps are scheduled again (a new
+	// date can make the first one earlier).
+	AddPathwayJob(ctx context.Context, arg AddPathwayJobParams) error
 	// The patient's own upload (S51, FIL-02): always shared (the hospital sees it), by their record.
 	// entered_by: staff adding it on the patient's behalf (S52, Fill in for the patient), else NULL.
 	AddPatientFile(ctx context.Context, arg AddPatientFileParams) (uuid.UUID, error)
 	// Makes the user a superadmin (A-21); nothing changes if they already are.
 	AddPlatformAdmin(ctx context.Context, userID uuid.UUID) error
-	// The PROMs follow-up job (S58, PRM-03): one per episode, made when it's discharged. It opens each
-	// follow-up form on its due day with its message, reminds once 7 days later and marks the window's
-	// end Missed (internal/proms.Decide decides; the job does what it says).
-	// The episode's follow-up job, made or brought forward at discharge (a new discharge date can
-	// make the first one earlier).
-	AddPromsFollowupJob(ctx context.Context, arg AddPromsFollowupJobParams) error
 	// One baseline form (S57). A line the episode already has a form for (a started one kept through
 	// a change of procedure) isn't added twice.
 	AddPromsForm(ctx context.Context, arg AddPromsFormParams) error
@@ -73,6 +79,10 @@ type Querier interface {
 	// auto-archive, S22), with no user. at: when, for a job run as of its own time (S22 test report 1,
 	// F-2); NULL is now.
 	AddStatusEvent(ctx context.Context, arg AddStatusEventParams) error
+	// --- Task steps (S60) ---
+	// One task step's task, made by the pathway job on its day. No row if the episode already has that
+	// step's task: a step makes its task once.
+	AddStepTask(ctx context.Context, arg AddStepTaskParams) (int64, error)
 	// S52: the files an HQ answer names, on this episode only (another episode's or trust's aren't found).
 	AnswerFiles(ctx context.Context, arg AnswerFilesParams) ([]AnswerFilesRow, error)
 	// The assessment's questionnaire, made the first time it's needed, with the name Go has now: a
@@ -130,9 +140,6 @@ type Querier interface {
 	// brought back). One the episode already has (a clinician added it) keeps its row.
 	CopyProcedureInfo(ctx context.Context, arg CopyProcedureInfoParams) error
 	CountHits(ctx context.Context, arg CountHitsParams) (int32, error)
-	// How many of the episode's follow-ups are still open (not due yet, or waiting for an answer):
-	// whether it keeps its "PROMs follow-up" job and mark.
-	CountOpenFollowups(ctx context.Context, episodeID uuid.UUID) (int32, error)
 	// The trust's whole-trust admins other than this user.
 	CountOtherTrustAdmins(ctx context.Context, arg CountOtherTrustAdminsParams) (int64, error)
 	// a cancelled (S20 answers 5) or archived (S22) episode's follow-up stops
@@ -179,6 +186,7 @@ type Querier interface {
 	CreateOptionList(ctx context.Context, arg CreateOptionListParams) (uuid.UUID, error)
 	// Nothing is returned when the code is taken (any case).
 	CreateOrg(ctx context.Context, arg CreateOrgParams) ([]uuid.UUID, error)
+	CreatePathway(ctx context.Context, arg CreatePathwayParams) (uuid.UUID, error)
 	CreatePatient(ctx context.Context, arg CreatePatientParams) (uuid.UUID, error)
 	CreateProcedure(ctx context.Context, arg CreateProcedureParams) (uuid.UUID, error)
 	// The review task a follow-up much worse than baseline needs (S59, PRM-05, answers 2): for the
@@ -207,6 +215,10 @@ type Querier interface {
 	DeleteLibraryQuestion(ctx context.Context, arg DeleteLibraryQuestionParams) (int64, error)
 	DeleteMembership(ctx context.Context, arg DeleteMembershipParams) error
 	DeleteOptionList(ctx context.Context, arg DeleteOptionListParams) (int64, error)
+	// The information items this episode holds for steps that are no longer scheduled: the pathway
+	// changed with its procedure, or the step's anchor date isn't known any more, so nothing should be
+	// shown for it. keep names the steps about to be written.
+	DeletePathwayInfoExcept(ctx context.Context, arg DeletePathwayInfoExceptParams) (int64, error)
 	DeleteQuestionnaire(ctx context.Context, arg DeleteQuestionnaireParams) error
 	// A change of procedure (S57 answers 2): the baseline PROMs forms nobody has started go (their
 	// pre-filled answers with them); a started or sent one stays.
@@ -224,20 +236,32 @@ type Querier interface {
 	// resume months later to revive, and nothing could ever re-date them. One the patient has been
 	// asked for and that has finished keeps its row, because it records that they were asked.
 	//
-	// keep names the lines the caller is about to write, as '<proms>:<days>' (verification 6, finding
-	// 1): one of those the patient has **already been asked for** stays as it is, because the new
-	// plan asks the very same instrument at the very same time point, and AddFollowupForm's own guard
-	// then leaves it alone. Without it a change of procedure threw away opened_at and told_at and
-	// asked the patient a second time for the same questionnaire. The undo passes none: every
-	// unstarted form goes with the discharge that dated it.
-	DeleteUnstartedFollowupForms(ctx context.Context, arg DeleteUnstartedFollowupFormsParams) (int64, error)
+	// keep names the lines the caller is about to write, as '<proms>:<anchor>:<days>' (verification 6,
+	// finding 1): one of those stays as it is, because the schedule still asks the very same
+	// questionnaire at the very same time point, and AddFollowupForm then re-dates it in place if its
+	// dates have moved and leaves it alone if they haven't. Without it a change of procedure threw away
+	// opened_at and told_at and asked the patient a second time for the same questionnaire; keeping
+	// only the rows already asked for threw away one that was over before anyone could be asked and
+	// started it again (S60 test report 1, F4 and F5). The undo passes none: every unstarted form goes
+	// with the discharge that dated it.
+	//
+	// It returns what it removed, so the General notes can say whether those were follow-ups after
+	// discharge or questionnaires at another time point (test report 1, F7).
+	DeleteUnstartedFollowupForms(ctx context.Context, arg DeleteUnstartedFollowupFormsParams) ([]DeleteUnstartedFollowupFormsRow, error)
 	DeleteUserOrgMemberships(ctx context.Context, arg DeleteUserOrgMembershipsParams) error
 	DraftNameExists(ctx context.Context, arg DraftNameExistsParams) (bool, error)
 	DropOldHits(ctx context.Context, arg DropOldHitsParams) error
+	// A clinician has taken a video or leaflet off this episode's Information (S36). Any information
+	// step naming it goes from the episode's own copy of the steps too (S60), so a later re-scheduling
+	// — the operation date moves — doesn't put it back, and the Pathway panel stops listing it. The
+	// trust's pathway itself is untouched: this is one episode's own copy.
+	DropPathwayInfoSteps(ctx context.Context, arg DropPathwayInfoStepsParams) error
 	EndPatientSession(ctx context.Context, arg EndPatientSessionParams) error
-	// The episode's copy of its plan, for its PROMs panel, with its hospital's name ("not at …").
-	// S58: with the episode's opt-out (PRM-04) and who stopped it.
-	EpisodePromsPlan(ctx context.Context, id uuid.UUID) (EpisodePromsPlanRow, error)
+	// The episode's steps with everything the timeline needs: its anchor dates, its hospital's name and
+	// time zone, and its PROMs opt-out (PRM-04).
+	EpisodePathway(ctx context.Context, id uuid.UUID) (EpisodePathwayRow, error)
+	// The steps of this episode that have already made their task.
+	EpisodeStepTasks(ctx context.Context, episodeID uuid.UUID) ([]uuid.NullUUID, error)
 	// AWS reported that a message wasn't delivered (S17). No row: it isn't an episode's message (a
 	// sign-in link), or it's already marked.
 	FailEpisodeMessage(ctx context.Context, arg FailEpisodeMessageParams) (FailEpisodeMessageRow, error)
@@ -266,10 +290,10 @@ type Querier interface {
 	// Cancelling or archiving (S22): the episode's follow-up (reminders, "not responding") stops.
 	FinishEpisodeJobs(ctx context.Context, episodeID uuid.NullUUID) error
 	FinishJob(ctx context.Context, arg FinishJobParams) error
-	// Nothing is left to follow up (the discharge was undone, or every form is finished).
-	FinishPromsFollowupJob(ctx context.Context, episodeID uuid.NullUUID) error
+	// Nothing is left to do (the discharge was undone, or every step is finished).
+	FinishPathwayJob(ctx context.Context, episodeID uuid.NullUUID) error
 	// Their reminders stop too: each would send a new link. S58: and their PROMs follow-up jobs, whose
-	// forms CloseRecordsFollowupForms has just closed (question 6).
+	// forms CloseRecordsFollowupForms has just closed (question 6); S60 renamed it the pathway job.
 	FinishRecordsFollowups(ctx context.Context, patientIds []uuid.UUID) error
 	GetAccount(ctx context.Context, id uuid.UUID) (GetAccountRow, error)
 	GetAnaesthetistGrade(ctx context.Context, arg GetAnaesthetistGradeParams) (GetAnaesthetistGradeRow, error)
@@ -325,6 +349,13 @@ type Querier interface {
 	// Whose the list is: NULL for the trust's, else the hospital whose own it is.
 	GetOptionListOwner(ctx context.Context, arg GetOptionListOwnerParams) (uuid.NullUUID, error)
 	GetOrgForAdmin(ctx context.Context, id uuid.UUID) (GetOrgForAdminRow, error)
+	// One of the trust's pathways, as stored, for a change.
+	GetPathway(ctx context.Context, arg GetPathwayParams) (GetPathwayRow, error)
+	// What the pathway job decides on: its steps and anchor dates, whether the patient has opted out of
+	// the questionnaires (PRM-04), the hospital's zone and settings (the instrument must still be
+	// allowed there, PRM-08) and whether both the trust and the hospital are active. No row: cancelled
+	// or archived, so its steps have ended.
+	GetPathwayEpisode(ctx context.Context, id uuid.UUID) (GetPathwayEpisodeRow, error)
 	// One file the patient may download: shared with them and not removed (else no row: 404).
 	GetPatientFile(ctx context.Context, arg GetPatientFileParams) (GetPatientFileRow, error)
 	// Preopsis's default document, if it's active: the fallback when a hospital has chosen none (S55;
@@ -332,10 +363,6 @@ type Querier interface {
 	GetPlatformDefaultTemplate(ctx context.Context) (GetPlatformDefaultTemplateRow, error)
 	// One of the trust's procedures, as stored, for a change.
 	GetProcedure(ctx context.Context, arg GetProcedureParams) (GetProcedureRow, error)
-	// What the PROMs follow-up decides on: whether the patient has opted out (PRM-04), the hospital's
-	// zone and settings (the instrument must still be allowed there, PRM-08) and whether both the
-	// trust and the hospital are active. No row: cancelled or archived, so the follow-ups have ended.
-	GetPromsFollowup(ctx context.Context, id uuid.UUID) (GetPromsFollowupRow, error)
 	// MESSAGING=capture only: how far ahead of real time the jobs timer runs, and its last run.
 	GetQAJobsClock(ctx context.Context) (GetQAJobsClockRow, error)
 	GetQuestionnaire(ctx context.Context, arg GetQuestionnaireParams) (GetQuestionnaireRow, error)
@@ -425,6 +452,8 @@ type Querier interface {
 	ListEpisodeFlags(ctx context.Context, episodeID uuid.UUID) ([]ListEpisodeFlagsRow, error)
 	// The episode's list, in order: the procedure's, then a clinician's in the order added. Retired
 	// items come too, for staff; the patient gets the active ones only.
+	// shown_from (S60): an information step's item appears on the patient's home from that day and not
+	// before (answers 4); NULL is S36's behaviour, shown at once. Staff see the date either way.
 	ListEpisodeInfo(ctx context.Context, arg ListEpisodeInfoParams) ([]ListEpisodeInfoRow, error)
 	// The episode's PROMs forms, oldest first, each with its instrument's one Question Set, the
 	// patient's answers so far (with what was pre-filled), who sent it and its latest result: for the
@@ -448,7 +477,8 @@ type Querier interface {
 	// changed who can see it, and who removed it.
 	// S52: who entered a patient's upload on their behalf, and whether the patient removed it (from their answer).
 	ListFiles(ctx context.Context, arg ListFilesParams) ([]ListFilesRow, error)
-	// The episode's follow-ups as the schedule reads them, earliest first.
+	// The episode's scheduled forms as the schedule reads them, earliest first (every anchor but the
+	// baseline, which has no dates).
 	ListFollowupForms(ctx context.Context, episodeID uuid.UUID) ([]ListFollowupFormsRow, error)
 	// The person's home (PX-08): every episode of every record joined to their account, in every
 	// trust, newest first, with the hospital's name. Suspended trusts and hospitals are left out
@@ -486,6 +516,11 @@ type Querier interface {
 	// The superadmin console and trust settings (plan C1, session S10).
 	// Every trust, for the platform admin: no patient data (OPS-06), only how many hospitals.
 	ListOrgsForAdmin(ctx context.Context) ([]ListOrgsForAdminRow, error)
+	// The trust's care pathways (session S60; PB-741): a library of timed steps, each procedure
+	// pointing at one (procedures.pathway_id). An episode copies the steps when it's made, so a change
+	// reaches new episodes only. A pathway is never deleted: it's retired, like a procedure.
+	// The trust's pathways for managing them, retired ones included, with the procedures using each.
+	ListPathways(ctx context.Context, orgID uuid.UUID) ([]ListPathwaysRow, error)
 	// A patient's episodes at this hospital only, newest first: never another hospital's.
 	ListPatientEpisodesHere(ctx context.Context, arg ListPatientEpisodesHereParams) ([]ListPatientEpisodesHereRow, error)
 	// The patient's view of an episode's files (S51, FIL-02): only those shared with them and not
@@ -611,6 +646,10 @@ type Querier interface {
 	// trust's record of them; sign-in links to a contact; the home; changing a contact.
 	// The invited record, locked while it joins an account (two first sign-ins at once make one).
 	LockPatientForAccount(ctx context.Context, id uuid.UUID) (LockPatientForAccountRow, error)
+	// PROMs on an episode (plan C9, session S57; PRM-01, PRM-02): the plan copied from its procedure,
+	// the baseline forms, and the platform questionnaires of the licensed instruments (migration 00046:
+	// no trust or author, `proms` naming the instrument), published from Go's locked JSON as the
+	// assessments are (assessments.sql).
 	// Two episodes made at once publish an instrument's version once.
 	LockPromsDefinition(ctx context.Context, instrument string) error
 	// Rate limits (PAT-11): rate_limit_hits.
@@ -649,6 +688,9 @@ type Querier interface {
 	// Staff see it on each of the records' episodes, dated at the episode's hospital.
 	NoteAccountClosed(ctx context.Context, arg NoteAccountClosedParams) error
 	NoteQAJobsTick(ctx context.Context, arg NoteQAJobsTickParams) error
+	// The pathways a procedure may be pointed at: the trust's own, not retired. The one it already has
+	// stays on it even when retired (as a retired procedure stays on its episodes).
+	OfferedPathways(ctx context.Context, orgID uuid.UUID) ([]OfferedPathwaysRow, error)
 	// The procedure's name if an episode at this hospital can be given it now (ListProceduresOffered);
 	// no row if it can't.
 	OfferedProcedureName(ctx context.Context, arg OfferedProcedureNameParams) (string, error)
@@ -662,6 +704,9 @@ type Querier interface {
 	// The right date of birth on an invite link: the episode's count starts again. No row: the link
 	// was locked meanwhile.
 	PassInviteDob(ctx context.Context, id uuid.UUID) (int64, error)
+	// Whether the id is one of the trust's pathways, and whether it's retired: the procedures POST and
+	// PATCH refuse another trust's or a retired one (S60 brief).
+	PathwayIsTheTrusts(ctx context.Context, arg PathwayIsTheTrustsParams) (bool, error)
 	// The trust's record with this national ID, if any, for matching typed details.
 	PatientByNationalID(ctx context.Context, arg PatientByNationalIDParams) (PatientByNationalIDRow, error)
 	// S52: the patient's saved answers for one Question Set, locked until the save commits (no row: none
@@ -676,12 +721,9 @@ type Querier interface {
 	// overwritten, and it runs once per set. No row: answers were saved there first. Revision 1, so a
 	// tab that loaded the set before it was pre-filled (it sends 0) gets the stale 409 (S26).
 	PrefillPatientAnswers(ctx context.Context, arg PrefillPatientAnswersParams) (int64, error)
-	// PROMs on an episode (plan C9, session S57; PRM-01, PRM-02): the plan copied from its procedure,
-	// the baseline forms, and the platform questionnaires of the licensed instruments (migration 00046:
-	// no trust or author, `proms` naming the instrument), published from Go's locked JSON as the
-	// assessments are (assessments.sql).
-	// The procedure's plan as stored, for a new episode or a change of procedure.
-	ProcedurePromsPlan(ctx context.Context, arg ProcedurePromsPlanParams) (ProcedurePromsPlanRow, error)
+	// The steps and the baseline setting a new episode copies from its procedure's pathway, if it has
+	// one. A retired pathway still gives its steps: it stays on the procedures that use it.
+	ProcedurePathway(ctx context.Context, arg ProcedurePathwayParams) (ProcedurePathwayRow, error)
 	// PROMs results (session S59; PRM-05): the change from baseline.
 	// The episode's baseline result for one instrument, as the evaluate service worked it out
 	// (form_outputs, latest first). No row: the patient never completed a baseline for it, so there is
@@ -834,9 +876,10 @@ type Querier interface {
 	// Ties the account to its user in the staff pool at a sign-in found by the verified email (no
 	// account holds that sub yet: the sub is looked up first).
 	SetCognitoSub(ctx context.Context, arg SetCognitoSubParams) error
-	// The episode's copy of its procedure's plan (S57 answers 2), each line marked where its hospital
-	// couldn't use it (answers 3).
-	SetEpisodePromsPlan(ctx context.Context, arg SetEpisodePromsPlanParams) error
+	// --- An episode's own copy of the steps ---
+	// The episode's copy of its procedure's pathway, each form step marked where its hospital couldn't
+	// use its questionnaire (S57 answers 3).
+	SetEpisodePathway(ctx context.Context, arg SetEpisodePathwayParams) error
 	// A status change, with what goes with it: the dates, the cancel reason, and for a re-open
 	// (EPI-07) the review stamp cleared, which unlocks the clinician's answers (they're saved only
 	// while the episode is Ready for review). The caller holds LockEpisodeStatus.
@@ -911,7 +954,7 @@ type Querier interface {
 	// Every read joins only Preopsis's items and the episode's own trust's.
 	// Of these content items, those a trust may use: Preopsis's and its own, with their status.
 	TrustContentItems(ctx context.Context, arg TrustContentItemsParams) ([]TrustContentItemsRow, error)
-	// The trust's check-ins with a published version (S56): the ones a PROMs plan may name (S57).
+	// The trust's check-ins with a published version (S56): the ones a pathway's form step may name (S57, S60).
 	TrustPublishedCheckIns(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
 	// Closing an account (S22, EPI-09): the login goes; every trust's records and episodes stay.
 	// The trust's records of the person leave the account, which a later invite makes again (S15).
@@ -932,6 +975,9 @@ type Querier interface {
 	// A trust's details (S10 answers 3: the platform admin edits them at any time). A code another
 	// trust has fails on orgs_code_upper_key.
 	UpdateOrgDetails(ctx context.Context, arg UpdateOrgDetailsParams) error
+	// A change, with the revision the page loaded: no row means someone else saved first (409 stale),
+	// as a document template's save does (S54).
+	UpdatePathway(ctx context.Context, arg UpdatePathwayParams) (int64, error)
 	UpdateProcedure(ctx context.Context, arg UpdateProcedureParams) error
 	// A sign-in or verification link works once, until it expires. No row: used, locked or expired
 	// meanwhile.

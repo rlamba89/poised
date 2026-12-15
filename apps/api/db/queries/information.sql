@@ -26,8 +26,10 @@ DELETE FROM episode_info_items WHERE episode_id = $1 AND from_procedure;
 -- name: ListEpisodeInfo :many
 -- The episode's list, in order: the procedure's, then a clinician's in the order added. Retired
 -- items come too, for staff; the patient gets the active ones only.
+-- shown_from (S60): an information step's item appears on the patient's home from that day and not
+-- before (answers 4); NULL is S36's behaviour, shown at once. Staff see the date either way.
 SELECT c.id, c.kind, c.title, c.url, c.length_seconds, c.status, i.from_procedure, i.added_at,
-       u.name AS added_by_name
+       i.pathway_step, i.shown_from, u.name AS added_by_name
 FROM episode_info_items i
 JOIN content_items c ON c.id = i.content_item_id AND (c.org_id IS NULL OR c.org_id = sqlc.arg(org_id))
 LEFT JOIN users u ON u.id = i.added_by

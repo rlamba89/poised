@@ -339,7 +339,7 @@ SELECT e.id, e.status, e.procedure_id, coalesce(pr.name, '')::text AS procedure,
        h.timezone AS hospital_time_zone,
        -- S58: the "PROMs follow-up" mark while one is open (question 1), and the opt-out (PRM-04)
        EXISTS (SELECT 1 FROM episode_forms pf WHERE pf.episode_id = e.id AND pf.kind = 'proms'
-               AND pf.proms_at = 'after_discharge' AND pf.status = 'open')::boolean AS proms_follow_up,
+               AND pf.proms_at = 'discharge' AND pf.status = 'open')::boolean AS proms_follow_up,
        e.proms_opted_out_at
 FROM episodes e
 JOIN hospitals h ON h.id = e.hospital_id

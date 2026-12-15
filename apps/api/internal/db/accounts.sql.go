@@ -94,7 +94,7 @@ const closeRecordsFollowupForms = `-- name: CloseRecordsFollowupForms :many
 UPDATE episode_forms f SET status = 'closed', closed_reason = $1
 FROM episodes e
 WHERE e.id = f.episode_id AND e.patient_id = ANY($2::uuid[])
-  AND f.kind = 'proms' AND f.proms_at = 'after_discharge' AND f.status = 'open'
+  AND f.kind = 'proms' AND f.proms_at <> 'baseline' AND f.status = 'open'
 RETURNING f.episode_id
 `
 
@@ -346,12 +346,12 @@ func (q *Queries) FindAccountForRecord(ctx context.Context, arg FindAccountForRe
 
 const finishRecordsFollowups = `-- name: FinishRecordsFollowups :exec
 UPDATE jobs SET done_at = now()
-WHERE kind IN ('followup', 'proms_followup') AND done_at IS NULL
+WHERE kind IN ('followup', 'pathway') AND done_at IS NULL
   AND episode_id IN (SELECT e.id FROM episodes e WHERE e.patient_id = ANY($1::uuid[]))
 `
 
 // Their reminders stop too: each would send a new link. S58: and their PROMs follow-up jobs, whose
-// forms CloseRecordsFollowupForms has just closed (question 6).
+// forms CloseRecordsFollowupForms has just closed (question 6); S60 renamed it the pathway job.
 func (q *Queries) FinishRecordsFollowups(ctx context.Context, patientIds []uuid.UUID) error {
 	_, err := q.db.Exec(ctx, finishRecordsFollowups, patientIds)
 	return err
@@ -486,11 +486,20 @@ const listHome = `-- name: ListHome :many
 SELECT e.id, e.created_at, e.status, e.archived_from, coalesce(pr.name, '')::text AS procedure, f.submitted_at AS patient_submitted_at, e.org_id, e.hospital_id, e.patient_id,
        p.first_name, p.last_name, h.name AS hospital_name, h.timezone, q.name AS questionnaire_name,
        EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started)::boolean AS started,
-       -- S58 (PRM-04): whether the episode has a PROMs follow-up still waiting, so the card can
-       -- offer "Stop these follow-up questionnaires" (test report 1, "found while exploring" 3:
-       -- never when they're all over), and whether they're already stopped.
+       -- S58 (PRM-04): whether the episode has a PROMs follow-up after discharge still waiting, so
+       -- the card can say they are coming (S58 test report 1, "found while exploring" 3: never when
+       -- they're all over). Counted from discharge only, because the "coming after your operation"
+       -- line is about recovery; a questionnaire a pathway asks before the operation isn't one.
        EXISTS (SELECT 1 FROM episode_forms pf WHERE pf.episode_id = e.id AND pf.kind = 'proms'
-               AND pf.proms_at = 'after_discharge' AND pf.status = 'open')::boolean AS has_follow_ups,
+               AND pf.proms_at = 'discharge' AND pf.status = 'open')::boolean AS has_follow_ups,
+       -- Whether the card offers "Stop these questionnaires" (S60 test report 1, F3): any scheduled
+       -- questionnaire still waiting, whatever its anchor, because the opt-out stops them all. One
+       -- before the operation counts only once the patient has really been asked for it; a recovery
+       -- follow-up counts from the discharge, where the card already says they're coming, so the
+       -- button is never offered for something nobody has been told about.
+       EXISTS (SELECT 1 FROM episode_forms pf WHERE pf.episode_id = e.id AND pf.kind = 'proms'
+               AND pf.proms_at <> 'baseline' AND pf.status = 'open'
+               AND (pf.proms_at = 'discharge' OR pf.opened_at IS NOT NULL))::boolean AS has_open_proms,
        e.proms_opted_out_at
 FROM patients p
 JOIN episodes e ON e.patient_id = p.id
@@ -521,6 +530,7 @@ type ListHomeRow struct {
 	QuestionnaireName  string             `json:"questionnaireName"`
 	Started            bool               `json:"started"`
 	HasFollowUps       bool               `json:"hasFollowUps"`
+	HasOpenProms       bool               `json:"hasOpenProms"`
 	PromsOptedOutAt    pgtype.Timestamptz `json:"promsOptedOutAt"`
 }
 
@@ -553,6 +563,7 @@ func (q *Queries) ListHome(ctx context.Context, accountID uuid.NullUUID) ([]List
 			&i.QuestionnaireName,
 			&i.Started,
 			&i.HasFollowUps,
+			&i.HasOpenProms,
 			&i.PromsOptedOutAt,
 		); err != nil {
 			return nil, err

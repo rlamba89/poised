@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const addEpisodeInfo = `-- name: AddEpisodeInfo :execrows
@@ -70,7 +71,7 @@ func (q *Queries) CopyProcedureInfo(ctx context.Context, arg CopyProcedureInfoPa
 
 const listEpisodeInfo = `-- name: ListEpisodeInfo :many
 SELECT c.id, c.kind, c.title, c.url, c.length_seconds, c.status, i.from_procedure, i.added_at,
-       u.name AS added_by_name
+       i.pathway_step, i.shown_from, u.name AS added_by_name
 FROM episode_info_items i
 JOIN content_items c ON c.id = i.content_item_id AND (c.org_id IS NULL OR c.org_id = $1)
 LEFT JOIN users u ON u.id = i.added_by
@@ -84,19 +85,23 @@ type ListEpisodeInfoParams struct {
 }
 
 type ListEpisodeInfoRow struct {
-	ID            uuid.UUID `json:"id"`
-	Kind          string    `json:"kind"`
-	Title         string    `json:"title"`
-	Url           string    `json:"url"`
-	LengthSeconds *int32    `json:"lengthSeconds"`
-	Status        string    `json:"status"`
-	FromProcedure bool      `json:"fromProcedure"`
-	AddedAt       time.Time `json:"addedAt"`
-	AddedByName   *string   `json:"addedByName"`
+	ID            uuid.UUID     `json:"id"`
+	Kind          string        `json:"kind"`
+	Title         string        `json:"title"`
+	Url           string        `json:"url"`
+	LengthSeconds *int32        `json:"lengthSeconds"`
+	Status        string        `json:"status"`
+	FromProcedure bool          `json:"fromProcedure"`
+	AddedAt       time.Time     `json:"addedAt"`
+	PathwayStep   uuid.NullUUID `json:"pathwayStep"`
+	ShownFrom     pgtype.Date   `json:"shownFrom"`
+	AddedByName   *string       `json:"addedByName"`
 }
 
 // The episode's list, in order: the procedure's, then a clinician's in the order added. Retired
 // items come too, for staff; the patient gets the active ones only.
+// shown_from (S60): an information step's item appears on the patient's home from that day and not
+// before (answers 4); NULL is S36's behaviour, shown at once. Staff see the date either way.
 func (q *Queries) ListEpisodeInfo(ctx context.Context, arg ListEpisodeInfoParams) ([]ListEpisodeInfoRow, error) {
 	rows, err := q.db.Query(ctx, listEpisodeInfo, arg.OrgID, arg.EpisodeID)
 	if err != nil {
@@ -115,6 +120,8 @@ func (q *Queries) ListEpisodeInfo(ctx context.Context, arg ListEpisodeInfoParams
 			&i.Status,
 			&i.FromProcedure,
 			&i.AddedAt,
+			&i.PathwayStep,
+			&i.ShownFrom,
 			&i.AddedByName,
 		); err != nil {
 			return nil, err

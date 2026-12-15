@@ -108,7 +108,7 @@ WHERE h.id = $1;
 -- its PROMs follow-ups is still open, so auto-archive waits for it (S58 question 1).
 SELECT e.id, e.status, e.discharged_at, e.last_activity_at, u.created_at AS unarchived_at,
        EXISTS (SELECT 1 FROM episode_forms f WHERE f.episode_id = e.id AND f.kind = 'proms'
-               AND f.proms_at = 'after_discharge' AND f.status = 'open')::boolean AS proms_open
+               AND f.proms_at <> 'baseline' AND f.status = 'open')::boolean AS proms_open
 FROM episodes e
 LEFT JOIN episode_status_events u ON u.episode_id = e.id AND u.move = 'unarchive'
     AND NOT EXISTS (SELECT 1 FROM episode_status_events v WHERE v.episode_id = e.id AND v.move = 'unarchive' AND v.seq > u.seq)
@@ -121,26 +121,29 @@ ORDER BY e.created_at, e.id;
 UPDATE episodes SET archived_from = status, status = 'archived', revision = revision + 1
 WHERE id = sqlc.arg(id) AND status = sqlc.arg(status) AND last_activity_at = sqlc.arg(last_activity_at);
 
--- The PROMs follow-up job (S58, PRM-03): one per episode, made when it's discharged. It opens each
--- follow-up form on its due day with its message, reminds once 7 days later and marks the window's
--- end Missed (internal/proms.Decide decides; the job does what it says).
+-- The pathway job (S58's PROMs follow-up job, widened in S60): one per episode. It opens each
+-- scheduled form on its due day with its message, reminds once 7 days later, marks the window's end
+-- Missed (internal/proms.Decide decides; the job does what it says), and makes each task step's
+-- task on its day (S60).
 
--- name: AddPromsFollowupJob :exec
--- The episode's follow-up job, made or brought forward at discharge (a new discharge date can
--- make the first one earlier).
-INSERT INTO jobs (kind, episode_id, run_at) VALUES ('proms_followup', sqlc.arg(episode_id), sqlc.arg(run_at))
-ON CONFLICT (episode_id) WHERE kind = 'proms_followup' AND done_at IS NULL
+-- name: AddPathwayJob :exec
+-- The episode's pathway job, made or brought forward whenever its steps are scheduled again (a new
+-- date can make the first one earlier).
+INSERT INTO jobs (kind, episode_id, run_at) VALUES ('pathway', sqlc.arg(episode_id), sqlc.arg(run_at))
+ON CONFLICT (episode_id) WHERE kind = 'pathway' AND done_at IS NULL
 DO UPDATE SET run_at = least(jobs.run_at, EXCLUDED.run_at), attempts = 0, last_error = '';
 
--- name: FinishPromsFollowupJob :exec
--- Nothing is left to follow up (the discharge was undone, or every form is finished).
-UPDATE jobs SET done_at = now() WHERE episode_id = $1 AND kind = 'proms_followup' AND done_at IS NULL;
+-- name: FinishPathwayJob :exec
+-- Nothing is left to do (the discharge was undone, or every step is finished).
+UPDATE jobs SET done_at = now() WHERE episode_id = $1 AND kind = 'pathway' AND done_at IS NULL;
 
--- name: GetPromsFollowup :one
--- What the PROMs follow-up decides on: whether the patient has opted out (PRM-04), the hospital's
--- zone and settings (the instrument must still be allowed there, PRM-08) and whether both the
--- trust and the hospital are active. No row: cancelled or archived, so the follow-ups have ended.
-SELECT e.id, e.org_id, e.hospital_id, e.proms_opted_out_at,
+-- name: GetPathwayEpisode :one
+-- What the pathway job decides on: its steps and anchor dates, whether the patient has opted out of
+-- the questionnaires (PRM-04), the hospital's zone and settings (the instrument must still be
+-- allowed there, PRM-08) and whether both the trust and the hospital are active. No row: cancelled
+-- or archived, so its steps have ended.
+SELECT e.id, e.org_id, e.hospital_id, e.proms_opted_out_at, e.pathway,
+       e.created_at, e.poa_date, e.planned_date, e.discharged_at,
        (o.status = 'active' AND h.status = 'active')::boolean AS open,
        h.timezone, h.settings AS hospital_settings, o.settings AS org_settings
 FROM episodes e
@@ -149,13 +152,14 @@ JOIN orgs o ON o.id = e.org_id
 WHERE e.id = $1 AND e.status NOT IN ('cancelled', 'archived');
 
 -- name: ListFollowupForms :many
--- The episode's follow-ups as the schedule reads them, earliest first.
-SELECT f.id, f.proms::text AS proms, f.proms_days, f.status, f.due_at, f.closes_at, f.opened_at, f.reminded_at, f.told_at,
-       q.name
+-- The episode's scheduled forms as the schedule reads them, earliest first (every anchor but the
+-- baseline, which has no dates).
+SELECT f.id, f.proms::text AS proms, f.proms_at::text AS proms_at, f.proms_days, f.status, f.due_at, f.closes_at,
+       f.opened_at, f.reminded_at, f.told_at, q.name
 FROM episode_forms f
 JOIN questionnaire_versions v ON v.id = f.version_id
 JOIN questionnaires q ON q.id = v.questionnaire_id
-WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'after_discharge'
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at <> 'baseline'
 ORDER BY f.due_at, f.proms, f.id;
 
 -- name: OpenFollowupForm :execrows
@@ -164,20 +168,20 @@ ORDER BY f.due_at, f.proms, f.id;
 -- the patient gets one message, not two. No row: another runner took it, or it isn't open.
 UPDATE episode_forms SET opened_at = sqlc.arg(now)::timestamptz,
        reminded_at = CASE WHEN sqlc.arg(reminded)::boolean THEN sqlc.arg(now)::timestamptz ELSE NULL END
-WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open' AND opened_at IS NULL;
+WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open' AND opened_at IS NULL;
 
 -- name: RemindFollowupForm :execrows
 -- The same for the one reminder. No row: already sent, or the form isn't open any more.
 UPDATE episode_forms SET reminded_at = sqlc.arg(now)::timestamptz
-WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open'
   AND opened_at IS NOT NULL AND reminded_at IS NULL;
 
 -- name: TellFollowupForm :exec
 -- A message reached the patient. Without this the episode shows "Not told" (S58 question 5).
 UPDATE episode_forms SET told_at = sqlc.arg(now)::timestamptz
-WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at = 'after_discharge' AND told_at IS NULL;
+WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at <> 'baseline' AND told_at IS NULL;
 
 -- name: MissFollowupForm :execrows
 -- The window closed with no answer (PRM-03). No row: it was answered or ended meanwhile.
 UPDATE episode_forms SET status = 'missed', closed_reason = sqlc.arg(reason)
-WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open';
+WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open';

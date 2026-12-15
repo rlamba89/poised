@@ -7,7 +7,7 @@
 -- else the trust-wide ones and those of the hospitals listed. Retired ones included.
 SELECT p.id, p.name, p.code, p.specialty, p.hospital_id, h.name AS hospital_name,
        p.default_questionnaire_id, q.name AS default_questionnaire_name,
-       p.info_content, p.proms_plan, p.proms_with_hq, p.retired, p.updated_at,
+       p.info_content, p.pathway_id, w.name AS pathway_name, w.retired AS pathway_retired, p.retired, p.updated_at,
        -- The Information list's items (S36), in order: each one's kind, title and status, so the page
        -- can name a retired one. Only Preopsis's and this trust's items are ever found.
        (SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'kind', c.kind, 'title', c.title, 'status', c.status) ORDER BY x.ord), '[]'::jsonb)
@@ -16,6 +16,7 @@ SELECT p.id, p.name, p.code, p.specialty, p.hospital_id, h.name AS hospital_name
 FROM procedures p
 LEFT JOIN hospitals h ON h.id = p.hospital_id
 LEFT JOIN questionnaires q ON q.id = p.default_questionnaire_id
+LEFT JOIN pathways w ON w.id = p.pathway_id
 WHERE p.org_id = sqlc.arg(org_id)
   AND (p.hospital_id IS NULL OR sqlc.arg(all_hospitals)::boolean OR p.hospital_id = ANY (sqlc.arg(hospital_ids)::uuid[]))
 ORDER BY p.retired, lower(p.name), p.id;
@@ -38,21 +39,21 @@ WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id)
 
 -- name: GetProcedure :one
 -- One of the trust's procedures, as stored, for a change.
-SELECT id, name, code, specialty, hospital_id, default_questionnaire_id, info_content, proms_plan, proms_with_hq, retired
+SELECT id, name, code, specialty, hospital_id, default_questionnaire_id, info_content, pathway_id, retired
 FROM procedures WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id)
 FOR UPDATE;
 
 -- name: CreateProcedure :one
-INSERT INTO procedures (org_id, hospital_id, name, code, specialty, default_questionnaire_id, info_content, proms_plan, proms_with_hq, updated_by)
+INSERT INTO procedures (org_id, hospital_id, name, code, specialty, default_questionnaire_id, info_content, pathway_id, updated_by)
 VALUES (sqlc.arg(org_id), sqlc.arg(hospital_id), sqlc.arg(name), sqlc.arg(code), sqlc.arg(specialty),
-        sqlc.arg(default_questionnaire_id), sqlc.arg(info_content), sqlc.arg(proms_plan), sqlc.arg(proms_with_hq), sqlc.arg(updated_by))
+        sqlc.arg(default_questionnaire_id), sqlc.arg(info_content), sqlc.arg(pathway_id), sqlc.arg(updated_by))
 RETURNING id;
 
 -- name: UpdateProcedure :exec
 UPDATE procedures
 SET hospital_id = sqlc.arg(hospital_id), name = sqlc.arg(name), code = sqlc.arg(code), specialty = sqlc.arg(specialty),
     default_questionnaire_id = sqlc.arg(default_questionnaire_id), info_content = sqlc.arg(info_content), retired = sqlc.arg(retired),
-    proms_plan = sqlc.arg(proms_plan), proms_with_hq = sqlc.arg(proms_with_hq),
+    pathway_id = sqlc.arg(pathway_id),
     updated_by = sqlc.arg(updated_by), updated_at = now()
 WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id);
 
@@ -67,7 +68,7 @@ WHERE h.id = sqlc.arg(hospital_id) AND h.org_id = sqlc.arg(org_id);
 SELECT count(*) FROM procedures WHERE org_id = sqlc.arg(org_id) AND id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: TrustPublishedCheckIns :many
--- The trust's check-ins with a published version (S56): the ones a PROMs plan may name (S57).
+-- The trust's check-ins with a published version (S56): the ones a pathway's form step may name (S57, S60).
 SELECT DISTINCT q.id FROM questionnaires q
 JOIN questionnaire_versions v ON v.questionnaire_id = q.id AND v.status = 'published'
 WHERE q.org_id = sqlc.arg(org_id)::uuid AND q.checkin;

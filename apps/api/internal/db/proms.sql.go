@@ -16,18 +16,27 @@ import (
 
 const addFollowupForm = `-- name: AddFollowupForm :execrows
 INSERT INTO episode_forms (episode_id, version_id, kind, proms, proms_at, proms_days, due_at, closes_at, status, closed_reason)
-VALUES ($1, $2, 'proms', $3, 'after_discharge', $4,
-        $5, $6, $7, $8)
+VALUES ($1, $2, 'proms', $3, $4, $5,
+        $6, $7, $8, $9)
 ON CONFLICT (episode_id, proms, proms_at, coalesce(proms_days, 0)) WHERE kind = 'proms'
 DO UPDATE SET version_id = EXCLUDED.version_id, due_at = EXCLUDED.due_at, closes_at = EXCLUDED.closes_at,
               status = EXCLUDED.status, closed_reason = EXCLUDED.closed_reason
 WHERE episode_forms.opened_at IS NULL AND episode_forms.status <> 'submitted'
+  -- Only when its **dates** really move (S60; test report 1, F5). The episode's steps are written
+  -- again whenever any one of its dates moves, so a discharge re-writes the steps counted from the
+  -- operation too; taking the status from the new discharge there put a questionnaire that was
+  -- already over — Missed before the patient could be asked — back to Not due, and said in the
+  -- General notes that it had just been scheduled. A row the schedule leaves where it is counts no
+  -- row either, so a change that didn't touch the questionnaires says nothing about them.
+  AND (episode_forms.version_id, episode_forms.due_at, episode_forms.closes_at)
+      IS DISTINCT FROM (EXCLUDED.version_id, EXCLUDED.due_at, EXCLUDED.closes_at)
 `
 
 type AddFollowupFormParams struct {
 	EpisodeID uuid.UUID          `json:"episodeId"`
 	VersionID uuid.UUID          `json:"versionId"`
 	Proms     *string            `json:"proms"`
+	At        *string            `json:"at"`
 	Days      *int32             `json:"days"`
 	DueAt     pgtype.Timestamptz `json:"dueAt"`
 	ClosesAt  pgtype.Timestamptz `json:"closesAt"`
@@ -49,6 +58,7 @@ func (q *Queries) AddFollowupForm(ctx context.Context, arg AddFollowupFormParams
 		arg.EpisodeID,
 		arg.VersionID,
 		arg.Proms,
+		arg.At,
 		arg.Days,
 		arg.DueAt,
 		arg.ClosesAt,
@@ -107,7 +117,7 @@ func (q *Queries) ClearUntouchedPromsPrefill(ctx context.Context, arg ClearUntou
 
 const closeFollowupForm = `-- name: CloseFollowupForm :execrows
 UPDATE episode_forms SET status = 'closed', closed_reason = $1
-WHERE id = $2 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+WHERE id = $2 AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open'
 `
 
 type CloseFollowupFormParams struct {
@@ -127,7 +137,7 @@ func (q *Queries) CloseFollowupForm(ctx context.Context, arg CloseFollowupFormPa
 
 const closeOpenFollowups = `-- name: CloseOpenFollowups :execrows
 UPDATE episode_forms SET status = $1, closed_reason = $2
-WHERE episode_id = $3 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+WHERE episode_id = $3 AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open'
 `
 
 type CloseOpenFollowupsParams struct {
@@ -146,20 +156,6 @@ func (q *Queries) CloseOpenFollowups(ctx context.Context, arg CloseOpenFollowups
 	return result.RowsAffected(), nil
 }
 
-const countOpenFollowups = `-- name: CountOpenFollowups :one
-SELECT count(*)::int FROM episode_forms
-WHERE episode_id = $1 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
-`
-
-// How many of the episode's follow-ups are still open (not due yet, or waiting for an answer):
-// whether it keeps its "PROMs follow-up" job and mark.
-func (q *Queries) CountOpenFollowups(ctx context.Context, episodeID uuid.UUID) (int32, error) {
-	row := q.db.QueryRow(ctx, countOpenFollowups, episodeID)
-	var column_1 int32
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const deleteUnstartedBaselineForms = `-- name: DeleteUnstartedBaselineForms :exec
 DELETE FROM episode_forms f
 WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'baseline' AND f.status = 'open'
@@ -176,18 +172,23 @@ func (q *Queries) DeleteUnstartedBaselineForms(ctx context.Context, episodeID uu
 	return err
 }
 
-const deleteUnstartedFollowupForms = `-- name: DeleteUnstartedFollowupForms :execrows
+const deleteUnstartedFollowupForms = `-- name: DeleteUnstartedFollowupForms :many
 DELETE FROM episode_forms f
-WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'after_discharge'
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at <> 'baseline'
   AND f.status <> 'submitted' AND (f.status = 'open' OR f.opened_at IS NULL)
-  AND NOT (f.opened_at IS NOT NULL
-    AND (f.proms || ':' || coalesce(f.proms_days, 0)) = ANY (coalesce($2::text[], '{}'::text[])))
+  AND (f.proms || ':' || f.proms_at || ':' || coalesce(f.proms_days, 0)) <> ALL (coalesce($2::text[], '{}'::text[]))
   AND NOT EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started)
+RETURNING f.proms_at::text AS proms_at, coalesce(f.proms_days, 0)::int AS proms_days
 `
 
 type DeleteUnstartedFollowupFormsParams struct {
 	EpisodeID uuid.UUID `json:"episodeId"`
 	Keep      []string  `json:"keep"`
+}
+
+type DeleteUnstartedFollowupFormsRow struct {
+	PromsAt   string `json:"promsAt"`
+	PromsDays int32  `json:"promsDays"`
 }
 
 // Undoing the discharge (question 2), and the first half of a change of procedure (answer 9): the
@@ -200,55 +201,35 @@ type DeleteUnstartedFollowupFormsParams struct {
 // resume months later to revive, and nothing could ever re-date them. One the patient has been
 // asked for and that has finished keeps its row, because it records that they were asked.
 //
-// keep names the lines the caller is about to write, as '<proms>:<days>' (verification 6, finding
-// 1): one of those the patient has **already been asked for** stays as it is, because the new
-// plan asks the very same instrument at the very same time point, and AddFollowupForm's own guard
-// then leaves it alone. Without it a change of procedure threw away opened_at and told_at and
-// asked the patient a second time for the same questionnaire. The undo passes none: every
-// unstarted form goes with the discharge that dated it.
-func (q *Queries) DeleteUnstartedFollowupForms(ctx context.Context, arg DeleteUnstartedFollowupFormsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteUnstartedFollowupForms, arg.EpisodeID, arg.Keep)
+// keep names the lines the caller is about to write, as '<proms>:<anchor>:<days>' (verification 6,
+// finding 1): one of those stays as it is, because the schedule still asks the very same
+// questionnaire at the very same time point, and AddFollowupForm then re-dates it in place if its
+// dates have moved and leaves it alone if they haven't. Without it a change of procedure threw away
+// opened_at and told_at and asked the patient a second time for the same questionnaire; keeping
+// only the rows already asked for threw away one that was over before anyone could be asked and
+// started it again (S60 test report 1, F4 and F5). The undo passes none: every unstarted form goes
+// with the discharge that dated it.
+//
+// It returns what it removed, so the General notes can say whether those were follow-ups after
+// discharge or questionnaires at another time point (test report 1, F7).
+func (q *Queries) DeleteUnstartedFollowupForms(ctx context.Context, arg DeleteUnstartedFollowupFormsParams) ([]DeleteUnstartedFollowupFormsRow, error) {
+	rows, err := q.db.Query(ctx, deleteUnstartedFollowupForms, arg.EpisodeID, arg.Keep)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
-}
-
-const episodePromsPlan = `-- name: EpisodePromsPlan :one
-SELECT e.proms_plan, e.proms_with_hq, h.name AS hospital_name, h.timezone,
-       e.proms_opted_out_at, e.proms_opted_out_by, e.proms_opted_out_reason, u.name AS proms_opted_out_by_name
-FROM episodes e JOIN hospitals h ON h.id = e.hospital_id
-LEFT JOIN users u ON u.id = e.proms_opted_out_by
-WHERE e.id = $1
-`
-
-type EpisodePromsPlanRow struct {
-	PromsPlan           json.RawMessage    `json:"promsPlan"`
-	PromsWithHq         bool               `json:"promsWithHq"`
-	HospitalName        string             `json:"hospitalName"`
-	Timezone            *string            `json:"timezone"`
-	PromsOptedOutAt     pgtype.Timestamptz `json:"promsOptedOutAt"`
-	PromsOptedOutBy     uuid.NullUUID      `json:"promsOptedOutBy"`
-	PromsOptedOutReason string             `json:"promsOptedOutReason"`
-	PromsOptedOutByName *string            `json:"promsOptedOutByName"`
-}
-
-// The episode's copy of its plan, for its PROMs panel, with its hospital's name ("not at …").
-// S58: with the episode's opt-out (PRM-04) and who stopped it.
-func (q *Queries) EpisodePromsPlan(ctx context.Context, id uuid.UUID) (EpisodePromsPlanRow, error) {
-	row := q.db.QueryRow(ctx, episodePromsPlan, id)
-	var i EpisodePromsPlanRow
-	err := row.Scan(
-		&i.PromsPlan,
-		&i.PromsWithHq,
-		&i.HospitalName,
-		&i.Timezone,
-		&i.PromsOptedOutAt,
-		&i.PromsOptedOutBy,
-		&i.PromsOptedOutReason,
-		&i.PromsOptedOutByName,
-	)
-	return i, err
+	defer rows.Close()
+	items := []DeleteUnstartedFollowupFormsRow{}
+	for rows.Next() {
+		var i DeleteUnstartedFollowupFormsRow
+		if err := rows.Scan(&i.PromsAt, &i.PromsDays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listEpisodePromsForms = `-- name: ListEpisodePromsForms :many
@@ -355,9 +336,14 @@ func (q *Queries) ListEpisodePromsForms(ctx context.Context, episodeID uuid.UUID
 }
 
 const lockPromsDefinition = `-- name: LockPromsDefinition :exec
+
 SELECT pg_advisory_xact_lock(hashtext('proms:' || $1::text))
 `
 
+// PROMs on an episode (plan C9, session S57; PRM-01, PRM-02): the plan copied from its procedure,
+// the baseline forms, and the platform questionnaires of the licensed instruments (migration 00046:
+// no trust or author, `proms` naming the instrument), published from Go's locked JSON as the
+// assessments are (assessments.sql).
 // Two episodes made at once publish an instrument's version once.
 func (q *Queries) LockPromsDefinition(ctx context.Context, instrument string) error {
 	_, err := q.db.Exec(ctx, lockPromsDefinition, instrument)
@@ -414,33 +400,6 @@ func (q *Queries) OptOutEpisodeProms(ctx context.Context, arg OptOutEpisodeProms
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const procedurePromsPlan = `-- name: ProcedurePromsPlan :one
-
-SELECT proms_plan, proms_with_hq FROM procedures WHERE id = $1 AND org_id = $2
-`
-
-type ProcedurePromsPlanParams struct {
-	ID    uuid.UUID `json:"id"`
-	OrgID uuid.UUID `json:"orgId"`
-}
-
-type ProcedurePromsPlanRow struct {
-	PromsPlan   json.RawMessage `json:"promsPlan"`
-	PromsWithHq bool            `json:"promsWithHq"`
-}
-
-// PROMs on an episode (plan C9, session S57; PRM-01, PRM-02): the plan copied from its procedure,
-// the baseline forms, and the platform questionnaires of the licensed instruments (migration 00046:
-// no trust or author, `proms` naming the instrument), published from Go's locked JSON as the
-// assessments are (assessments.sql).
-// The procedure's plan as stored, for a new episode or a change of procedure.
-func (q *Queries) ProcedurePromsPlan(ctx context.Context, arg ProcedurePromsPlanParams) (ProcedurePromsPlanRow, error) {
-	row := q.db.QueryRow(ctx, procedurePromsPlan, arg.ID, arg.OrgID)
-	var i ProcedurePromsPlanRow
-	err := row.Scan(&i.PromsPlan, &i.PromsWithHq)
-	return i, err
 }
 
 const promsBaselineResult = `-- name: PromsBaselineResult :one
@@ -509,7 +468,7 @@ SELECT e.id AS episode_id, e.hospital_id, h.name AS hospital_name,
        o.result, b.result AS baseline_result
 FROM episodes e
 JOIN hospitals h ON h.id = e.hospital_id
-JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'proms' AND f.proms_at = 'after_discharge'
+JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'proms' AND f.proms_at <> 'baseline'
 JOIN questionnaire_versions v ON v.id = f.version_id
 JOIN questionnaires qn ON qn.id = v.questionnaire_id
 LEFT JOIN LATERAL (SELECT x.result FROM form_outputs x WHERE x.episode_form_id = f.id ORDER BY x.id DESC LIMIT 1) o ON true
@@ -681,7 +640,7 @@ func (q *Queries) RefillPromsAnswers(ctx context.Context, arg RefillPromsAnswers
 
 const reopenFollowups = `-- name: ReopenFollowups :execrows
 UPDATE episode_forms SET status = 'open', closed_reason = NULL
-WHERE episode_id = $1 AND kind = 'proms' AND proms_at = 'after_discharge'
+WHERE episode_id = $1 AND kind = 'proms' AND proms_at <> 'baseline'
   AND status = 'opted_out' AND closes_at > $2::timestamptz
 `
 
@@ -712,23 +671,6 @@ func (q *Queries) ResumeEpisodeProms(ctx context.Context, id uuid.UUID) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const setEpisodePromsPlan = `-- name: SetEpisodePromsPlan :exec
-UPDATE episodes SET proms_plan = $1, proms_with_hq = $2 WHERE id = $3
-`
-
-type SetEpisodePromsPlanParams struct {
-	Plan   json.RawMessage `json:"plan"`
-	WithHq bool            `json:"withHq"`
-	ID     uuid.UUID       `json:"id"`
-}
-
-// The episode's copy of its procedure's plan (S57 answers 2), each line marked where its hospital
-// couldn't use it (answers 3).
-func (q *Queries) SetEpisodePromsPlan(ctx context.Context, arg SetEpisodePromsPlanParams) error {
-	_, err := q.db.Exec(ctx, setEpisodePromsPlan, arg.Plan, arg.WithHq, arg.ID)
-	return err
 }
 
 const submitPromsForm = `-- name: SubmitPromsForm :execrows

@@ -29,25 +29,26 @@ func (q *Queries) AddAutoArchiveJob(ctx context.Context, arg AddAutoArchiveJobPa
 	return err
 }
 
-const addPromsFollowupJob = `-- name: AddPromsFollowupJob :exec
+const addPathwayJob = `-- name: AddPathwayJob :exec
 
-INSERT INTO jobs (kind, episode_id, run_at) VALUES ('proms_followup', $1, $2)
-ON CONFLICT (episode_id) WHERE kind = 'proms_followup' AND done_at IS NULL
+INSERT INTO jobs (kind, episode_id, run_at) VALUES ('pathway', $1, $2)
+ON CONFLICT (episode_id) WHERE kind = 'pathway' AND done_at IS NULL
 DO UPDATE SET run_at = least(jobs.run_at, EXCLUDED.run_at), attempts = 0, last_error = ''
 `
 
-type AddPromsFollowupJobParams struct {
+type AddPathwayJobParams struct {
 	EpisodeID uuid.NullUUID `json:"episodeId"`
 	RunAt     time.Time     `json:"runAt"`
 }
 
-// The PROMs follow-up job (S58, PRM-03): one per episode, made when it's discharged. It opens each
-// follow-up form on its due day with its message, reminds once 7 days later and marks the window's
-// end Missed (internal/proms.Decide decides; the job does what it says).
-// The episode's follow-up job, made or brought forward at discharge (a new discharge date can
-// make the first one earlier).
-func (q *Queries) AddPromsFollowupJob(ctx context.Context, arg AddPromsFollowupJobParams) error {
-	_, err := q.db.Exec(ctx, addPromsFollowupJob, arg.EpisodeID, arg.RunAt)
+// The pathway job (S58's PROMs follow-up job, widened in S60): one per episode. It opens each
+// scheduled form on its due day with its message, reminds once 7 days later, marks the window's end
+// Missed (internal/proms.Decide decides; the job does what it says), and makes each task step's
+// task on its day (S60).
+// The episode's pathway job, made or brought forward whenever its steps are scheduled again (a new
+// date can make the first one earlier).
+func (q *Queries) AddPathwayJob(ctx context.Context, arg AddPathwayJobParams) error {
+	_, err := q.db.Exec(ctx, addPathwayJob, arg.EpisodeID, arg.RunAt)
 	return err
 }
 
@@ -166,13 +167,13 @@ func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) error {
 	return err
 }
 
-const finishPromsFollowupJob = `-- name: FinishPromsFollowupJob :exec
-UPDATE jobs SET done_at = now() WHERE episode_id = $1 AND kind = 'proms_followup' AND done_at IS NULL
+const finishPathwayJob = `-- name: FinishPathwayJob :exec
+UPDATE jobs SET done_at = now() WHERE episode_id = $1 AND kind = 'pathway' AND done_at IS NULL
 `
 
-// Nothing is left to follow up (the discharge was undone, or every form is finished).
-func (q *Queries) FinishPromsFollowupJob(ctx context.Context, episodeID uuid.NullUUID) error {
-	_, err := q.db.Exec(ctx, finishPromsFollowupJob, episodeID)
+// Nothing is left to do (the discharge was undone, or every step is finished).
+func (q *Queries) FinishPathwayJob(ctx context.Context, episodeID uuid.NullUUID) error {
+	_, err := q.db.Exec(ctx, finishPathwayJob, episodeID)
 	return err
 }
 
@@ -254,8 +255,9 @@ func (q *Queries) GetFollowup(ctx context.Context, id uuid.UUID) (GetFollowupRow
 	return i, err
 }
 
-const getPromsFollowup = `-- name: GetPromsFollowup :one
-SELECT e.id, e.org_id, e.hospital_id, e.proms_opted_out_at,
+const getPathwayEpisode = `-- name: GetPathwayEpisode :one
+SELECT e.id, e.org_id, e.hospital_id, e.proms_opted_out_at, e.pathway,
+       e.created_at, e.poa_date, e.planned_date, e.discharged_at,
        (o.status = 'active' AND h.status = 'active')::boolean AS open,
        h.timezone, h.settings AS hospital_settings, o.settings AS org_settings
 FROM episodes e
@@ -264,28 +266,39 @@ JOIN orgs o ON o.id = e.org_id
 WHERE e.id = $1 AND e.status NOT IN ('cancelled', 'archived')
 `
 
-type GetPromsFollowupRow struct {
+type GetPathwayEpisodeRow struct {
 	ID               uuid.UUID          `json:"id"`
 	OrgID            uuid.UUID          `json:"orgId"`
 	HospitalID       uuid.UUID          `json:"hospitalId"`
 	PromsOptedOutAt  pgtype.Timestamptz `json:"promsOptedOutAt"`
+	Pathway          json.RawMessage    `json:"pathway"`
+	CreatedAt        time.Time          `json:"createdAt"`
+	PoaDate          pgtype.Date        `json:"poaDate"`
+	PlannedDate      pgtype.Date        `json:"plannedDate"`
+	DischargedAt     pgtype.Date        `json:"dischargedAt"`
 	Open             bool               `json:"open"`
 	Timezone         *string            `json:"timezone"`
 	HospitalSettings json.RawMessage    `json:"hospitalSettings"`
 	OrgSettings      json.RawMessage    `json:"orgSettings"`
 }
 
-// What the PROMs follow-up decides on: whether the patient has opted out (PRM-04), the hospital's
-// zone and settings (the instrument must still be allowed there, PRM-08) and whether both the
-// trust and the hospital are active. No row: cancelled or archived, so the follow-ups have ended.
-func (q *Queries) GetPromsFollowup(ctx context.Context, id uuid.UUID) (GetPromsFollowupRow, error) {
-	row := q.db.QueryRow(ctx, getPromsFollowup, id)
-	var i GetPromsFollowupRow
+// What the pathway job decides on: its steps and anchor dates, whether the patient has opted out of
+// the questionnaires (PRM-04), the hospital's zone and settings (the instrument must still be
+// allowed there, PRM-08) and whether both the trust and the hospital are active. No row: cancelled
+// or archived, so its steps have ended.
+func (q *Queries) GetPathwayEpisode(ctx context.Context, id uuid.UUID) (GetPathwayEpisodeRow, error) {
+	row := q.db.QueryRow(ctx, getPathwayEpisode, id)
+	var i GetPathwayEpisodeRow
 	err := row.Scan(
 		&i.ID,
 		&i.OrgID,
 		&i.HospitalID,
 		&i.PromsOptedOutAt,
+		&i.Pathway,
+		&i.CreatedAt,
+		&i.PoaDate,
+		&i.PlannedDate,
+		&i.DischargedAt,
 		&i.Open,
 		&i.Timezone,
 		&i.HospitalSettings,
@@ -349,7 +362,7 @@ func (q *Queries) HospitalsWithoutAutoArchive(ctx context.Context) ([]HospitalsW
 const listArchiveCandidates = `-- name: ListArchiveCandidates :many
 SELECT e.id, e.status, e.discharged_at, e.last_activity_at, u.created_at AS unarchived_at,
        EXISTS (SELECT 1 FROM episode_forms f WHERE f.episode_id = e.id AND f.kind = 'proms'
-               AND f.proms_at = 'after_discharge' AND f.status = 'open')::boolean AS proms_open
+               AND f.proms_at <> 'baseline' AND f.status = 'open')::boolean AS proms_open
 FROM episodes e
 LEFT JOIN episode_status_events u ON u.episode_id = e.id AND u.move = 'unarchive'
     AND NOT EXISTS (SELECT 1 FROM episode_status_events v WHERE v.episode_id = e.id AND v.move = 'unarchive' AND v.seq > u.seq)
@@ -397,18 +410,19 @@ func (q *Queries) ListArchiveCandidates(ctx context.Context, hospitalID uuid.UUI
 }
 
 const listFollowupForms = `-- name: ListFollowupForms :many
-SELECT f.id, f.proms::text AS proms, f.proms_days, f.status, f.due_at, f.closes_at, f.opened_at, f.reminded_at, f.told_at,
-       q.name
+SELECT f.id, f.proms::text AS proms, f.proms_at::text AS proms_at, f.proms_days, f.status, f.due_at, f.closes_at,
+       f.opened_at, f.reminded_at, f.told_at, q.name
 FROM episode_forms f
 JOIN questionnaire_versions v ON v.id = f.version_id
 JOIN questionnaires q ON q.id = v.questionnaire_id
-WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at = 'after_discharge'
+WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at <> 'baseline'
 ORDER BY f.due_at, f.proms, f.id
 `
 
 type ListFollowupFormsRow struct {
 	ID         uuid.UUID          `json:"id"`
 	Proms      string             `json:"proms"`
+	PromsAt    string             `json:"promsAt"`
 	PromsDays  *int32             `json:"promsDays"`
 	Status     string             `json:"status"`
 	DueAt      pgtype.Timestamptz `json:"dueAt"`
@@ -419,7 +433,8 @@ type ListFollowupFormsRow struct {
 	Name       string             `json:"name"`
 }
 
-// The episode's follow-ups as the schedule reads them, earliest first.
+// The episode's scheduled forms as the schedule reads them, earliest first (every anchor but the
+// baseline, which has no dates).
 func (q *Queries) ListFollowupForms(ctx context.Context, episodeID uuid.UUID) ([]ListFollowupFormsRow, error) {
 	rows, err := q.db.Query(ctx, listFollowupForms, episodeID)
 	if err != nil {
@@ -432,6 +447,7 @@ func (q *Queries) ListFollowupForms(ctx context.Context, episodeID uuid.UUID) ([
 		if err := rows.Scan(
 			&i.ID,
 			&i.Proms,
+			&i.PromsAt,
 			&i.PromsDays,
 			&i.Status,
 			&i.DueAt,
@@ -484,7 +500,7 @@ func (q *Queries) MarkNotResponding(ctx context.Context, arg MarkNotRespondingPa
 
 const missFollowupForm = `-- name: MissFollowupForm :execrows
 UPDATE episode_forms SET status = 'missed', closed_reason = $1
-WHERE id = $2 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+WHERE id = $2 AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open'
 `
 
 type MissFollowupFormParams struct {
@@ -518,7 +534,7 @@ func (q *Queries) NoteQAJobsTick(ctx context.Context, arg NoteQAJobsTickParams) 
 const openFollowupForm = `-- name: OpenFollowupForm :execrows
 UPDATE episode_forms SET opened_at = $1::timestamptz,
        reminded_at = CASE WHEN $2::boolean THEN $1::timestamptz ELSE NULL END
-WHERE id = $3 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open' AND opened_at IS NULL
+WHERE id = $3 AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open' AND opened_at IS NULL
 `
 
 type OpenFollowupFormParams struct {
@@ -540,7 +556,7 @@ func (q *Queries) OpenFollowupForm(ctx context.Context, arg OpenFollowupFormPara
 
 const remindFollowupForm = `-- name: RemindFollowupForm :execrows
 UPDATE episode_forms SET reminded_at = $1::timestamptz
-WHERE id = $2 AND kind = 'proms' AND proms_at = 'after_discharge' AND status = 'open'
+WHERE id = $2 AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open'
   AND opened_at IS NOT NULL AND reminded_at IS NULL
 `
 
@@ -610,7 +626,7 @@ func (q *Queries) StartFollowup(ctx context.Context, arg StartFollowupParams) er
 
 const tellFollowupForm = `-- name: TellFollowupForm :exec
 UPDATE episode_forms SET told_at = $1::timestamptz
-WHERE id = $2 AND kind = 'proms' AND proms_at = 'after_discharge' AND told_at IS NULL
+WHERE id = $2 AND kind = 'proms' AND proms_at <> 'baseline' AND told_at IS NULL
 `
 
 type TellFollowupFormParams struct {

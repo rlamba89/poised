@@ -137,11 +137,11 @@ type Episode struct {
 	AnaesthetistAsaRequiredBy *string            `json:"anaesthetistAsaRequiredBy"`
 	RuleSuggestions           json.RawMessage    `json:"ruleSuggestions"`
 	FileMessageAt             pgtype.Timestamptz `json:"fileMessageAt"`
-	PromsPlan                 json.RawMessage    `json:"promsPlan"`
 	PromsWithHq               bool               `json:"promsWithHq"`
 	PromsOptedOutAt           pgtype.Timestamptz `json:"promsOptedOutAt"`
 	PromsOptedOutBy           uuid.NullUUID      `json:"promsOptedOutBy"`
 	PromsOptedOutReason       string             `json:"promsOptedOutReason"`
+	Pathway                   json.RawMessage    `json:"pathway"`
 }
 
 type EpisodeAnswer struct {
@@ -213,6 +213,8 @@ type EpisodeInfoItem struct {
 	Position      int32         `json:"position"`
 	AddedBy       uuid.NullUUID `json:"addedBy"`
 	AddedAt       time.Time     `json:"addedAt"`
+	PathwayStep   uuid.NullUUID `json:"pathwayStep"`
+	ShownFrom     pgtype.Date   `json:"shownFrom"`
 }
 
 type EpisodeMessage struct {
@@ -370,6 +372,19 @@ type Org struct {
 	ContactPhone string          `json:"contactPhone"`
 }
 
+type Pathway struct {
+	ID          uuid.UUID       `json:"id"`
+	OrgID       uuid.UUID       `json:"orgId"`
+	Name        string          `json:"name"`
+	Steps       json.RawMessage `json:"steps"`
+	PromsWithHq bool            `json:"promsWithHq"`
+	Revision    int32           `json:"revision"`
+	Retired     bool            `json:"retired"`
+	UpdatedBy   uuid.NullUUID   `json:"updatedBy"`
+	CreatedAt   time.Time       `json:"createdAt"`
+	UpdatedAt   time.Time       `json:"updatedAt"`
+}
+
 type Patient struct {
 	ID             uuid.UUID     `json:"id"`
 	FirstName      string        `json:"firstName"`
@@ -418,12 +433,11 @@ type Procedure struct {
 	Specialty              string          `json:"specialty"`
 	DefaultQuestionnaireID uuid.NullUUID   `json:"defaultQuestionnaireId"`
 	InfoContent            json.RawMessage `json:"infoContent"`
-	PromsPlan              json.RawMessage `json:"promsPlan"`
 	Retired                bool            `json:"retired"`
 	UpdatedBy              uuid.NullUUID   `json:"updatedBy"`
 	CreatedAt              time.Time       `json:"createdAt"`
 	UpdatedAt              time.Time       `json:"updatedAt"`
-	PromsWithHq            bool            `json:"promsWithHq"`
+	PathwayID              uuid.NullUUID   `json:"pathwayId"`
 }
 
 type QaJobsClock struct {
@@ -496,6 +510,7 @@ type Task struct {
 	ReopenedBy     uuid.NullUUID      `json:"reopenedBy"`
 	ReopenedAt     pgtype.Timestamptz `json:"reopenedAt"`
 	CreatedByProms uuid.NullUUID      `json:"createdByProms"`
+	CreatedByStep  uuid.NullUUID      `json:"createdByStep"`
 }
 
 type User struct {

@@ -5,6 +5,7 @@ package apitest_test
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -811,4 +812,129 @@ INSERT INTO document_templates (id, org_id, name, blocks) VALUES
 	if _, err := m.DB.Exec(t.Context(), `SELECT platform_default FROM document_templates`); err == nil {
 		t.Error("down: the column is still there")
 	}
+}
+
+// Migration 00050 (S60): each procedure with a PROMs plan gets a care pathway of its own, named
+// after it, and points at it; every plan line becomes a form step, and each episode's copy of the
+// plan becomes its copy of the steps. S58's after-discharge forms keep their dates under the
+// 'discharge' anchor, and S57's baselines stay baselines.
+func TestPathwaysMigration(t *testing.T) {
+	t.Parallel()
+	m := apitest.NewMigrations(t, 49)
+	const setup = `
+INSERT INTO orgs (id, name, code) VALUES ('00000000-0000-0000-0000-00000000000a', 'Trust', 'MIG');
+INSERT INTO hospitals (id, org_id, name) VALUES ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-00000000000a', 'Hospital');
+INSERT INTO users (id, name, email) VALUES ('00000000-0000-0000-0000-00000000000c', 'Cara', 'cara@example.test');
+INSERT INTO questionnaires (id, org_id, name, description, created_by)
+VALUES ('00000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-00000000000a', 'HQ', '', '00000000-0000-0000-0000-00000000000c');
+INSERT INTO questionnaire_versions (id, questionnaire_id, version_no, status, updated_by)
+VALUES ('00000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-00000000000d', 1, 'published', '00000000-0000-0000-0000-00000000000c');
+INSERT INTO patients (id, org_id, first_name, last_name, date_of_birth, sex)
+VALUES ('00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-00000000000a', 'Sam', 'Smith', '1970-01-01', 'unknown');
+INSERT INTO procedures (id, org_id, name, proms_plan, proms_with_hq) VALUES
+  ('00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-00000000000a', 'Total hip replacement',
+   '[{"at":"baseline","instrument":"eq5d5l"},{"at":"after_discharge","days":180,"window":28,"instrument":"oxfordhip"}]', false),
+  ('00000000-0000-0000-0000-000000000022', '00000000-0000-0000-0000-00000000000a', 'Knee arthroscopy', '[]', true);
+INSERT INTO episodes (id, org_id, hospital_id, patient_id, status, procedure_id, discharged_at, proms_plan, created_by)
+VALUES ('00000000-0000-0000-0000-000000000031', '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000b',
+        '00000000-0000-0000-0000-000000000011', 'discharged',
+        '00000000-0000-0000-0000-000000000021', '2026-01-01',
+        '[{"at":"baseline","instrument":"eq5d5l"},{"at":"after_discharge","days":180,"window":28,"instrument":"oxfordhip","notAllowed":true}]',
+        '00000000-0000-0000-0000-00000000000c');
+INSERT INTO episode_forms (id, episode_id, version_id, kind, proms, proms_at, proms_days, due_at, closes_at, status)
+VALUES ('00000000-0000-0000-0000-000000000041', '00000000-0000-0000-0000-000000000031', '00000000-0000-0000-0000-00000000000e',
+        'proms', 'oxfordhip', 'after_discharge', 180, '2026-06-30 09:00+00', '2026-07-28 00:00+00', 'open');
+INSERT INTO jobs (kind, episode_id, run_at) VALUES ('proms_followup', '00000000-0000-0000-0000-000000000031', now());
+`
+	if _, err := m.DB.Exec(t.Context(), setup); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	m.UpTo(t, 50)
+
+	t.Run("the procedure with a plan has its own pathway; the one without has none", func(t *testing.T) {
+		var name, steps string
+		var withHQ bool
+		if err := m.DB.QueryRow(t.Context(), `SELECT w.name, w.steps::text, w.proms_with_hq FROM procedures p
+			JOIN pathways w ON w.id = p.pathway_id WHERE p.id = '00000000-0000-0000-0000-000000000021'`).Scan(&name, &steps, &withHQ); err != nil {
+			t.Fatalf("the hip pathway: %v", err)
+		}
+		if name != "Total hip replacement" || withHQ {
+			t.Errorf("pathway %q, with the HQ %v", name, withHQ)
+		}
+		for _, want := range []string{`"kind": "form"`, `"anchor": "baseline"`, `"anchor": "discharge"`, `"days": 180`, `"window": 28`} {
+			if !strings.Contains(steps, want) {
+				t.Errorf("steps = %s, want %s in them", steps, want)
+			}
+		}
+		var n int
+		if err := m.DB.QueryRow(t.Context(), `SELECT count(*) FROM procedures WHERE id = '00000000-0000-0000-0000-000000000022' AND pathway_id IS NULL`).Scan(&n); err != nil || n != 1 {
+			t.Errorf("the procedure with no plan has a pathway (%d, %v)", n, err)
+		}
+	})
+
+	t.Run("the episode's plan becomes its steps, keeping notAllowed", func(t *testing.T) {
+		var steps string
+		if err := m.DB.QueryRow(t.Context(), `SELECT pathway::text FROM episodes WHERE id = '00000000-0000-0000-0000-000000000031'`).Scan(&steps); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`"anchor": "baseline"`, `"anchor": "discharge"`, `"notAllowed": true`} {
+			if !strings.Contains(steps, want) {
+				t.Errorf("steps = %s, want %s in them", steps, want)
+			}
+		}
+	})
+
+	t.Run("a follow-up form keeps its dates under the discharge anchor, and the job is renamed", func(t *testing.T) {
+		var anchor string
+		var days int
+		if err := m.DB.QueryRow(t.Context(), `SELECT proms_at, proms_days FROM episode_forms
+			WHERE id = '00000000-0000-0000-0000-000000000041'`).Scan(&anchor, &days); err != nil {
+			t.Fatal(err)
+		}
+		if anchor != "discharge" || days != 180 {
+			t.Errorf("form at %q, %d days", anchor, days)
+		}
+		var n int
+		if err := m.DB.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE kind = 'pathway'`).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%d pathway jobs (%v)", n, err)
+		}
+	})
+
+	t.Run("a step before its anchor is allowed, and the worklist still reads the discharge anchor", func(t *testing.T) {
+		if _, err := m.DB.Exec(t.Context(), `UPDATE episode_forms SET proms_at = 'operation', proms_days = -14
+			WHERE id = '00000000-0000-0000-0000-000000000041'`); err != nil {
+			t.Errorf("a negative offset was refused: %v", err)
+		}
+		var in bool
+		if err := m.DB.QueryRow(t.Context(), `SELECT in_worklist('proms_followup', '00000000-0000-0000-0000-000000000031',
+			'discharged', NULL, NULL, current_date, 7)`).Scan(&in); err != nil {
+			t.Fatal(err)
+		}
+		if in {
+			t.Error("a questionnaire before the operation is on the PROMs follow-up worklist")
+		}
+		if _, err := m.DB.Exec(t.Context(), `UPDATE episode_forms SET proms_at = 'discharge', proms_days = 180
+			WHERE id = '00000000-0000-0000-0000-000000000041'`); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("down puts the plan back on the procedure and the episode", func(t *testing.T) {
+		m.DownTo(t, 49)
+		var plan string
+		var withHQ bool
+		if err := m.DB.QueryRow(t.Context(), `SELECT proms_plan::text, proms_with_hq FROM procedures
+			WHERE id = '00000000-0000-0000-0000-000000000021'`).Scan(&plan, &withHQ); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(plan, `"at": "after_discharge"`) || withHQ {
+			t.Errorf("plan after down = %s (with the HQ %v)", plan, withHQ)
+		}
+		var anchor string
+		if err := m.DB.QueryRow(t.Context(), `SELECT proms_at FROM episode_forms
+			WHERE id = '00000000-0000-0000-0000-000000000041'`).Scan(&anchor); err != nil || anchor != "after_discharge" {
+			t.Errorf("the form's time point after down = %q (%v)", anchor, err)
+		}
+		m.UpTo(t, 50)
+	})
 }
