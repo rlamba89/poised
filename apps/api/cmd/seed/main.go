@@ -187,23 +187,37 @@ var demoRisk = []struct{ trust, questionnaire, version, chapterBase, author stri
 var demoProcedures = []struct {
 	id, trust, hospital, name, code, specialty string
 	withHQ                                     bool
-	promsPlan                                  string // S57: the PROMs plan (internal/proms); "" for none
+	pathway                                    string // S60: the name of the care pathway it follows; "" for none
 }{
-	{"00000000-0000-4000-8000-000000000301", trustA, "", "Total hip replacement", "HIP-01", "Orthopaedics", true, jointPlan("oxfordhip")},
+	{"00000000-0000-4000-8000-000000000301", trustA, "", "Total hip replacement", "HIP-01", "Orthopaedics", true, "Total hip replacement"},
 	{"00000000-0000-4000-8000-000000000302", trustA, "", "Knee arthroscopy", "KNEE-02", "Orthopaedics", true, ""},
 	{"00000000-0000-4000-8000-000000000303", trustA, "", "Laparoscopic cholecystectomy", "", "General surgery", false, ""},
 	{"00000000-0000-4000-8000-000000000304", trustA, hospitalA1, "Cataract surgery", "EYE-01", "Ophthalmology", true, ""},
 	{"00000000-0000-4000-8000-000000000305", trustB, "", "Total hip replacement", "HIP-01", "Orthopaedics", true, ""},
 	{"00000000-0000-4000-8000-000000000306", trustB, "", "Inguinal hernia repair", "", "General surgery", true, ""},
-	{"00000000-0000-4000-8000-000000000307", trustA, "", "Total knee replacement", "KNEE-01", "Orthopaedics", true, jointPlan("oxfordknee")},
+	{"00000000-0000-4000-8000-000000000307", trustA, "", "Total knee replacement", "KNEE-01", "Orthopaedics", true, "Total knee replacement"},
 }
 
-// jointPlan is §11's default PROMs plan for a hip or knee replacement (S57): EQ-5D-5L and the
-// Oxford score before the operation and 6 months after, asked with the HQ. No hospital is opted in
-// by the seed, so it makes no forms until a platform admin opts one in (J15 does).
-func jointPlan(oxford string) string {
-	return `[{"instrument":"eq5d5l","at":"baseline"},{"instrument":"` + oxford + `","at":"baseline"},` +
-		`{"instrument":"eq5d5l","at":"after_discharge","days":180,"window":28},{"instrument":"` + oxford + `","at":"after_discharge","days":180,"window":28}]`
+// Trust A's two demo care pathways (S60), one per joint replacement, as migration 00050 makes them
+// from S57's plans: §11's PROMs for a hip or knee replacement — EQ-5D-5L and the Oxford score with
+// the HQ and 6 months after discharge. No hospital is opted in by the seed, so they make no forms
+// until a platform admin opts one in (J15 does). Information and task steps are left for a trust to
+// add on the Pathways page.
+var demoPathways = []struct{ trust, name, steps string }{
+	{trustA, "Total hip replacement", jointSteps("oxfordhip", "00000000a100")},
+	{trustA, "Total knee replacement", jointSteps("oxfordknee", "00000000a200")},
+}
+
+// jointSteps is a joint replacement's steps. The step ids are fixed, so running the seed again
+// doesn't give a pathway new ones (an information or task step's episode rows name the step).
+func jointSteps(oxford, tail string) string {
+	step := func(n int, rest string) string {
+		return fmt.Sprintf(`{"id":"00000000-0000-4000-8000-%s%02d","kind":"form",%s}`, tail[:10], n, rest)
+	}
+	return "[" + step(1, `"anchor":"baseline","instrument":"eq5d5l"`) + "," +
+		step(2, `"anchor":"baseline","instrument":"`+oxford+`"`) + "," +
+		step(3, `"anchor":"discharge","days":180,"window":28,"instrument":"eq5d5l"`) + "," +
+		step(4, `"anchor":"discharge","days":180,"window":28,"instrument":"`+oxford+`"`) + "]"
 }
 
 func main() {
@@ -465,11 +479,16 @@ func seedDemo(ctx context.Context, tx pgx.Tx) error {
 	if err := seedHQs(ctx, tx, orgs); err != nil {
 		return err
 	}
-	if err := seedProcedures(ctx, tx, orgs); err != nil {
+	pathways, err := seedPathways(ctx, tx, orgs)
+	if err != nil {
 		return err
 	}
-	fmt.Printf("trusts: %d, users: %d, patients: %d, demo HQs: %d, procedures: %d\n",
-		len(demoTrusts), len(demoUsers), len(demoPatients), len(demoHQs)+len(demoFollowUps)+len(demoSleep)+len(demoStopBang)+len(demoFitness)+len(demoRisk), len(demoProcedures))
+	if err := seedProcedures(ctx, tx, orgs, pathways); err != nil {
+		return err
+	}
+	fmt.Printf("trusts: %d, users: %d, patients: %d, demo HQs: %d, procedures: %d, pathways: %d\n",
+		len(demoTrusts), len(demoUsers), len(demoPatients), len(demoHQs)+len(demoFollowUps)+len(demoSleep)+len(demoStopBang)+len(demoFitness)+len(demoRisk),
+		len(demoProcedures), len(demoPathways))
 	return nil
 }
 
@@ -522,7 +541,7 @@ func seedHQs(ctx context.Context, tx pgx.Tx, orgs map[string]string) error {
 
 // seedProcedures puts each demo procedure back as seeded: in use, with its fields and default HQ.
 // A name a tester has since given another procedure of the trust is left alone (names are unique).
-func seedProcedures(ctx context.Context, tx pgx.Tx, orgs map[string]string) error {
+func seedProcedures(ctx context.Context, tx pgx.Tx, orgs, pathways map[string]string) error {
 	hqOf := map[string]string{}
 	for _, d := range demoHQs {
 		hqOf[d.trust] = d.questionnaire
@@ -541,18 +560,35 @@ func seedProcedures(ctx context.Context, tx pgx.Tx, orgs map[string]string) erro
 			p.id, orgs[p.trust], hospital, p.name, p.code, p.specialty, hq); err != nil {
 			return fmt.Errorf("procedure %s: %w", p.name, err)
 		}
-		plan := p.promsPlan
-		if plan == "" {
-			plan = "[]"
+		var way any
+		if id, ok := pathways[p.trust+"/"+p.pathway]; ok && p.pathway != "" {
+			way = id
 		}
 		if _, err := tx.Exec(ctx, `UPDATE procedures SET hospital_id = $3, name = $4, code = $5, specialty = $6,
-				default_questionnaire_id = $7, retired = false, info_content = '[]', proms_plan = $8, proms_with_hq = true, updated_at = now()
+				default_questionnaire_id = $7, retired = false, info_content = '[]', pathway_id = $8, updated_at = now()
 			WHERE id = $1 AND org_id = $2 AND NOT EXISTS (SELECT 1 FROM procedures o WHERE o.org_id = $2 AND lower(o.name) = lower($4) AND o.id <> $1)`,
-			p.id, orgs[p.trust], hospital, p.name, p.code, p.specialty, hq, plan); err != nil {
+			p.id, orgs[p.trust], hospital, p.name, p.code, p.specialty, hq, way); err != nil {
 			return fmt.Errorf("procedure %s: %w", p.name, err)
 		}
 	}
 	return nil
+}
+
+// seedPathways adds the demo care pathways (S60) and returns their ids by trust and name. It
+// matches by name, so the pathway migration 00050 made from a procedure's old PROMs plan is the
+// one updated, rather than a second one of the same name (which the trust's unique name refuses).
+func seedPathways(ctx context.Context, tx pgx.Tx, orgs map[string]string) (map[string]string, error) {
+	ids := map[string]string{}
+	for _, w := range demoPathways {
+		var id string
+		if err := tx.QueryRow(ctx, `INSERT INTO pathways (org_id, name, steps) VALUES ($1, $2, $3)
+			ON CONFLICT (org_id, lower(name)) DO UPDATE SET steps = EXCLUDED.steps, retired = false, updated_at = now()
+			RETURNING id::text`, orgs[w.trust], w.name, w.steps).Scan(&id); err != nil {
+			return nil, fmt.Errorf("pathway %s: %w", w.name, err)
+		}
+		ids[w.trust+"/"+w.name] = id
+	}
+	return ids, nil
 }
 
 // seedTrust names the trust that holds the demo hospital firstHospital and returns its id. On a

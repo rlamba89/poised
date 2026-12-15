@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rlamba89/poised/apps/api/internal/apitest"
@@ -170,19 +171,27 @@ func TestSeedTwice(t *testing.T) {
 		t.Errorf("Trust A's procedures: %d trust-wide, %d A1-only, %d with a published default HQ, %d retired, %d with another trust's HQ",
 			trustWide, a1Only, withDefault, retired, ofOtherTrust)
 	}
-	// S57: Trust A's hip and knee replacements have §11's default PROMs plans: EQ-5D-5L and the
-	// Oxford score before the operation and 6 months after, asked with the HQ.
+	// S57, S60: Trust A's hip and knee replacements each follow a care pathway of their own, with
+	// §11's default PROMs: EQ-5D-5L and the Oxford score with the HQ and 6 months after discharge.
 	for name, oxford := range map[string]string{"Total hip replacement": "oxfordhip", "Total knee replacement": "oxfordknee"} {
-		var plan string
+		var steps string
 		var withHQ bool
-		if err := c.DB.QueryRow(ctx, `SELECT p.proms_plan::text, p.proms_with_hq FROM procedures p JOIN orgs o ON o.id = p.org_id
-			WHERE o.code = 'TA' AND p.name = $1`, name).Scan(&plan, &withHQ); err != nil {
+		var pathwayName string
+		if err := c.DB.QueryRow(ctx, `SELECT w.steps::text, w.proms_with_hq, w.name FROM procedures p
+			JOIN orgs o ON o.id = p.org_id JOIN pathways w ON w.id = p.pathway_id
+			WHERE o.code = 'TA' AND p.name = $1`, name).Scan(&steps, &withHQ, &pathwayName); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		want := `[{"at": "baseline", "instrument": "eq5d5l"}, {"at": "baseline", "instrument": "` + oxford + `"}, ` +
-			`{"at": "after_discharge", "days": 180, "window": 28, "instrument": "eq5d5l"}, {"at": "after_discharge", "days": 180, "window": 28, "instrument": "` + oxford + `"}]`
-		if plan != want || !withHQ {
-			t.Errorf("%s's plan = %s (with the HQ %v), want %s", name, plan, withHQ, want)
+		if pathwayName != name || !withHQ {
+			t.Errorf("%s follows %q (with the HQ %v)", name, pathwayName, withHQ)
+		}
+		for _, want := range []string{`"anchor": "baseline", "instrument": "eq5d5l"`,
+			`"anchor": "baseline", "instrument": "` + oxford + `"`,
+			`"days": 180, "kind": "form", "anchor": "discharge", "window": 28, "instrument": "eq5d5l"`,
+			`"days": 180, "kind": "form", "anchor": "discharge", "window": 28, "instrument": "` + oxford + `"`} {
+			if !strings.Contains(steps, want) {
+				t.Errorf("%s's steps = %s, want one with %s", name, steps, want)
+			}
 		}
 	}
 	// S40: every demo HQ has the platform's default ASA rules, after both runs.
