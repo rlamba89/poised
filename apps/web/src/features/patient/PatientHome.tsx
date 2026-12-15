@@ -41,6 +41,8 @@ type HomeEpisode = { id: string; patientName: string; hospital: string; question
   proms?: HomeProm[];
   /** S58 (PRM-04): the episode has follow-ups, so the card offers to stop them; and whether they're stopped. */
   promsFollowUps?: boolean;
+  /** S60: anything the opt-out would stop is waiting, so the card offers to stop them (F3). */
+  promsStoppable?: boolean;
   promsStopped?: boolean;
 };
 type Home = { firstName: string; episodes: HomeEpisode[]; contacts: { mobile: string; email: string } };
@@ -103,9 +105,9 @@ export function PatientHome() {
                   )}
                 </Group>
                 {/* S57, S58: its questionnaires about how they are, and the follow-ups after the operation. */}
-                {((e.proms?.length ?? 0) > 0 || e.promsFollowUps || e.promsStopped) && (
+                {((e.proms?.length ?? 0) > 0 || e.promsFollowUps || e.promsStoppable || e.promsStopped) && (
                   <HomeProms episodeId={e.id} proms={e.proms ?? []} followUps={e.promsFollowUps ?? false}
-                    stopped={e.promsStopped ?? false} onChange={load} />
+                    stoppable={e.promsStoppable ?? false} stopped={e.promsStopped ?? false} onChange={load} />
                 )}
                 {/* S36 (INF-04): the episode's videos, leaflets and the hospital's contact details; none once cancelled or closed. */}
                 {e.state !== "cancelled" && e.state !== "closed" && <PatientInformation episodeId={e.id} />}
@@ -128,8 +130,8 @@ export function PatientHome() {
  * says more are coming (verification 4, finding 3). Each one to do or in progress has Start or Continue; a sent one
  * is marked; one that's over says why and has no button.
  */
-function HomeProms({ episodeId, proms, followUps, stopped, onChange }: {
-  episodeId: string; proms: HomeProm[]; followUps: boolean; stopped: boolean; onChange: () => void;
+function HomeProms({ episodeId, proms, followUps, stoppable, stopped, onChange }: {
+  episodeId: string; proms: HomeProm[]; followUps: boolean; stoppable: boolean; stopped: boolean; onChange: () => void;
 }) {
   const after = proms.filter(isFollowUp);
   const before = proms.filter((p) => !isFollowUp(p));
@@ -183,16 +185,21 @@ function HomeProms({ episodeId, proms, followUps, stopped, onChange }: {
           <Text size="xs" c="dimmed" data-testid="home-followups-coming">{coming}</Text>
         </>
       )}
-      {/* Only while something is still waiting (Go's promsFollowUps: an open follow-up), or to say
-          they're already stopped (test report 1, "found while exploring" 3). */}
-      {(followUps || stopped) && <StopFollowUps episodeId={episodeId} stopped={stopped} onChange={onChange} />}
+      {/* Only while something the stop would reach is still waiting (Go's promsStoppable), or to
+          say they're already stopped (S58 test report 1, "found while exploring" 3). S60 test
+          report 1, F3: that includes a questionnaire the pathway asked before the operation — the
+          message sent for it tells the patient to stop them here, and there was no other way. */}
+      {(stoppable || stopped) && <StopFollowUps episodeId={episodeId} stopped={stopped} onChange={onChange} />}
     </Stack>
   );
 }
 
 /**
- * "Stop these follow-up questionnaires" (PRM-04, S58 question 4), behind a confirmation. Only the
- * hospital can start them again, at the patient's request, so the confirmation says so.
+ * "Stop these questionnaires" (PRM-04, S58 question 4), behind a confirmation. Only the hospital can
+ * start them again, at the patient's request, so the confirmation says so. The words name no point
+ * in the care, because one switch stops every questionnaire the pathway asks for, before the
+ * operation as well as after discharge (S60 test report 1, F3), and the hospital's message tells
+ * the patient to choose this by name.
  */
 function StopFollowUps({ episodeId, stopped, onChange }: { episodeId: string; stopped: boolean; onChange: () => void }) {
   const [confirming, setConfirming] = useState(false);
@@ -217,7 +224,7 @@ function StopFollowUps({ episodeId, stopped, onChange }: { episodeId: string; st
   return (
     <div data-testid="home-stop-followups">
       {!confirming ? (
-        <Button size="compact-xs" variant="subtle" onClick={() => setConfirming(true)}>Stop these follow-up questionnaires</Button>
+        <Button size="compact-xs" variant="subtle" onClick={() => setConfirming(true)}>Stop these questionnaires</Button>
       ) : (
         <Stack gap="xs" mt={4}>
           <Text size="xs">

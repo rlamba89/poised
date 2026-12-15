@@ -41,6 +41,7 @@ describe("routes", () => {
     ["/o/o1/h/h1/settings", "settings", { orgId: "o1", hospitalId: "h1" }],
     ["/o/o1/h/h1/audit", "audit", { orgId: "o1", hospitalId: "h1" }],
     ["/o/o1/h/h1/procedures", "procedures", { orgId: "o1", hospitalId: "h1" }],
+    ["/o/o1/h/h1/pathways", "pathways", { orgId: "o1", hospitalId: "h1" }],
     ["/o/o1/h/h1/content", "content", { orgId: "o1", hospitalId: "h1" }],
     ["/o/o1/h/h1/document-templates", "document-templates", { orgId: "o1", hospitalId: "h1" }],
     ["/o/o1/h/h1/document-templates/t1", "document-template", { orgId: "o1", hospitalId: "h1", tid: "t1" }],
@@ -77,6 +78,7 @@ describe("routes", () => {
     "/o/o1/h/h1/settings",
     "/o/o1/h/h1/audit",
     "/o/o1/h/h1/procedures",
+    "/o/o1/h/h1/pathways",
     "/o/o1/h/h1/content",
   ])("puts %s inside the hospital layout", (path) => {
     const matches = matchRoutes(routes, path) ?? [];

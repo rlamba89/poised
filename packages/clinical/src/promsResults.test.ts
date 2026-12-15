@@ -101,9 +101,9 @@ describe("promsResults: each instrument's time points and the change from baseli
   const thresholds = promsThresholds({});
   it("puts the baseline first, then each follow-up by its day, with the change", () => {
     const series = promsResults([
-      form({ id: "f3", instrument: "oxfordhip", at: "after_discharge", days: 365, result: oxford(44) }),
+      form({ id: "f3", instrument: "oxfordhip", at: "discharge", days: 365, result: oxford(44) }),
       form({ id: "f1", instrument: "oxfordhip", at: "baseline", result: oxford(20) }),
-      form({ id: "f2", instrument: "oxfordhip", at: "after_discharge", days: 180, result: oxford(38) }),
+      form({ id: "f2", instrument: "oxfordhip", at: "discharge", days: 180, result: oxford(38) }),
     ], thresholds);
     expect(series).toHaveLength(1);
     expect(series[0].points.map((p) => [p.formId, p.value, p.change, p.muchWorse, p.noBaseline])).toEqual([
@@ -116,35 +116,35 @@ describe("promsResults: each instrument's time points and the change from baseli
   it("marks a follow-up much worse than baseline (PRM-05)", () => {
     const series = promsResults([
       form({ id: "b", instrument: "oxfordhip", at: "baseline", result: oxford(30) }),
-      form({ id: "f", instrument: "oxfordhip", at: "after_discharge", days: 180, result: oxford(21) }),
+      form({ id: "f", instrument: "oxfordhip", at: "discharge", days: 180, result: oxford(21) }),
     ], { ...thresholds, oxfordhip: 8 });
     expect(series[0].points[1]).toMatchObject({ change: -9, muchWorse: true, noBaseline: false });
   });
   it("shows a follow-up with no baseline, with no change and no task (question 3)", () => {
     const series = promsResults([
-      form({ id: "f", instrument: "oxfordhip", at: "after_discharge", days: 180, result: oxford(5) }),
+      form({ id: "f", instrument: "oxfordhip", at: "discharge", days: 180, result: oxford(5) }),
     ], thresholds);
-    expect(series[0].points).toEqual([{ formId: "f", at: "after_discharge", days: 180, value: 5, change: undefined, muchWorse: false, noBaseline: true }]);
+    expect(series[0].points).toEqual([{ formId: "f", at: "discharge", days: 180, value: 5, change: undefined, muchWorse: false, noBaseline: true }]);
   });
   it("treats an Incomplete baseline as no baseline", () => {
     const series = promsResults([
       form({ id: "b", instrument: "oxfordhip", at: "baseline", result: oxford(undefined) }),
-      form({ id: "f", instrument: "oxfordhip", at: "after_discharge", days: 180, result: oxford(2) }),
+      form({ id: "f", instrument: "oxfordhip", at: "discharge", days: 180, result: oxford(2) }),
     ], thresholds);
     expect(series[0].points.map((p) => [p.value, p.noBaseline, p.muchWorse])).toEqual([[undefined, false, false], [2, true, false]]);
   });
   it("leaves out a form nobody has completed, and keeps a completed one whose score is Incomplete", () => {
     const series = promsResults([
       form({ id: "b", instrument: "oxfordhip", at: "baseline", result: oxford(30) }),
-      form({ id: "open", instrument: "oxfordhip", at: "after_discharge", days: 180, state: "not_started" }),
-      form({ id: "miss", instrument: "oxfordhip", at: "after_discharge", days: 365, state: "missed" }),
-      form({ id: "part", instrument: "oxfordhip", at: "after_discharge", days: 730, result: oxford(undefined) }),
+      form({ id: "open", instrument: "oxfordhip", at: "discharge", days: 180, state: "not_started" }),
+      form({ id: "miss", instrument: "oxfordhip", at: "discharge", days: 365, state: "missed" }),
+      form({ id: "part", instrument: "oxfordhip", at: "discharge", days: 730, result: oxford(undefined) }),
     ], thresholds);
     expect(series[0].points.map((p) => p.formId)).toEqual(["b", "part"]);
   });
   it("keeps the instruments apart, in the library's order, and counts a check-in without comparing it", () => {
     const series = promsResults([
-      form({ id: "c", instrument: "checkin:abc", name: "Recovery check-in", at: "after_discharge", days: 42, result: oxford(3) }),
+      form({ id: "c", instrument: "checkin:abc", name: "Recovery check-in", at: "discharge", days: 42, result: oxford(3) }),
       form({ id: "h", instrument: "oxfordhip", at: "baseline", result: oxford(20) }),
       form({ id: "e", instrument: "eq5d5l", name: "EQ-5D-5L", at: "baseline", result: eq5d(0.7) }),
     ], thresholds);

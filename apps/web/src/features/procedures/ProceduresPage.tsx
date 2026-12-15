@@ -9,16 +9,13 @@
 // content library (Preopsis's and the trust's own active items). A new episode for the procedure
 // gets a copy of the list (S36 answers 2); episodes already made keep theirs.
 //
-// The PROMs plan (S57, PRM-01): its lines (an instrument or a check-in, before the operation or N
-// days after discharge) and how the baseline is asked: with the HQ, as its last sections, or
-// separately once the HQ is sent (S57 answers 4). Each line says the hospitals that won't use it
-// (answers 3). Shown while PROMs are on for the trust (its PROMs page data loads); Go checks it.
+// The care pathway (S60; PB-741), in place of S57's PROMs plan: each procedure points at one of the
+// trust's pathways, built on the Care pathways page, and a new episode copies its steps. A retired
+// pathway stays on the procedures using it but isn't offered for another (Go refuses it, 400).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Group, NumberInput, Radio, Select, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Button, Card, Group, Select, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { IconFileText, IconMovie, IconPlus } from "@tabler/icons-react";
-import { lineTimeWords, newPlanLine, withTime, type PlanLine, type PlanTime } from "@poised/clinical";
-import type { PromsPageData } from "@/features/proms/proms";
-import { lineFrom, lineName, lineValue, notAt, questionnaireChoices } from "./promsPlan";
+import type { Pathway } from "@/features/pathways/pathways";
 import { addable, infoSummary, kindLabel, type LibraryItem, type ProcedureInfoItem } from "@/features/information/info";
 import { api } from "@/lib/api";
 import { WholeBadge } from "@/lib/WholeBadge";
@@ -28,14 +25,13 @@ import { changedFields, type Procedure, type PublishedHQ } from "./procedures";
 const EVERY = "every"; // the hospital Select's value for "every hospital of the trust"
 const NONE = "none"; // the default HQ Select's value for "no default HQ"
 
-type Form = { name: string; code: string; specialty: string; hospital: string; defaultHQ: string; info: string[]; plan: PlanLine[]; withHQ: boolean };
-const EMPTY: Form = { name: "", code: "", specialty: "", hospital: EVERY, defaultHQ: NONE, info: [], plan: [], withHQ: true };
+type Form = { name: string; code: string; specialty: string; hospital: string; defaultHQ: string; info: string[]; pathway: string };
+const EMPTY: Form = { name: "", code: "", specialty: "", hospital: EVERY, defaultHQ: NONE, info: [], pathway: NONE };
 
 const formOf = (p: Procedure): Form => ({
   name: p.name, code: p.code, specialty: p.specialty, hospital: p.hospitalId ?? EVERY, defaultHQ: p.defaultQuestionnaireId ?? NONE,
   info: p.infoContent ?? [],
-  plan: p.promsPlan ?? [],
-  withHQ: p.promsWithHq ?? true,
+  pathway: p.pathwayId ?? NONE,
 });
 
 /** The POST or PATCH body for a form: every field, with null for "every hospital" and "no default HQ". */
@@ -44,8 +40,7 @@ const bodyOf = (f: Form) => ({
   hospitalId: f.hospital === EVERY ? null : f.hospital,
   defaultQuestionnaireId: f.defaultHQ === NONE ? null : f.defaultHQ,
   infoContent: f.info,
-  promsPlan: f.plan,
-  promsWithHq: f.withHQ,
+  pathwayId: f.pathway === NONE ? null : f.pathway,
 });
 
 export function ProceduresPage() {
@@ -55,10 +50,9 @@ export function ProceduresPage() {
   const [list, setList] = useState<Procedure[] | null>(null);
   const [hqs, setHqs] = useState<PublishedHQ[]>([]);
   const [library, setLibrary] = useState<LibraryItem[]>([]);
-  // The trust's PROMs (S57): the instruments, check-ins and hospitals a plan line can use; null
-  // while loading, or when PROMs are off for the trust (the page then says so).
-  const [proms, setProms] = useState<PromsPageData | null>(null);
-  const [promsOff, setPromsOff] = useState("");
+  // The trust's care pathways (S60): what the Care pathway picker offers. A retired one stays on
+  // the procedures using it but isn't offered for another, so only the active ones are listed.
+  const [pathways, setPathways] = useState<Pathway[]>([]);
   const [editing, setEditing] = useState<Procedure | "new" | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -80,7 +74,7 @@ export function ProceduresPage() {
     api<PublishedHQ[]>(`${base}/published-hqs`).then(setHqs).catch((e: Error) => setError(e.message));
     // What the Information list can take (S36): the content library's active items.
     api<LibraryItem[]>(`/o/${trust.id}/content/search`).then(setLibrary).catch((e: Error) => setError(e.message));
-    api<PromsPageData>(`/o/${trust.id}/proms`).then(setProms).catch((e: Error) => setPromsOff(e.message));
+    api<Pathway[]>(`/o/${trust.id}/pathways`).then(setPathways).catch((e: Error) => setError(e.message));
   }, [allowed, load, base, trust.id]);
 
   if (!allowed) return <Alert color="red" title="Only super clinicians and admins of the whole trust can manage its procedures" />;
@@ -126,8 +120,7 @@ export function ProceduresPage() {
           hospitals={trust.hospitals}
           hqs={hqs}
           library={library}
-          proms={proms}
-          promsOff={promsOff}
+          pathways={pathways}
           onSaved={saved}
           onCancel={() => setEditing(null)}
         />
@@ -144,7 +137,7 @@ export function ProceduresPage() {
               <Table.Th>Offered at</Table.Th>
               <Table.Th>Default HQ</Table.Th>
               <Table.Th>Information</Table.Th>
-              <Table.Th>PROMs</Table.Th>
+              <Table.Th>Care pathway</Table.Th>
               <Table.Th />
             </Table.Tr>
           </Table.Thead>
@@ -162,7 +155,7 @@ export function ProceduresPage() {
                 <Table.Td>{p.hospitalName ?? "Every hospital"}</Table.Td>
                 <Table.Td>{p.defaultQuestionnaireName ?? "The hospital's default"}</Table.Td>
                 <Table.Td data-testid="procedure-info-summary">{infoSummary(p.infoItems ?? []) || "—"}</Table.Td>
-                <Table.Td data-testid="procedure-proms-summary">{plural(p.promsPlan?.length ?? 0) || "—"}</Table.Td>
+                <Table.Td data-testid="procedure-pathway-summary">{pathwayCell(p)}</Table.Td>
                 <Table.Td ta="right">
                   <Group gap="xs" justify="flex-end" wrap="nowrap">
                     <Button size="xs" variant="default" disabled={editing !== null} onClick={() => { setEditing(p); setNotice(""); }}>Edit</Button>
@@ -181,17 +174,19 @@ export function ProceduresPage() {
   );
 }
 
-/** "1 line", "4 lines", or "" for none. */
-const plural = (n: number) => (n === 0 ? "" : `${n} ${n === 1 ? "line" : "lines"}`);
+/** The pathway a procedure follows; "—" for none, and a retired one is marked. */
+function pathwayCell(p: Procedure): string {
+  if (!p.pathwayName) return "—";
+  return p.pathwayRetired ? `${p.pathwayName} (retired)` : p.pathwayName;
+}
 
-function ProcedureForm({ path, procedure, hospitals, hqs, library, proms, promsOff, onSaved, onCancel }: {
+function ProcedureForm({ path, procedure, hospitals, hqs, library, pathways, onSaved, onCancel }: {
   path: string;
   procedure: Procedure | null; // null: a new one
   hospitals: { id: string; name: string }[];
   hqs: PublishedHQ[];
   library: LibraryItem[];
-  proms: PromsPageData | null;
-  promsOff: string;
+  pathways: Pathway[];
   onSaved: (notice: string) => void;
   onCancel: () => void;
 }) {
@@ -267,7 +262,16 @@ function ProcedureForm({ path, procedure, hospitals, hqs, library, proms, promsO
         />
       </SimpleGrid>
       <InformationList value={form.info} known={procedure?.infoItems ?? []} library={library} onChange={(info) => setForm({ ...form, info })} />
-      <PromsPlan form={form} proms={proms} off={promsOff} onChange={(plan, withHQ) => setForm({ ...form, plan, withHQ })} />
+      <Select
+        mt="md"
+        maw={420}
+        label="Care pathway"
+        description="What happens, and when, for this procedure's patients. A new episode copies its steps; episodes already made keep theirs."
+        data={pathwayChoices(pathways, procedure)}
+        value={form.pathway}
+        allowDeselect={false}
+        onChange={(v) => setForm({ ...form, pathway: v ?? NONE })}
+      />
       {error && <Alert color="red" mt="sm">{error}</Alert>}
       <Group justify="flex-end" mt="md">
         <Button variant="default" onClick={onCancel}>Cancel</Button>
@@ -342,85 +346,13 @@ function InformationList({ value, known, library, onChange }: {
 }
 
 /**
- * The procedure's PROMs plan (S57): how the baseline is asked, then its lines, each with its
- * questionnaire, its time point (and after discharge its days and window), the hospitals that
- * won't use it, and Remove.
+ * The pathways a procedure may be pointed at: the trust's active ones, plus the one it has if that
+ * is retired, so it stays shown and kept (as a retired procedure stays on its episodes).
  */
-function PromsPlan({ form, proms, off, onChange }: {
-  form: Form;
-  proms: PromsPageData | null;
-  off: string;
-  onChange: (plan: PlanLine[], withHQ: boolean) => void;
-}) {
-  const heading = (
-    <div>
-      <Text fw={500} size="sm">PROMs plan</Text>
-      <Text size="xs" c="dimmed">
-        The questionnaires about how the patient is, before the operation and after it. A new episode for this procedure gets a copy of this
-        plan; episodes already made keep theirs.
-      </Text>
-    </div>
-  );
-  if (!proms) {
-    return (
-      <Stack gap="xs" mt="md" data-testid="procedure-proms">
-        {heading}
-        <Text size="sm" c="dimmed">{off || "Loading…"}</Text>
-      </Stack>
-    );
+function pathwayChoices(pathways: Pathway[], procedure: Procedure | null): { value: string; label: string }[] {
+  const choices = pathways.filter((w) => !w.retired).map((w) => ({ value: w.id, label: w.name }));
+  if (procedure?.pathwayId && !choices.some((c) => c.value === procedure.pathwayId)) {
+    choices.push({ value: procedure.pathwayId, label: `${procedure.pathwayName} (retired)` });
   }
-  const { plan, withHQ } = form;
-  const setLine = (i: number, line: PlanLine) => onChange(plan.map((l, j) => (j === i ? line : l)), withHQ);
-  const choices = questionnaireChoices(proms);
-  const timeChoices = (l: PlanLine) => [
-    ...(l.checkIn ? [] : [{ value: "baseline", label: "Before the operation" }]),
-    { value: "after_discharge", label: "After discharge" },
-  ];
-  return (
-    <Stack gap="xs" mt="md" data-testid="procedure-proms">
-      {heading}
-      <Radio.Group label="Before the operation, ask them" value={withHQ ? "with" : "after"} onChange={(v) => onChange(plan, v === "with")}>
-        <Stack gap={4} mt={4}>
-          <Radio value="with" label="With the HQ, as its last sections (one Send)" />
-          <Radio value="after" label="Separately, once the HQ is sent" />
-        </Stack>
-      </Radio.Group>
-      {plan.length === 0 && <Text size="sm" c="dimmed">No PROMs yet.</Text>}
-      {plan.map((l, i) => {
-        const name = lineName(l, proms);
-        const notHere = notAt(l, proms);
-        return (
-          <Card key={i} withBorder p="xs" data-testid={`proms-line-${i + 1}`} aria-label={`${name}, ${lineTimeWords(l)}`}>
-            <Group align="flex-end" gap="xs" wrap="wrap">
-              <Select label="Questionnaire" data={choices.some((c) => c.value === lineValue(l)) ? choices : [...choices, { value: lineValue(l), label: name }]}
-                value={lineValue(l)} allowDeselect={false} onChange={(v) => v && setLine(i, lineFrom(v, l))} w={260} />
-              <Select label="When" data={timeChoices(l)} value={l.at} allowDeselect={false}
-                onChange={(v) => v && setLine(i, withTime(l, v as PlanTime))} w={200} />
-              {l.at === "after_discharge" && (
-                <>
-                  <NumberInput label="Days after discharge" min={1} max={730} clampBehavior="none" allowDecimal={false} value={l.days ?? ""} w={150}
-                    onChange={(v) => setLine(i, { ...l, days: typeof v === "number" ? v : undefined })} />
-                  <NumberInput label="Open for (days)" min={1} max={90} clampBehavior="none" allowDecimal={false} value={l.window ?? ""} w={130}
-                    onChange={(v) => setLine(i, { ...l, window: typeof v === "number" ? v : undefined })} />
-                </>
-              )}
-              <Button variant="subtle" color="red" size="compact-sm" mb={6} aria-label={`Remove ${name}, ${lineTimeWords(l)}`}
-                onClick={() => onChange(plan.filter((_, j) => j !== i), withHQ)}>
-                Remove
-              </Button>
-            </Group>
-            {notHere.length > 0 && (
-              <Text size="xs" c="orange.8" mt={4} data-testid="proms-not-at">
-                Not at {notHere.join(", ")}: {notHere.length === 1 ? "it hasn't" : "they haven't"} opted in, so their patients aren&apos;t asked.
-              </Text>
-            )}
-          </Card>
-        );
-      })}
-      <Button variant="default" size="xs" w="fit-content" leftSection={<IconPlus size={14} />}
-        onClick={() => onChange([...plan, newPlanLine(proms.instruments[0]?.id ?? "eq5d5l")], withHQ)}>
-        Add a line
-      </Button>
-    </Stack>
-  );
+  return [{ value: NONE, label: "None: nothing is timed for this procedure" }, ...choices];
 }

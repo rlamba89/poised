@@ -18,6 +18,11 @@ export type EpisodeInfoItem = {
   /** Copied from the procedure when the episode was made, or added for this episode. */
   fromProcedure: boolean;
   addedByName: string | null;
+  /**
+   * S60 (answers 4): an information step's item appears on the patient's home from this day
+   * (YYYY-MM-DD at the hospital) and not before. null: shown at once, as S36's items are.
+   */
+  shownFrom?: string | null;
 };
 
 /** A library item that can be added (active, Preopsis's or the trust's own). */

@@ -1,17 +1,30 @@
-// The episode's PROMs panel's words (S57): each baseline's state, the baseline not yet completed
-// (S57 answers 5: it never holds the episode up), the plan's lines the hospital can't use (answers
-// 3) and those asked after discharge (S58 sends them). Its data is GET …/episodes/<id>/proms.
-import { lineWords, PROMS, type PlanLine, type PromsResult } from "@poised/clinical";
+// The episode's Pathway panel's words (S57's PROMs panel, widened in S60): each questionnaire's
+// state, a baseline not yet completed (S57 answers 5: it never holds the episode up), the steps the
+// hospital can't use (answers 3), and every step of the pathway with its own day or what it waits
+// for (S60 answers 3). Its data is GET …/episodes/<id>/proms.
+import { PROMS, stepWords, timeWords, waitsFor, type Anchor, type EpisodeStep, type PromsResult, type StepKind } from "@poised/clinical";
 
-/** A line of the episode's copy of its plan; notAllowed: the hospital couldn't use it. */
-export type PanelLine = PlanLine & { notAllowed?: boolean };
+/**
+ * A step of the episode's copy of its pathway, as the panel gets it: the step itself, plus what the
+ * server worked out — the day it falls on at the hospital (null while it waits for an anchor date),
+ * an information item's name and whether it's retired, and whether a task step has made its task.
+ */
+export type PanelStep = EpisodeStep & {
+  kind: StepKind;
+  anchor: Anchor;
+  day: string | null;
+  name?: string;
+  retired?: boolean;
+  done?: boolean;
+};
 
 /** One PROMs form, as the panel gets it. */
 export type PanelForm = {
   id: string;
   instrument: string;
   name: string;
-  at: "baseline" | "after_discharge";
+  /** Its time point: the step's anchor ("baseline" is asked with the HQ). */
+  at: Anchor;
   days: number | null;
   state: "not_due" | "not_started" | "started" | "completed" | "missed" | "opted_out" | "closed";
   submittedAt: string | null;
@@ -45,7 +58,8 @@ export type PanelState = PanelForm["state"];
 export type PromsPanelData = {
   hospital: string;
   withHq: boolean;
-  lines: PanelLine[];
+  /** Every step of the pathway the episode copied, in time order (S60). */
+  steps: PanelStep[];
   forms: PanelForm[];
   /** S59 (PRM-05): each instrument's "much worse than baseline" figure in force (the trust's, over
    * Preopsis's), by instrument id. */
@@ -81,18 +95,42 @@ export function baselineNote(forms: PanelForm[]): string {
   return open.length ? `Baseline: not yet completed (${open.join(", ")}).` : "";
 }
 
-const nameOf = (l: PlanLine) => (l.checkIn ? "a recovery check-in" : (PROMS.find((p) => p.id === l.instrument)?.name ?? l.instrument ?? ""));
+/** A step's own name: an instrument's, a check-in's, or a content item's title from the server. */
+export const stepName = (s: PanelStep) => {
+  if (s.kind === "information") return s.name ?? "a video or leaflet";
+  if (s.checkIn) return "a recovery check-in";
+  return PROMS.find((p) => p.id === s.instrument)?.name ?? s.instrument ?? "";
+};
 
-/** The lines the hospital couldn't use, in one sentence; "" for none. */
-export function notUsedText(lines: PanelLine[], hospital: string): string {
-  const not = lines.filter((l) => l.notAllowed);
-  return not.length ? `Not used at ${hospital}, which hasn't opted in: ${not.map((l) => lineWords(l, nameOf)).join("; ")}.` : "";
+/** The step in words for a list: what it is and when ("EQ-5D-5L, 180 days after discharge …"). */
+export const panelStepWords = (s: PanelStep) => stepWords(s, (x) => stepName(x as PanelStep));
+
+/**
+ * When the step falls, for the Pathway list: the day at the hospital, or what it waits for. A step
+ * the hospital can't use says so instead, because its day never comes (S57 answers 3), and a
+ * questionnaire asked with the HQ says nothing: it isn't waiting for anything — it is in the
+ * patient's HQ now, and the step's own words already say "with the HQ" (test report 1, F9).
+ * dayOf formats the server's YYYY-MM-DD, which is the hospital's own day.
+ */
+export function stepWhen(s: PanelStep, dayOf: (ymd: string) => string): string {
+  if (s.notAllowed) return "— not used at this hospital";
+  if (s.anchor === "baseline") return "";
+  if (!s.day) return `— ${waitsFor(s.anchor)}`;
+  if (s.kind === "information") return `— shown from ${dayOf(s.day)}`;
+  if (s.kind === "task" && s.done) return "— added";
+  return `— ${dayOf(s.day)}`;
 }
 
-/** The lines it can use that are asked after discharge, in one sentence; "" for none. */
-export function laterText(lines: PanelLine[]): string {
-  const later = lines.filter((l) => !l.notAllowed && l.at === "after_discharge");
-  return later.length ? `After discharge: ${later.map((l) => lineWords(l, nameOf)).join("; ")}.` : "";
+/** The questionnaire steps the hospital couldn't use, in one sentence; "" for none. */
+export function notUsedText(steps: PanelStep[], hospital: string): string {
+  const not = steps.filter((s) => s.notAllowed);
+  return not.length ? `Not used at ${hospital}, which hasn't opted in: ${not.map(panelStepWords).join("; ")}.` : "";
+}
+
+/** The questionnaire steps it can use that are asked after discharge, in one sentence; "" for none. */
+export function laterText(steps: PanelStep[]): string {
+  const later = steps.filter((s) => !s.notAllowed && s.kind === "form" && s.anchor === "discharge");
+  return later.length ? `After discharge: ${later.map(panelStepWords).join("; ")}.` : "";
 }
 
 /**
@@ -101,7 +139,7 @@ export function laterText(lines: PanelLine[]): string {
  * Missed, Opted out or Closed once it's over. A baseline keeps stateText's words.
  */
 export function followupStateText(f: PanelForm, day: (iso: string) => string): string {
-  if (f.at !== "after_discharge") return stateText(f, day);
+  if (f.at === "baseline") return stateText(f, day);
   switch (f.state) {
     case "not_due":
       return "Not due";
@@ -127,8 +165,7 @@ export function followupStateText(f: PanelForm, day: (iso: string) => string): s
  */
 export function formTimeWords(f: PanelForm): string {
   if (f.at === "baseline") return "before the operation";
-  const days = f.days ?? 0;
-  return `${days} ${days === 1 ? "day" : "days"} after discharge`;
+  return timeWords(f.at, f.days ?? 0);
 }
 
 /**
@@ -137,7 +174,7 @@ export function formTimeWords(f: PanelForm): string {
  * exploring" 3).
  */
 export function waitingFollowUps(forms: PanelForm[]): PanelForm[] {
-  return forms.filter((f) => f.at === "after_discharge" && (f.state === "not_due" || f.state === "not_started" || f.state === "started"));
+  return forms.filter((f) => f.at !== "baseline" && (f.state === "not_due" || f.state === "not_started" || f.state === "started"));
 }
 
 /**
@@ -150,7 +187,7 @@ export function waitingFollowUps(forms: PanelForm[]): PanelForm[] {
  * answer says its reason instead, above.
  */
 export function followupDatesText(f: PanelForm, day: (iso: string) => string, date: (ymd: string) => string): string {
-  if (f.at !== "after_discharge") return "";
+  if (f.at === "baseline") return "";
   if (f.closedReason) return `${followupStateText(f, day)}: ${f.closedReason}`;
   const parts: string[] = [];
   if (f.openedAt) parts.push(`Asked ${day(f.openedAt)}`);
@@ -191,4 +228,21 @@ export function followupColor(state: PanelState): string {
     default:
       return "blue";
   }
+}
+
+/**
+ * The panel's banner while an episode's questionnaires are stopped (PRM-04): who stopped them, when
+ * and why. It doesn't call them follow-ups — a pathway asks some before the operation, and the
+ * button right under it says "Stop these questionnaires" (test report 2, "found while exploring" 2)
+ * — and it still says "the patient" where no staff member is named, because either side can stop
+ * them. day formats the server's timestamp; optedOut null is the patient with nothing recorded.
+ */
+export function stoppedBanner(optedOut: PromsPanelData["optedOut"], day: (iso: string) => string): string {
+  const who = optedOut?.byName ?? "the patient";
+  const when = optedOut?.at ? ` on ${day(optedOut.at)}` : "";
+  const said = (optedOut?.reason ?? "").trim();
+  // The reason is a clinician's own sentence, so it keeps its own ending rather than gaining a
+  // second full stop.
+  const why = said ? `: ${said}${/[.!?]$/.test(said) ? "" : "."}` : ".";
+  return `Questionnaires stopped by ${who}${when}${why}`;
 }

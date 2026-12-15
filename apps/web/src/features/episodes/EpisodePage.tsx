@@ -209,7 +209,9 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
 
       <FilesPanel path={path} episode={e} files={files} onChanged={reload} />
 
-      <EpisodeInformation path={path} episode={e} onChanged={reload} />
+      {/* Adding or removing an item changes the pathway's steps too (S60: a removed step goes off
+          the episode), so the Pathway card is read again (test report 1, F11). */}
+      <EpisodeInformation path={path} episode={e} onChanged={() => { reload(); if (data.promsOn) proms.load(); }} />
 
       <Card withBorder>
         <Title order={4} mb="xs">Status history</Title>

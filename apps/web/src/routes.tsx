@@ -126,6 +126,12 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/pages/hospital/Procedures")).Procedures }),
           },
           {
+            // The trust's care pathways (S60, PB-741): whole-trust super clinicians and admins.
+            id: "pathways",
+            path: `${h}/pathways`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/Pathways")).Pathways }),
+          },
+          {
             // The trust's content library (S33): videos and leaflets; whole-trust super clinicians read it, admins change it.
             id: "content",
             path: `${h}/content`,

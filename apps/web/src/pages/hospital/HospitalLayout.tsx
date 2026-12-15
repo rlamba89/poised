@@ -70,6 +70,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               {here && nav(`${here.base}/questionnaires`, "Questionnaires")}
               {here && nav(`${here.base}/episodes`, "Episodes", [`${here.base}/patients`])}
               {here && canManageProcedures(here.trust) && nav(`${here.base}/procedures`, "Procedures")}
+              {here && canManageProcedures(here.trust) && nav(`${here.base}/pathways`, "Care pathways")}
               {here && canSeeContent(here.trust) && nav(`${here.base}/content`, "Content library")}
               {here && canSeeProms(here.trust) && nav(`${here.base}/proms`, "PROMs")}
               {here && canBuildTemplates(here) && nav(`${here.base}/document-templates`, "Templates")}

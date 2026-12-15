@@ -5,7 +5,13 @@
 //
 // S58 (PRM-03, PRM-04): under the baselines, the follow-ups after discharge, each with its state
 // (Not due, Due, Reminded, Not told, Started, Completed, Missed, Opted out, Closed) and its
-// window, and "Stop these follow-up questionnaires" / "Start them again", each with a reason.
+// window, and "Stop these questionnaires" / "Start them again", each with a reason (S60: the switch
+// stops every questionnaire the pathway asks for, so its words name no point in the care).
+//
+// S60 (PB-741): the card is the episode's **Pathway**. Above the questionnaires it lists every step
+// of the pathway the episode copied, in time order, with its own day at the hospital — or "Waits for
+// the operation date" where that date isn't known yet (answers 3). An information step says the day
+// it appears on the patient's home from (answers 4), and a task step whether its task has been made.
 //
 // The episode's PROMs card (S57, PRM-01, PRM-02): each baseline with its state and result (EQ-5D-5L:
 // the profile, index and health today; an Oxford score out of 48), a note while one isn't
@@ -17,13 +23,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Badge, Button, Card, Group, Stack, Table, Text, Textarea, Title } from "@mantine/core";
 import { Link } from "react-router";
-import { EQ5D5L_VALUE_SETS } from "@poised/clinical";
+import { EQ5D5L_VALUE_SETS, inOrder, kindWords } from "@poised/clinical";
 import { ApiError, api } from "@/lib/api";
 import { eq5d5lValueSet } from "@/lib/config";
 import { formatDay, formatDayOf } from "@/lib/format";
 import { resultLines } from "@/features/proms/proms";
 import { changeCell, pointTime, promsSeries, scoreCell, thresholdNote } from "./promsResults";
-import { baselineNote, baselineText, canFillIn, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, notUsedText, stateText, waitingFollowUps, type PanelForm, type PromsPanelData } from "./promsWords";
+import { baselineNote, baselineText, canFillIn, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, notUsedText, panelStepWords, stateText, stepWhen, stoppedBanner, waitingFollowUps, type PanelForm, type PanelStep, type PromsPanelData } from "./promsWords";
 import type { Episode } from "./types";
 
 export function usePromsPanel(path: string, on: boolean | undefined) {
@@ -54,14 +60,14 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
   if (proms.view === "off") return null;
   if (!proms.view) return proms.error ? <Alert color="red">{proms.error}</Alert> : null;
   const v = proms.view;
-  if (v.lines.length === 0 && v.forms.length === 0) return null; // no plan: nothing to show
+  if (v.steps.length === 0 && v.forms.length === 0) return null; // no pathway: nothing to show
   const valueSet = EQ5D5L_VALUE_SETS[eq5d5lValueSet()]?.name;
   const note = baselineNote(v.forms);
-  const notUsed = notUsedText(v.lines, v.hospital);
-  const later = laterText(v.lines);
+  const notUsed = notUsedText(v.steps, v.hospital);
+  const later = laterText(v.steps);
   const canFill = episode.status !== "cancelled" && episode.status !== "archived";
   const baselines = v.forms.filter((f) => f.at === "baseline");
-  const followUps = v.forms.filter((f) => f.at === "after_discharge");
+  const followUps = v.forms.filter((f) => f.at !== "baseline");
   const row = (f: PanelForm) => (
     <Card key={f.id} withBorder p="sm" data-testid={`proms-form-${f.name}`}>
       <Group justify="space-between" wrap="wrap" gap="xs">
@@ -90,7 +96,8 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
   );
   return (
     <Card withBorder data-testid="proms-panel">
-      <Title order={4}>PROMs</Title>
+      <Title order={4}>Pathway</Title>
+      <Steps steps={v.steps} />
       {baselineText(v.forms, v.withHq) && (
         <Text size="sm" c="dimmed" mb="xs" data-testid="proms-baseline-how">{baselineText(v.forms, v.withHq)}</Text>
       )}
@@ -99,7 +106,7 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
         {note && <Text size="sm" c="orange.8" data-testid="proms-baseline-note">{note}</Text>}
         {followUps.length > 0 && (
           <>
-            <Title order={5} mt="xs">After discharge</Title>
+            <Title order={5} mt="xs">Questionnaires with a date</Title>
             {followUps.map(row)}
           </>
         )}
@@ -113,6 +120,26 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
         )}
       </Stack>
     </Card>
+  );
+}
+
+/**
+ * The pathway's steps (S60): every step the episode copied, in time order, with the day it falls on
+ * at the hospital — or what it is waiting for, where the anchor date isn't known yet (answers 3).
+ * An information step says "Shown from 3 Mar" (answers 4) and a task step whether it has been made.
+ */
+function Steps({ steps }: { steps: PanelStep[] }) {
+  if (steps.length === 0) return null;
+  return (
+    <Stack gap={4} mb="sm" data-testid="pathway-steps">
+      {inOrder(steps).map((s, i) => (
+        <Group key={s.id ?? i} gap="xs" wrap="nowrap" align="baseline" data-testid={`pathway-step-${i + 1}`}>
+          <Badge variant="light" color={s.kind === "task" ? "grape" : s.kind === "information" ? "teal" : "blue"}>{kindWords(s.kind)}</Badge>
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>{panelStepWords(s)}</Text>
+          {stepWhen(s, formatDayOf) && <Text size="sm" c="dimmed">{stepWhen(s, formatDayOf)}</Text>}
+        </Group>
+      ))}
+    </Stack>
   );
 }
 
@@ -189,15 +216,11 @@ function OptOut({ path, v, onDone }: { path: string; v: PromsPanelData; onDone: 
   return (
     <div data-testid="proms-opt-out">
       {stopped && (
-        <Alert color="gray" p="xs" mb="xs">
-          Follow-up questionnaires stopped{v.optedOut?.byName ? ` by ${v.optedOut.byName}` : " by the patient"}
-          {v.optedOut?.at ? ` on ${formatDay(v.optedOut.at)}` : ""}
-          {v.optedOut?.reason ? `: ${v.optedOut.reason}` : ""}.
-        </Alert>
+        <Alert color="gray" p="xs" mb="xs">{stoppedBanner(v.optedOut, formatDay)}</Alert>
       )}
       {!open ? (
         <Button size="compact-sm" variant="default" onClick={() => setOpen(true)}>
-          {stopped ? "Start the follow-up questionnaires again" : "Stop these follow-up questionnaires"}
+          {stopped ? "Start these questionnaires again" : "Stop these questionnaires"}
         </Button>
       ) : (
         <Stack gap="xs">

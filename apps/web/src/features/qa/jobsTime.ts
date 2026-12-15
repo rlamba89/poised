@@ -36,7 +36,7 @@ export type RunSummary = {
   reminders: number;
   notResponding: number;
   archived: number;
-  /** S58: the PROMs follow-ups opened with their message, reminded, Missed and closed. */
+  /** S58: the pathway's questionnaires opened with their message, reminded, Missed and closed. */
   promsDue: number;
   promsReminders: number;
   promsMissed: number;
@@ -51,8 +51,10 @@ export type RunSummary = {
  */
 export function runWords(s: RunSummary, when: (iso: string) => string): string {
   const proms = [
-    s.promsDue ? `${plural(s.promsDue, "PROMs follow-up", "PROMs follow-ups")} asked for` : "",
-    s.promsReminders ? `${plural(s.promsReminders, "PROMs follow-up", "PROMs follow-ups")} reminded` : "",
+    // "questionnaires", not "PROMs follow-ups": a pathway asks some of them before the operation,
+    // so a count of follow-ups was wrong (S60 test report 1, F7).
+    s.promsDue ? `${plural(s.promsDue, "questionnaire", "questionnaires")} asked for` : "",
+    s.promsReminders ? `${plural(s.promsReminders, "questionnaire", "questionnaires")} reminded` : "",
     s.promsMissed ? `${s.promsMissed} missed` : "",
     s.promsClosed ? `${s.promsClosed} closed` : "",
   ].filter(Boolean);

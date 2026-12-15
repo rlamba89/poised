@@ -9,6 +9,7 @@ import { Alert, Anchor, Button, Card, Group, Select, Stack, Text, Title } from "
 import { IconFileText, IconMovie } from "@tabler/icons-react";
 import { formatLength } from "@poised/clinical";
 import { api } from "@/lib/api";
+import { formatDayOf } from "@/lib/format";
 import { WholeBadge } from "@/lib/WholeBadge";
 import type { Episode } from "@/features/episodes/types";
 import { addable, kindLabel, type EpisodeInfo } from "./info";
@@ -83,6 +84,7 @@ export function EpisodeInformation({ path, episode, onChanged }: { path: string;
                       {i.lengthSeconds ? ` · ${formatLength(i.lengthSeconds)}` : ""}
                       {" · "}
                       {i.fromProcedure ? "From the procedure" : `Added for this patient${i.addedByName ? ` by ${i.addedByName}` : ""}`}
+                      {i.shownFrom ? ` · Shown from ${formatDayOf(i.shownFrom)}` : ""}
                     </Text>
                   </div>
                 </Group>

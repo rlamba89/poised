@@ -13,6 +13,7 @@
 //
 // A trust's own recovery check-in has no measure: it is only ever asked after discharge (S57), so
 // there is never a baseline to compare it with. It is listed and counted, never compared.
+import { ANCHORS, type Anchor } from "./pathway";
 import { PROMS, type PromsResult } from "./proms";
 
 /** Which way a change means the patient is worse. Both of today's instruments are "down". */
@@ -126,7 +127,8 @@ export type PromsFormResult = {
   /** An instrument's id, or a trust's check-in as "checkin:<id>". */
   instrument: string;
   name: string;
-  at: "baseline" | "after_discharge";
+  /** Its time point: the pathway step's anchor ("baseline" is asked with the HQ, S60). */
+  at: Anchor;
   days: number | null;
   /** The form's state; only a completed one has a result. */
   state: string;
@@ -136,7 +138,7 @@ export type PromsFormResult = {
 /** One time point of an instrument, with its score and the change from baseline. */
 export type PromsPoint = {
   formId: string;
-  at: "baseline" | "after_discharge";
+  at: Anchor;
   days: number | null;
   /** The number compared; undefined when the score is Incomplete, or there's no value set. */
   value?: number;
@@ -181,7 +183,7 @@ export function promsResults(forms: PromsFormResult[], thresholds: Record<string
     const baseline = promsValue(instrument, mine.find((f) => f.at === "baseline")?.result);
     const points = sortPoints(mine).map((f): PromsPoint => {
       const value = promsValue(instrument, f.result);
-      const follow = f.at === "after_discharge";
+      const follow = f.at !== "baseline";
       const change = follow && baseline !== undefined && value !== undefined ? round(value - baseline, m?.places ?? 3) : undefined;
       return {
         formId: f.id, at: f.at, days: f.days,
@@ -196,7 +198,7 @@ export function promsResults(forms: PromsFormResult[], thresholds: Record<string
 
 /** The baseline first, then each follow-up by its day. */
 const sortPoints = (forms: PromsFormResult[]): PromsFormResult[] =>
-  [...forms].sort((a, b) => (a.at === b.at ? (a.days ?? 0) - (b.days ?? 0) : a.at === "baseline" ? -1 : 1));
+  [...forms].sort((a, b) => ANCHORS.indexOf(a.at) - ANCHORS.indexOf(b.at) || (a.days ?? 0) - (b.days ?? 0));
 
 /** Rounded as the measure is written, so a change never shows a floating-point tail. */
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;

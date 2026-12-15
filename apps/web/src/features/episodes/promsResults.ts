@@ -7,7 +7,7 @@
 //
 // A trust's own recovery check-in has no measure — it is only ever asked after discharge, so there
 // is never a baseline — so it isn't in the results; the panel's own rows still list it.
-import { promsResults, type DocRow, type PromsPoint, type PromsSeries } from "@poised/clinical";
+import { promsResults, timeWords, type DocRow, type PromsPoint, type PromsSeries } from "@poised/clinical";
 import { teamLabel, type Team } from "./tasks";
 import type { PromsPanelData } from "./promsWords";
 
@@ -20,8 +20,7 @@ export function promsSeries(v: PromsPanelData): PromsSeries[] {
 /** A point's time point: "before the operation", "180 days after discharge". */
 export function pointTime(p: PromsPoint): string {
   if (p.at === "baseline") return "before the operation";
-  const days = p.days ?? 0;
-  return `${days} ${days === 1 ? "day" : "days"} after discharge`;
+  return timeWords(p.at, p.days ?? 0);
 }
 
 /** A point's score for a table cell: "38 out of 48", "0.692", or "Incomplete". */

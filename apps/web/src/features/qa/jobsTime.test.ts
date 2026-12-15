@@ -35,11 +35,11 @@ describe("runWords", () => {
   it("adds the PROMs follow-ups it asked for, reminded, missed and closed", () => {
     expect(runWords({ ...sum, promsDue: 4, promsMissed: 2 }, () => when)).toBe(
       'Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived, '
-      + "4 PROMs follow-ups asked for, 2 missed.",
+      + "4 questionnaires asked for, 2 missed.",
     );
     expect(runWords({ ...sum, promsReminders: 1, promsClosed: 3 }, () => when)).toBe(
       'Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived, '
-      + "1 PROMs follow-up reminded, 3 closed.",
+      + "1 questionnaire reminded, 3 closed.",
     );
   });
   it("says how many jobs failed", () => {

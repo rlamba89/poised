@@ -93,6 +93,7 @@ describe("switching hospital from the header", () => {
     expect(switchPath("/o/ta/h/a1/settings", adminA, adminA.hospitals[1])).toBe("/o/ta/h/a2/settings");
     expect(switchPath("/o/ta/h/a1/staff", adminA, adminA.hospitals[1])).toBe("/o/ta/h/a2/staff");
     expect(switchPath("/o/ta/h/a1/audit", adminA, adminA.hospitals[1])).toBe("/o/ta/h/a2/audit"); // S11
+    expect(switchPath("/o/ta/h/a1/pathways", adminA, adminA.hospitals[1])).toBe("/o/ta/h/a2/pathways"); // S60
     // From a trust where they're refused to one they manage (S10 test report 1: Max landed on Questionnaires).
     expect(switchPath("/o/tb/h/b1/settings", adminA, adminA.hospitals[0])).toBe("/o/ta/h/a1/settings");
   });

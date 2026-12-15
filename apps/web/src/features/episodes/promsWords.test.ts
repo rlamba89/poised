@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baselineNote, baselineText, canFillIn, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, notUsedText, stateText, waitingFollowUps, type PanelForm, type PanelLine } from "./promsWords";
+import { baselineNote, baselineText, canFillIn, stoppedBanner, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, notUsedText, stateText, stepWhen, waitingFollowUps, type PanelForm, type PanelStep } from "./promsWords";
 
 const day = (iso: string) => iso.slice(0, 10);
 const date = (ymd: string) => ymd;
@@ -29,29 +29,45 @@ describe("the episode's PROMs panel (S57)", () => {
   it("says how the baseline is asked, and nothing when there's no baseline", () => {
     expect(baselineText([form({})], true)).toBe("Before the operation, asked with the HQ as its last sections.");
     expect(baselineText([form({})], false)).toBe("Before the operation, asked once the HQ is sent.");
-    expect(baselineText([form({ at: "after_discharge", days: 180 })], true)).toBe("");
+    expect(baselineText([form({ at: "discharge", days: 180 })], true)).toBe("");
     expect(baselineText([], true)).toBe("");
   });
 
-  it("names the lines the hospital can't use (answers 3), and those asked after discharge", () => {
-    const lines: PanelLine[] = [
-      { instrument: "eq5d5l", at: "baseline" },
-      { instrument: "oxfordhip", at: "baseline", notAllowed: true },
-      { instrument: "oxfordhip", at: "after_discharge", days: 180, window: 28, notAllowed: true },
-      { instrument: "eq5d5l", at: "after_discharge", days: 180, window: 28 },
-      { checkIn: "c1", at: "after_discharge", days: 7, window: 14 },
+  it("names the steps the hospital can't use (answers 3), and those asked after discharge", () => {
+    const steps: PanelStep[] = [
+      { kind: "form", instrument: "eq5d5l", anchor: "baseline", day: null },
+      { kind: "form", instrument: "oxfordhip", anchor: "baseline", notAllowed: true, day: null },
+      { kind: "form", instrument: "oxfordhip", anchor: "discharge", days: 180, window: 28, notAllowed: true, day: null },
+      { kind: "form", instrument: "eq5d5l", anchor: "discharge", days: 180, window: 28, day: null },
+      { kind: "form", checkIn: "c1", anchor: "discharge", days: 7, window: 14, day: null },
+      { kind: "information", content: "v1", name: "Getting fit for surgery", anchor: "operation", days: -7, day: "2027-03-01" },
     ];
-    expect(notUsedText(lines, "Hospital A2")).toBe(
-      "Not used at Hospital A2, which hasn't opted in: Oxford Hip Score, before the operation; Oxford Hip Score, 180 days after discharge (open for 28 days).",
+    expect(notUsedText(steps, "Hospital A2")).toBe(
+      "Not used at Hospital A2, which hasn't opted in: Oxford Hip Score, with the HQ; Oxford Hip Score, 180 days after discharge (open for 28 days).",
     );
-    expect(laterText(lines)).toBe("After discharge: EQ-5D-5L, 180 days after discharge (open for 28 days); a recovery check-in, 7 days after discharge (open for 14 days).");
-    expect(notUsedText([lines[0]], "Hospital A1")).toBe("");
-    expect(laterText([lines[0]])).toBe("");
+    expect(laterText(steps)).toBe("After discharge: EQ-5D-5L, 180 days after discharge (open for 28 days); a recovery check-in, 7 days after discharge (open for 14 days).");
+    expect(notUsedText([steps[0]], "Hospital A1")).toBe("");
+    expect(laterText([steps[0]])).toBe("");
+  });
+
+  // Test report 1, F9: a questionnaire asked with the HQ was listed as "— Waits", which reads as a
+  // fourth state beside "Waits for discharge"; it is in the patient's HQ now and waits for nothing.
+  it("says when each step falls, and nothing for one asked with the HQ", () => {
+    const step = (s: Partial<PanelStep>): PanelStep => ({ kind: "form", instrument: "eq5d5l", anchor: "discharge", days: 180, day: null, ...s });
+    expect(stepWhen(step({ anchor: "baseline", days: undefined }), date)).toBe("");
+    expect(stepWhen(step({}), date)).toBe("— Waits for discharge");
+    expect(stepWhen(step({ anchor: "operation", days: -14 }), date)).toBe("— Waits for the operation date");
+    expect(stepWhen(step({ day: "2027-03-01" }), date)).toBe("— 2027-03-01");
+    expect(stepWhen(step({ notAllowed: true, day: "2027-03-01" }), date)).toBe("— not used at this hospital");
+    expect(stepWhen(step({ kind: "information", content: "v1", anchor: "operation", days: -7, day: "2027-03-01" }), date))
+      .toBe("— shown from 2027-03-01");
+    expect(stepWhen(step({ kind: "task", team: "nurse", title: "Ring", days: 2, day: "2027-03-01" }), date)).toBe("— 2027-03-01");
+    expect(stepWhen(step({ kind: "task", team: "nurse", title: "Ring", days: 2, day: "2027-03-01", done: true }), date)).toBe("— added");
   });
 });
 
 const followUp = (f: Partial<PanelForm>): PanelForm => form({
-  at: "after_discharge", days: 180, dueAt: "2027-07-09T00:00:00Z", closesAt: "2027-08-06T00:00:00Z", lastDay: "2027-08-05", ...f,
+  at: "discharge", days: 180, dueAt: "2027-07-09T00:00:00Z", closesAt: "2027-08-06T00:00:00Z", lastDay: "2027-08-05", ...f,
 });
 
 describe("the PROMs follow-ups on the panel (S58)", () => {
@@ -94,8 +110,10 @@ describe("the PROMs follow-ups on the panel (S58)", () => {
   it("says each form's time point, without the window", () => {
     expect(formTimeWords(followUp({}))).toBe("180 days after discharge");
     expect(formTimeWords(followUp({ days: 1 }))).toBe("1 day after discharge");
-    expect(formTimeWords(followUp({ days: null }))).toBe("0 days after discharge");
+    expect(formTimeWords(followUp({ days: null }))).toBe("on the day of discharge");
     expect(formTimeWords(form({}))).toBe("before the operation");
+    // S60: a questionnaire can now be asked from any anchor, either side of it.
+    expect(formTimeWords(followUp({ at: "operation", days: -14 }))).toBe("14 days before the operation");
   });
 
   // Test report 1, "found while exploring" 3: nothing to stop once they're all over.
@@ -123,6 +141,21 @@ describe("the PROMs follow-ups on the panel (S58)", () => {
     expect(canFillIn(followUp({ ...asked, state: "completed" }), inside)).toBe(false);
     expect(canFillIn(form({}), after)).toBe(true); // a baseline has no window and is always fillable
     expect(canFillIn(form({ state: "completed" }), inside)).toBe(false);
+  });
+
+  // Test report 2, "found while exploring" 2: the banner called them "Follow-up questionnaires"
+  // right above a button that says "Stop these questionnaires", on an episode whose only dated
+  // questionnaire was 14 days before the operation. The words name no point in the care, like the
+  // messages and the closed reasons, and still say who stopped them, when and why.
+  it("says who stopped an episode's questionnaires, without calling them follow-ups", () => {
+    expect(stoppedBanner({ at: "2026-12-15T09:00:00Z", reason: "", byName: null }, day))
+      .toBe("Questionnaires stopped by the patient on 2026-12-15.");
+    expect(stoppedBanner({ at: "2026-12-15T09:00:00Z", reason: "They asked us to.", byName: "Cara Clinician" }, day))
+      .toBe("Questionnaires stopped by Cara Clinician on 2026-12-15: They asked us to.");
+    expect(stoppedBanner({ at: "", reason: "they asked", byName: "Cara Clinician" }, day))
+      .toBe("Questionnaires stopped by Cara Clinician: they asked.");
+    expect(stoppedBanner(null, day)).toBe("Questionnaires stopped by the patient.");
+    expect(stoppedBanner(null, day)).not.toMatch(/follow-up/i);
   });
 
   it("colours a follow-up that needs attention", () => {

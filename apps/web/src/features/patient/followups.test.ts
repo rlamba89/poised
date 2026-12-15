@@ -10,7 +10,7 @@ import {
   type HomeProm,
 } from "./followups";
 
-const prom = (p: Partial<HomeProm>): HomeProm => ({ id: "f", name: "EQ-5D-5L", state: "to_do", days: 180, closesAt: null, lastDay: null, ...p });
+const prom = (p: Partial<HomeProm>): HomeProm => ({ id: "f", name: "EQ-5D-5L", state: "to_do", at: "discharge", days: 180, closesAt: null, lastDay: null, ...p });
 
 describe("the patient's PROMs follow-ups (S58)", () => {
   it("says how long after the operation, in whole months, weeks or days", () => {
@@ -39,9 +39,11 @@ describe("the patient's PROMs follow-ups (S58)", () => {
   it("heads every follow-up listed, the sent ones too, and never a baseline", () => {
     expect(followupTitle([prom({ state: "sent" }), prom({ id: "g" })], afterOperationWords))
       .toBe("6 months after your operation: 2 short questionnaires");
-    expect(followupTitle([prom({}), prom({ id: "b", days: null })], afterOperationWords))
+    expect(followupTitle([prom({}), prom({ id: "b", at: "baseline", days: null })], afterOperationWords))
       .toBe("6 months after your operation: 1 short questionnaire");
-    expect(followupTitle([prom({ id: "b", days: null })], afterOperationWords)).toBe("");
+    expect(followupTitle([prom({ id: "b", at: "baseline", days: null })], afterOperationWords)).toBe("");
+    // S60: a questionnaire asked before the operation isn't a follow-up either, though it has days.
+    expect(followupTitle([prom({ id: "c", at: "operation", days: -14 })], afterOperationWords)).toBe("");
   });
 
   // The last day is the hospital's own date, worked out by the server (verification 1, finding 5):
@@ -52,7 +54,10 @@ describe("the patient's PROMs follow-ups (S58)", () => {
     expect(followupNote(prom({ lastDay: null }), date)).toBe("");
     expect(followupNote(prom({ state: "sent", lastDay: "2027-08-05" }), date)).toBe("");
     expect(followupNote(prom({ state: "missed" }), date)).toBe("The time for answering this has passed.");
-    expect(followupNote(prom({ state: "opted_out" }), date)).toBe("These questionnaires have been stopped.");
+    // Test report 2, "found while exploring" 3: the row's own badge says Stopped and the card's
+    // one line under it explains it, so repeating the sentence per row said it twice; and once
+    // the hospital has started them again, a row left over from the stop isn't "stopped" any more.
+    expect(followupNote(prom({ state: "opted_out" }), date)).toBe("");
     expect(followupNote(prom({ state: "closed" }), date)).toBe("The hospital has closed this.");
   });
 
@@ -61,7 +66,7 @@ describe("the patient's PROMs follow-ups (S58)", () => {
   // follow-up questionnaires" with nothing above it.
   it("says follow-ups are coming while none is listed yet", () => {
     expect(comingNote([], true)).toContain("after your operation");
-    expect(comingNote([prom({ days: null })], true)).toContain("after your operation"); // a baseline only
+    expect(comingNote([prom({ at: "baseline", days: null })], true)).toContain("after your operation"); // a baseline only
     expect(comingNote([], false)).toBe(""); // nothing waiting: nothing to say
     expect(comingNote([prom({})], true)).toBe(""); // one is listed, with its own heading
   });
@@ -82,7 +87,7 @@ describe("the patient's PROMs follow-ups (S58)", () => {
   // as the ones still to come, and the "we'll let you know when each one is ready" line sat right
   // under them, so a pair already answered read as if it were still coming.
   it("heads the questionnaires asked before the operation, and says so once they're answered", () => {
-    const before = (p: Partial<HomeProm>) => prom({ days: null, ...p });
+    const before = (p: Partial<HomeProm>) => prom({ at: "baseline", days: null, ...p });
     expect(baselineTitle([before({ state: "to_do" })])).toBe("One more short questionnaire");
     expect(baselineTitle([before({ state: "in_progress" }), before({ id: "g", state: "sent" })]))
       .toBe("One more short questionnaire");
@@ -95,14 +100,15 @@ describe("the patient's PROMs follow-ups (S58)", () => {
   });
 
   // Test report 6, "found while exploring" 1: staff stop an episode's follow-ups too, with their
-  // own reason, so neither the stopped line nor a stopped row may tell the patient they asked for
-  // it. Nothing on the home says who stopped them; both sentences are true either way.
+  // own reason, so nothing the home says may tell the patient they asked for it. The card's own
+  // line is the one that says they're stopped (a row says it with its badge, test report 2,
+  // "found while exploring" 3), and it is true whoever stopped them.
   it("never tells the patient they asked for the stop", () => {
     const date = (ymd: string) => ymd;
     for (const words of [stoppedNote, followupNote(prom({ state: "opted_out" }), date)]) {
       expect(words).not.toMatch(/you(r|'ve| )? ?(asked|request)/i);
-      expect(words).toMatch(/stopped/);
     }
+    expect(stoppedNote).toMatch(/stopped/);
     expect(stoppedNote).toContain("contact the hospital");
   });
 

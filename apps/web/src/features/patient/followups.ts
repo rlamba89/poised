@@ -10,7 +10,12 @@ export type HomeProm = {
   name: string;
   /** to_do, in_progress and sent are a baseline's too (S57); the rest are a follow-up's end (S58). */
   state: "to_do" | "in_progress" | "sent" | "missed" | "opted_out" | "closed";
-  /** Days after discharge for a follow-up; null for a baseline, asked before the operation. */
+  /**
+   * Its time point: the pathway step's anchor (S60). "baseline" is asked with the HQ, "discharge"
+   * is a recovery follow-up, and the others are before the operation.
+   */
+  at: "baseline" | "listing" | "poa" | "operation" | "discharge";
+  /** Days from its anchor; null for a baseline. A recovery follow-up's are days after discharge. */
   days: number | null;
   /** When its window closes: the day after the last one it can be answered. */
   closesAt: string | null;
@@ -22,8 +27,12 @@ export type HomeProm = {
   lastDay: string | null;
 };
 
-/** Whether the questionnaire is one of the follow-ups after the operation (S58). */
-export const isFollowUp = (p: HomeProm) => p.days != null;
+/**
+ * Whether the questionnaire is one of the follow-ups after the operation (S58): counted from
+ * discharge. A pathway step before the operation (S60) has days too, so the days alone would read
+ * as "14 days after your operation", which is the wrong way round.
+ */
+export const isFollowUp = (p: HomeProm) => p.at === "discharge";
 
 /**
  * "6 months after your operation" from the days after discharge: whole years, else whole months
@@ -69,9 +78,11 @@ export function followupNote(p: HomeProm, date: (ymd: string) => string): string
     case "missed":
       return "The time for answering this has passed.";
     case "opted_out":
-      // Staff stop them too, with their own reason (test report 6, "found while exploring" 1), so
-      // this never says the patient asked: nothing here knows who stopped them.
-      return "These questionnaires have been stopped.";
+      // Nothing: the row's own badge reads Stopped, and stoppedNote under the card says the rest
+      // once (test report 2, "found while exploring" 3 — the sentence was read twice over). It
+      // would be wrong here anyway once the hospital has started them again, which leaves a row
+      // whose own window closed while they were stopped.
+      return "";
     case "closed":
       return "The hospital has closed this.";
     case "sent":
@@ -103,7 +114,7 @@ export function baselineTitle(proms: HomeProm[]): string {
  * 6, "found while exploring" 1). Only the hospital can start them again.
  */
 export const stoppedNote =
-  "These follow-up questionnaires have been stopped. If you change your mind, please contact the hospital.";
+  "These questionnaires have been stopped. If you change your mind, please contact the hospital.";
 
 /** The heading over comingNote: it is about the time after the operation, not about now. */
 export const comingTitle = "After your operation";
