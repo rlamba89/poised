@@ -216,8 +216,11 @@ def test_a_trust_admin_gives_one_hospital_its_own_settings(page: Page, as_user):
     expect(page.get_by_role("textbox", name="Phone number for patients", exact=True)).to_be_disabled()
     # The opt-ins and trust-only settings are shown, not edited, at a hospital (F1: the trust-only
     # ones were missing).
-    expect(page.get_by_label("PROMs")).to_contain_text("Off")
-    expect(page.get_by_label("PROMs")).to_contain_text("Set by Preopsis's platform admin")
+    # exact: since S58 the page also holds "PROMs follow-up text message" and its friends, which a
+    # substring label match picks up too (this broke when those settings arrived, not when the
+    # opt-in did; `make e2e` wasn't run in S58 or S59).
+    expect(page.get_by_label("PROMs", exact=True)).to_contain_text("Off")
+    expect(page.get_by_label("PROMs", exact=True)).to_contain_text("Set by Preopsis's platform admin")
     retention = page.get_by_label("Keep episode data for (years)")
     expect(retention).to_contain_text("Set for the whole trust")
     expect(retention).to_contain_text("8")

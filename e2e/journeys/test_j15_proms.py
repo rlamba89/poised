@@ -57,34 +57,35 @@ def opted_in(as_user, opt_ins: dict):
         sam.call("PATCH", f"/admin/orgs/{trust}/hospitals/{hospital}", {"optIns": {k: None for k in opt_ins}})
 
 
-def test_the_plan_editor_shows_gos_messages_for_numbers_out_of_range(page: Page, as_user):
+def test_the_pathway_editor_shows_gos_messages_for_numbers_out_of_range(page: Page, as_user):
+    """S60: the PROMs plan is a care pathway's questionnaire steps, built on the Care pathways page."""
     with opted_in(as_user, {"feature.proms": True, "instrument.eq5d5l": True}):
         alex = as_user("Alex Author")
-        name = f"J15 plan {unique()}"
-        procedure = alex.call("POST", alex.o("/procedures"), {"name": name})
+        name = f"J15 pathway {unique()}"
+        pathway = alex.call("POST", alex.o("/pathways"), {"name": name})
         base = sign_in(page.context, "Alex Author")
-        page.goto(f"{base}/procedures")
-        page.get_by_test_id(f"procedure-{name}").get_by_role("button", name="Edit").click()
-        form = page.get_by_test_id("procedure-form")
-        form.get_by_role("button", name="Add a line").click()
-        line = form.get_by_test_id("proms-line-1")
-        line.get_by_label("When").click()
-        page.get_by_role("option", name="After discharge").click()
+        page.goto(f"{base}/pathways")
+        page.get_by_test_id(f"pathway-{name}").get_by_role("button", name="Edit").click()
+        form = page.get_by_test_id("pathway-form")
+        form.get_by_role("button", name="Add a questionnaire").click()
+        step = form.get_by_test_id("pathway-step-1")
+        step.get_by_label("Counted from").click()
+        page.get_by_role("option", name="discharge", exact=True).click()
 
-        line.get_by_role("textbox", name="Days after discharge").fill("800")
-        line.get_by_role("textbox", name="Days after discharge").blur()
-        expect(line.get_by_role("textbox", name="Days after discharge")).to_have_value("800")  # never changed to 730
+        step.get_by_role("textbox", name="Days (− before)").fill("800")
+        step.get_by_role("textbox", name="Days (− before)").blur()
+        expect(step.get_by_role("textbox", name="Days (− before)")).to_have_value("800")  # never changed to 730
         form.get_by_role("button", name="Save changes").click()
-        expect(form.get_by_text("PROMs plan, line 1: the days after discharge must be from 1 to 730.")).to_be_visible()
+        expect(form.get_by_text("Pathway, step 1: the days must be from 730 before to 730 after.")).to_be_visible()
 
-        line.get_by_role("textbox", name="Days after discharge").fill("42")
-        line.get_by_role("textbox", name="Open for (days)").fill("0")
-        line.get_by_role("textbox", name="Open for (days)").blur()
-        expect(line.get_by_role("textbox", name="Open for (days)")).to_have_value("0")
+        step.get_by_role("textbox", name="Days (− before)").fill("42")
+        step.get_by_role("textbox", name="Open for (days)").fill("0")
+        step.get_by_role("textbox", name="Open for (days)").blur()
+        expect(step.get_by_role("textbox", name="Open for (days)")).to_have_value("0")
         form.get_by_role("button", name="Save changes").click()
-        expect(form.get_by_text("PROMs plan, line 1: the window must be from 1 to 90 days.")).to_be_visible()
-        saved = next(p for p in alex.call("GET", alex.o("/procedures")) if p["id"] == procedure["id"])
-        assert not saved.get("promsPlan"), saved  # nothing saved
+        expect(form.get_by_text("Pathway, step 1: the window must be from 1 to 90 days.")).to_be_visible()
+        saved = next(w for w in alex.call("GET", alex.o("/pathways")) if w["id"] == pathway["id"])
+        assert not saved.get("steps"), saved  # nothing saved
 
 
 def test_the_proms_card_follows_a_change_of_procedure(page: Page, as_user):
@@ -249,7 +250,9 @@ def test_everything_is_still_correct_leads_into_a_baseline_that_follows_the_hq(p
     with opted_in(as_user, {"feature.proms": True, "instrument.oxfordHip": True}):
         alex, cara = as_user("Alex Author"), as_user("Cara Clinician")
         name, last_name = f"J15 hip only {unique()}", f"J15 {unique()}"
-        procedure = alex.call("POST", alex.o("/procedures"), {"name": name, "promsPlan": [{"instrument": "oxfordhip", "at": "baseline"}]})
+        pathway = alex.call("POST", alex.o("/pathways"),
+                            {"name": f"{name} pathway", "steps": [{"kind": "form", "anchor": "baseline", "instrument": "oxfordhip"}]})
+        procedure = alex.call("POST", alex.o("/procedures"), {"name": name, "pathwayId": pathway["id"]})
         try:
             hq = alex.published_hq("hip-health-hq.json", f"E2E J15 {unique()}")
             first = cara.episode(hq, last_name, procedure="")
