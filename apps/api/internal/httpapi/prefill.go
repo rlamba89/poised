@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
+	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/prefill"
-	"github.com/rlamba89/poised/apps/api/internal/proms"
 )
 
 // Pre-fill (plan C4, session S25; PRE-01–03, PRE-06). When the HQ form is opened, by the patient or
@@ -255,7 +255,7 @@ func (s *server) prefillChoice(w http.ResponseWriter, r *http.Request, f form) {
 	var n int64
 	if ok := s.inTx(w, r, func(q *db.Queries) bool {
 		// A baseline only (S58): a follow-up after discharge is never pre-filled from the HQ.
-		if f.Proms != nil && deref(f.PromsAt) == proms.Baseline && !f.PatientSubmittedAt.Valid {
+		if f.Proms != nil && deref(f.PromsAt) == pathway.Baseline && !f.PatientSubmittedAt.Valid {
 			// An answer being saved holds its episode's row until it's there, so a change to the HQ
 			// still being saved is waited for, and none comes between the filling and the button.
 			if _, err := q.LockEpisodeStatus(ctx, f.ID); err != nil {

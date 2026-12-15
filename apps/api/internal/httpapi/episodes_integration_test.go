@@ -67,7 +67,7 @@ func newClinic(t *testing.T) *clinic {
 type episodeRow struct {
 	Status, Procedure, Anaesthetic, Consultant string // Procedure: its name in the trust's list, or ""
 	Planned, Poa                               string // YYYY-MM-DD, or ""
-	NurseAsa, AnaesthetistAsa                  *int // AnaesthetistAsa: the grade that counts (S44b)
+	NurseAsa, AnaesthetistAsa                  *int   // AnaesthetistAsa: the grade that counts (S44b)
 	Submitted, ReviewCompleted                 *time.Time
 	ReviewCompletedBy                          *uuid.UUID
 }

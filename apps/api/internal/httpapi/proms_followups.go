@@ -1,269 +1,27 @@
 package httpapi
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
-	"slices"
-	"strconv"
-	"strings"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 )
 
-// PROMs follow-ups after discharge (plan C9, session S58; PRM-03, PRM-04).
+// Stopping and starting an episode's questionnaires (plan C9, session S58; PRM-04), and ending
+// them when the episode does.
 //
-// The forms are made when the episode is discharged (S58 question 2), one per plan line the
-// hospital may use **on the day of discharge**, each with the due and closing dates
-// internal/proms.Dates works out from the discharge date at the hospital. Undoing the discharge
-// removes the ones nobody has started, including one a stop or a closed window had already
-// finished unasked (verification 5, finding 1); discharging again with another date moves those
-// the patient has never been asked for, with the new discharge's own status.
+// Scheduling them is pathway_episode.go's (S60): the forms are written from the episode's own
+// steps whenever one of its anchor dates moves. The episode keeps its status (S58 question 1):
+// no `recovery` status. It stays Discharged, marked "PROMs follow-up" while one asked after
+// discharge is open, on the worklist of that name, and auto-archive waits for the last one.
 //
-// The episode keeps its status (question 1): no `recovery` status. It stays Discharged, marked
-// "PROMs follow-up" while one is open, on the worklist of that name, and auto-archive waits for
-// the last one.
-//
-// internal/jobs then opens each form on its due day, sends its message, reminds once after 7 days
-// and marks the window's end Missed. This file is the writes a request makes: discharge and its
-// undo, cancel, archive and the account closing, and the opt-out (PRM-04).
-
-// makeFollowups makes (or moves) the episode's follow-up forms for a discharge on discharged, in
-// the transaction q, and gives the episode its follow-up job, due at the earliest one. It returns
-// the General notes line for what it did, or "" for nothing.
-//
-// Only lines proms.Allowed at the hospital now count: a line the hospital couldn't use when the
-// episode was made may be allowed by the day of discharge, and the other way round (S58 brief).
-// A check-in line needs one of the trust's published check-ins; one retired or never published is
-// skipped, as an instrument gone from the platform's list is.
-//
-// While the episode's follow-ups are stopped (PRM-04, verification 1 finding 2), the forms are
-// made **Opted out** and no job is given: an open form nobody may be asked for would hold up the
-// auto-archive for ever and never show on the worklist. A resume brings back the ones whose window
-// is still open, as it does for an opt-out after the discharge.
-func (s *server) makeFollowups(ctx context.Context, q *db.Queries, org, hospital, episodeID uuid.UUID,
-	discharged pgtype.Date, zone *time.Location) (string, error) {
-	allowed, plan, err := s.followupLines(ctx, q, org, hospital, episodeID)
-	if err != nil || len(allowed) == 0 {
-		return "", err
-	}
-	stopped := plan.PromsOptedOutAt.Valid
-	status, reason := proms.FormOpen, (*string)(nil)
-	if stopped {
-		why := proms.ReasonPatientOptOut
-		if plan.PromsOptedOutBy.Valid {
-			why = proms.ReasonStaffOptOut
-		}
-		status, reason = proms.FormOptedOut, &why
-	}
-	// Publishing an instrument locks it for every trust until the transaction ends, so the locks
-	// are taken in the same order whatever the plan's (as copyPromsPlan does, S57 verification 2).
-	byKey := map[string]uuid.UUID{}
-	inOrder := slices.Clone(allowed)
-	slices.SortFunc(inOrder, func(a, b proms.Line) int { return cmp.Compare(a.Key(), b.Key()) })
-	for _, l := range inOrder {
-		if _, done := byKey[l.Key()]; done {
-			continue
-		}
-		version, found, err := s.followupVersion(ctx, q, org, hospital, l)
-		if err != nil {
-			return "", err
-		}
-		if found {
-			byKey[l.Key()] = version
-		}
-	}
-	var made []int
-	earliest := time.Time{}
-	for _, l := range allowed {
-		version, ok := byKey[l.Key()]
-		if !ok {
-			continue
-		}
-		due, closes := proms.Dates(discharged.Time, l.Days, l.Window, zone)
-		key := l.Key()
-		days := int32(l.Days)
-		n, err := q.AddFollowupForm(ctx, db.AddFollowupFormParams{EpisodeID: episodeID, VersionID: version,
-			Proms: &key, Days: &days,
-			DueAt:    pgtype.Timestamptz{Time: due, Valid: true},
-			ClosesAt: pgtype.Timestamptz{Time: closes, Valid: true},
-			Status:   status, Reason: reason})
-		if err != nil {
-			return "", err
-		}
-		if n == 0 {
-			continue // the patient has already been asked for it, or answered it: left as it is
-		}
-		made = append(made, l.Days)
-		if earliest.IsZero() || due.Before(earliest) {
-			earliest = due
-		}
-	}
-	if len(made) == 0 || stopped {
-		return followupsScheduledNote(made, stopped), nil
-	}
-	// The job looks again at the earliest due moment; if a form is already due (a discharge date
-	// in the past), the next run finds it.
-	return followupsScheduledNote(made, stopped), q.AddPromsFollowupJob(ctx, db.AddPromsFollowupJobParams{
-		EpisodeID: uuid.NullUUID{UUID: episodeID, Valid: true}, RunAt: earliest})
-}
-
-// followupLines are the episode's follow-up plan lines its hospital may use now, with the plan
-// row the caller needs for the opt-out. Only lines proms.Allowed at the hospital count: one the
-// hospital couldn't use when the episode was made may be allowed by the day of discharge, and the
-// other way round (S58 brief).
-//
-// A change of procedure asks for them before it deletes anything (verification 6, finding 1), so
-// that a follow-up the patient has already been asked for and the new plan still asks for is left
-// where it is.
-func (s *server) followupLines(ctx context.Context, q *db.Queries, org, hospital, episodeID uuid.UUID) ([]proms.Line, db.EpisodePromsPlanRow, error) {
-	plan, err := q.EpisodePromsPlan(ctx, episodeID)
-	if err != nil {
-		return nil, plan, fmt.Errorf("PROMs plan: %w", err)
-	}
-	var lines []proms.EpisodeLine
-	if err := json.Unmarshal(plan.PromsPlan, &lines); err != nil {
-		return nil, plan, fmt.Errorf("PROMs plan: %w", err)
-	}
-	wanted := proms.FollowupLines(lines)
-	if len(wanted) == 0 {
-		return nil, plan, nil
-	}
-	v, err := settingsIn(ctx, q, org, hospital)
-	if err != nil {
-		return nil, plan, err
-	}
-	allowed := make([]proms.Line, 0, len(wanted))
-	for _, l := range wanted {
-		if proms.AllowedKey(v, l.Key()) {
-			allowed = append(allowed, l)
-		}
-	}
-	return allowed, plan, nil
-}
-
-// followupVersion is the published questionnaire a follow-up line is asked on: an instrument's
-// platform version (publishedProms), or the trust's check-in's newest published version. found is
-// false for a line that can't be asked at all: an instrument no longer in the platform's list, or
-// a check-in with no published version.
-func (s *server) followupVersion(ctx context.Context, q *db.Queries, org, hospital uuid.UUID, l proms.Line) (uuid.UUID, bool, error) {
-	if l.CheckIn != nil {
-		row, err := q.PublishedCheckInVersion(ctx, db.PublishedCheckInVersionParams{ID: *l.CheckIn, OrgID: org, HospitalID: hospital})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, false, nil
-		}
-		return row.VersionID, err == nil, err
-	}
-	def, ok := proms.Lookup(l.Instrument)
-	if !ok {
-		return uuid.Nil, false, nil
-	}
-	version, err := publishedProms(ctx, q, def)
-	if err != nil {
-		return uuid.Nil, false, fmt.Errorf("publish %s: %w", def.ID, err)
-	}
-	return version, true, nil
-}
-
-// dropFollowups is undoing the discharge (S58 question 2): the follow-up forms nobody has started
-// go, and the job ends if nothing is left open. A started one stays, with its answers. It returns
-// the General notes line, or "" if there was nothing to remove.
-//
-// "Nobody has started" takes a form the patient was never asked for whatever its status, not only
-// an open one (verification 5, finding 1): a follow-up is "N days after **this** discharge", so
-// one left Opted out by a stop, or Closed or Missed before it could be asked, goes with the
-// discharge that dated it. Otherwise it outlived the undo, a resume months later revived it, and
-// no new discharge date could ever reach it.
-func dropFollowups(ctx context.Context, q *db.Queries, episodeID uuid.UUID) (string, error) {
-	n, err := q.DeleteUnstartedFollowupForms(ctx, db.DeleteUnstartedFollowupFormsParams{
-		EpisodeID: episodeID, Keep: []string{}}) // the undo keeps none: the discharge never happened
-	if err != nil {
-		return "", err
-	}
-	if err := finishIfNothingOpen(ctx, q, episodeID); err != nil {
-		return "", err
-	}
-	if n == 0 {
-		return "", nil
-	}
-	return followupNote(n, "removed with the discharge"), nil
-}
-
-// remakeFollowups is a change of procedure on a discharged episode (verification 3, finding 1;
-// Rahul, 7 Dec, answer 9): the old procedure's follow-ups nobody has started go, and the new
-// plan's are scheduled from the stored discharge date. A started or finished one stays, with its
-// answers, and a line the new plan asks at the same time point keeps the form it already has.
-// The job follows: brought forward to the earliest new one, or ended if nothing is left open.
-//
-// "Keeps the form it already has" holds for one the patient has **already been asked for** too
-// (verification 6, finding 1): the lines the new plan is about to write are read first and passed
-// to the delete, so an asked-for row the new plan still asks for is never thrown away and remade.
-// Otherwise the patient was texted and emailed a second time for the same questionnaire, and
-// opened_at, told_at, the reminder clock and the window they were given all restarted. One the
-// new plan does **not** ask for still goes, asked for or not (answer 9).
-//
-// It returns the General notes line, or "" if there was nothing to remove and nothing to make: a
-// follow-up the patient has been asked for can't disappear without a word.
-func (s *server) remakeFollowups(ctx context.Context, q *db.Queries, org, hospital, episodeID uuid.UUID,
-	discharged pgtype.Date, zone *time.Location) (string, error) {
-	keep, _, err := s.followupLines(ctx, q, org, hospital, episodeID)
-	if err != nil {
-		return "", err
-	}
-	removed, err := q.DeleteUnstartedFollowupForms(ctx, db.DeleteUnstartedFollowupFormsParams{
-		EpisodeID: episodeID, Keep: followupKeepKeys(keep)})
-	if err != nil {
-		return "", err
-	}
-	made, err := s.makeFollowups(ctx, q, org, hospital, episodeID, discharged, zone)
-	if err != nil {
-		return "", err
-	}
-	if err := finishIfNothingOpen(ctx, q, episodeID); err != nil {
-		return "", err
-	}
-	gone := ""
-	if removed > 0 {
-		gone = followupNote(removed, "removed with the change of procedure")
-	}
-	switch {
-	case gone == "":
-		return made, nil
-	case made == "":
-		return gone, nil
-	}
-	return gone + ". " + made, nil
-}
-
-// followupKeepKeys names lines for DeleteUnstartedFollowupForms's keep: "<proms key>:<days>",
-// which is the stored row's own proms and proms_days.
-func followupKeepKeys(lines []proms.Line) []string {
-	out := make([]string, 0, len(lines))
-	for _, l := range lines {
-		out = append(out, fmt.Sprintf("%s:%d", l.Key(), l.Days))
-	}
-	return out
-}
-
-// finishIfNothingOpen ends the episode's follow-up job once no follow-up is open: there's nothing
-// left to send, remind or miss.
-func finishIfNothingOpen(ctx context.Context, q *db.Queries, episodeID uuid.UUID) error {
-	n, err := q.CountOpenFollowups(ctx, episodeID)
-	if err != nil || n > 0 {
-		return err
-	}
-	return q.FinishPromsFollowupJob(ctx, uuid.NullUUID{UUID: episodeID, Valid: true})
-}
+// The opt-out is per episode (question 4) and stops the **questionnaires only** (S60 answers 5):
+// a pathway's information still appears on the patient's home and its tasks still come, because a
+// task is the hospital's own work and information is something the patient opens themselves.
 
 // closeFollowups ends every open follow-up without an answer (S58 question 6: the episode was
 // cancelled or archived) and returns the General notes line to write, or "" if there was none.
@@ -275,43 +33,6 @@ func closeFollowups(ctx context.Context, q *db.Queries, episodeID uuid.UUID, rea
 		return "", err
 	}
 	return proms.ClosedNote(n, reason), nil
-}
-
-// followupsScheduledNote is the General notes line for the follow-ups a discharge has just made:
-// "3 PROMs follow-ups scheduled: 7, 90 and 180 days after discharge." stopped: they were made,
-// but the episode's follow-ups are stopped, so nothing will be asked for until they're started
-// again.
-//
-// days holds one entry per form, so how many were scheduled is said as proms.FormsNote says it
-// everywhere else, and the time points themselves are listed once each (verification 6, finding
-// 2): two instruments at the same time point — the seed's own Total hip plan — used to read "180
-// and 180 days after discharge", which looks like a mistake.
-func followupsScheduledNote(days []int, stopped bool) string {
-	if len(days) == 0 {
-		return ""
-	}
-	words := make([]string, 0, len(days))
-	for _, d := range slices.Sorted(slices.Values(days)) {
-		if w := strconv.Itoa(d); !slices.Contains(words, w) {
-			words = append(words, w)
-		}
-	}
-	what := "scheduled"
-	if stopped {
-		what = "made, but stopped, so nothing will be asked for"
-	}
-	return proms.FormsNote(int64(len(days)), what) + ": " + joinWords(words) + " days after discharge"
-}
-
-// joinWords is "a", "a and b", "a, b and c".
-func joinWords(words []string) string {
-	switch len(words) {
-	case 0:
-		return ""
-	case 1:
-		return words[0]
-	}
-	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
 // followupNote is a General notes line about n follow-ups at once (internal/proms holds the
@@ -367,7 +88,9 @@ func (s *server) optOutProms(w http.ResponseWriter, r *http.Request, episodeID, 
 			serverError(w, "stop follow-ups", err)
 			return false
 		}
-		if err := q.FinishPromsFollowupJob(ctx, uuid.NullUUID{UUID: episodeID, Valid: true}); err != nil {
+		// The job keeps going for the information and the task steps, which the opt-out doesn't
+		// touch (S60 answers 5); it ends only if nothing at all is left to do.
+		if err := s.pointPathwayJob(ctx, q, episodeID, true, s.clock.Now()); err != nil {
 			serverError(w, "stop follow-ups", err)
 			return false
 		}
@@ -410,7 +133,8 @@ func (s *server) resumeProms(w http.ResponseWriter, r *http.Request, episodeID, 
 			serverError(w, "start follow-ups", err)
 			return false
 		}
-		if back > 0 && !s.scheduleFollowupJob(ctx, w, q, episodeID, now) {
+		if err := s.pointPathwayJob(ctx, q, episodeID, false, now); err != nil {
+			serverError(w, "start follow-ups", err)
 			return false
 		}
 		note = withReason("Follow-up questionnaires started again", reason)
@@ -423,29 +147,6 @@ func (s *server) resumeProms(w http.ResponseWriter, r *http.Request, episodeID, 
 		return false
 	}
 	s.event(r, episodeID, note, by)
-	return true
-}
-
-// scheduleFollowupJob gives the episode its follow-up job again, due at the earliest moment the
-// schedule still has something to do (proms.Decide), or now if something is already due.
-func (s *server) scheduleFollowupJob(ctx context.Context, w http.ResponseWriter, q *db.Queries, episodeID uuid.UUID, now time.Time) bool {
-	rows, err := q.ListFollowupForms(ctx, episodeID)
-	if err != nil {
-		serverError(w, "follow-ups", err)
-		return false
-	}
-	acts, next := proms.Decide(followupsOf(rows), false, now)
-	if len(acts) > 0 {
-		next = now
-	}
-	if next.IsZero() {
-		return true
-	}
-	if err := q.AddPromsFollowupJob(ctx, db.AddPromsFollowupJobParams{
-		EpisodeID: uuid.NullUUID{UUID: episodeID, Valid: true}, RunAt: next}); err != nil {
-		serverError(w, "follow-up job", err)
-		return false
-	}
 	return true
 }
 

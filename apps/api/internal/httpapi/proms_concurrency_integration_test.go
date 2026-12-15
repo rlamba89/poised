@@ -4,7 +4,6 @@ package httpapi_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -81,7 +80,8 @@ func TestPromsVersionLocks(t *testing.T) {
 	}
 	reversed := func(t *testing.T, w *baselineWorld) uuid.UUID {
 		r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": "Hip, the other way round", "code": "", "specialty": "",
-			"promsPlan": json.RawMessage(`[{"instrument":"oxfordhip","at":"baseline"},{"instrument":"eq5d5l","at":"baseline"}]`)})
+			"pathwayId": addPathway(t, w.author, w.a.Org, "Both baselines "+uuid.NewString()[:6],
+				`[{"kind":"form","anchor":"baseline","instrument":"oxfordhip"},{"kind":"form","anchor":"baseline","instrument":"eq5d5l"}]`).String()})
 		r.Want(t, http.StatusCreated)
 		var got struct{ ID uuid.UUID }
 		r.Decode(t, &got)

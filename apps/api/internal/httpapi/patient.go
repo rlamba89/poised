@@ -22,6 +22,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
 	"github.com/rlamba89/poised/apps/api/internal/files"
+	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/prefill"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/role"
@@ -347,7 +348,7 @@ func (s *server) loadForm(w http.ResponseWriter, r *http.Request) (form, bool) {
 	if e.Kind == "proms" && !s.promsAllowedHere(r.Context(), w, f) { // S57, PRM-08
 		return f, false
 	}
-	if e.Kind == "proms" && deref(e.PromsAt) == proms.AfterDischarge && !followupOpen(w, e, s.clock.Now()) { // S58
+	if e.Kind == "proms" && pathway.Scheduled(deref(e.PromsAt)) && !followupOpen(w, e, s.clock.Now()) { // S58
 		return f, false
 	}
 	// Archived since it was cancelled, the patient's form still says cancelled, as their home does
@@ -437,7 +438,7 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 		// Never a follow-up after discharge (S58, verification 1): it measures how the patient is
 		// now, so it opens empty however many keys it shares with the HQ — a trust's recovery
 		// check-in, built from the same starter library, shares them all.
-		if deref(f.PromsAt) == proms.Baseline && !f.PatientSubmittedAt.Valid {
+		if deref(f.PromsAt) == pathway.Baseline && !f.PatientSubmittedAt.Valid {
 			target := make([]prefill.Chapter, len(rows))
 			for i, c := range rows {
 				target[i] = prefill.Chapter{ID: c.ID.String(), Audience: c.Audience, Content: c.Content}

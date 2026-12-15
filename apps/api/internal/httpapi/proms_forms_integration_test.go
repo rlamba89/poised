@@ -283,8 +283,10 @@ func TestHQSendsItsProms(t *testing.T) {
 	if got := getPromsForm(t, pat, promsPath(eid, hq.Proms[0].FormID, "")); got.Submitted {
 		t.Error("EQ-5D-5L was sent")
 	}
-	// Asked separately: the HQ's form lists none.
-	w.author.Do("PATCH", proceduresPath(w.a.Org, "/"+w.hip.String()), map[string]any{"promsWithHq": false}).Want(t, http.StatusNoContent)
+	// Asked separately: the HQ's form lists none. S60: how the baseline is asked lives on the
+	// pathway now, not the procedure.
+	rev := findPathway(listPathways(t, w.author, w.a.Org), "Hip replacement pathway").Revision
+	w.author.Do("PATCH", w.pathwayPath("Hip replacement"), map[string]any{"promsWithHq": false, "revision": rev}).Want(t, http.StatusNoContent)
 	eid2, pat2 := w.patientEpisode(t, w.cara, w.a)
 	if got := getPromsForm(t, pat2, "/api/p/episodes/"+eid2.String()); len(got.Proms) != 0 {
 		t.Errorf("asked separately, the HQ lists %+v", got.Proms)
@@ -589,17 +591,25 @@ func TestHQSendSkipsAPromsFormSentMeanwhile(t *testing.T) {
 	}
 }
 
-// The episode's PROMs panel (S57): each baseline with its state and result, and the plan's lines,
-// those the hospital may not use marked (answers 3). Any clinician at the hospital; PROMs off there:
-// 403, and the episode GET's promsOn is false.
+// The episode's Pathway panel (S57's PROMs panel, widened in S60): each baseline with its state and
+// result, and the pathway's steps with their own day (or none while they wait for a date), those the
+// hospital may not use marked (answers 3). Any clinician at the hospital; PROMs off there: 403, and
+// the episode GET's promsOn is false.
 type promsPanel struct {
 	Hospital string
 	WithHq   bool
-	Lines    []struct {
+	Steps    []struct {
+		Kind       string
+		Anchor     string
 		Instrument string
-		At         string
 		Days       int
+		Window     int
 		NotAllowed bool
+		Day        *string
+		Name       string
+		Title      string
+		Team       string
+		Done       bool
 	}
 	Forms []struct {
 		ID              uuid.UUID
@@ -629,7 +639,7 @@ func TestEpisodePromsPanel(t *testing.T) {
 
 	t.Run("happy path: not started, started, completed with its result", func(t *testing.T) {
 		p := panel(t, w.cara, panelPath)
-		if len(p.Forms) != 2 || p.Forms[0].State != "not_started" || len(p.Lines) != 4 || !p.WithHq || p.Hospital != w.hospitalName(t, w.a) {
+		if len(p.Forms) != 2 || p.Forms[0].State != "not_started" || len(p.Steps) != 4 || !p.WithHq || p.Hospital != w.hospitalName(t, w.a) {
 			t.Fatalf("panel = %+v", p)
 		}
 		hip := p.Forms[1]
@@ -656,7 +666,7 @@ func TestEpisodePromsPanel(t *testing.T) {
 		// A2: the Oxford Hip lines are marked, with no form.
 		a2 := w.newEpisode(t, w.val, w.a2, w.hip)
 		p2 := panel(t, w.val, at(w.a2, "/episodes/"+a2.String()+"/proms"))
-		if len(p2.Forms) != 1 || !p2.Lines[1].NotAllowed || p2.Lines[0].NotAllowed || p2.Hospital != w.hospitalName(t, w.a2) {
+		if len(p2.Forms) != 1 || !p2.Steps[1].NotAllowed || p2.Steps[0].NotAllowed || p2.Hospital != w.hospitalName(t, w.a2) {
 			t.Errorf("A2's panel %+v", p2)
 		}
 	})

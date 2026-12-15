@@ -56,7 +56,8 @@ type Summary struct {
 	PromsReminders int `json:"promsReminders"`
 	PromsMissed    int `json:"promsMissed"`
 	PromsClosed    int `json:"promsClosed"`
-	Failed         int `json:"failed"` // jobs that failed; each is tried again later
+	StepTasks      int `json:"stepTasks"` // S60: tasks made from a pathway's task steps
+	Failed         int `json:"failed"`    // jobs that failed; each is tried again later
 }
 
 // maxPerRun bounds one RunDue, so a backlog can't run past a Lambda's time limit; the rest wait
@@ -98,8 +99,8 @@ func (r Runner) runOne(ctx context.Context, now time.Time, sum *Summary) (bool, 
 	switch job.Kind {
 	case "followup":
 		next, err = r.followup(ctx, job.EpisodeID.UUID, now, sum)
-	case "proms_followup": // S58 (PRM-03): the episode's PROMs follow-ups after discharge
-		next, err = r.promsFollowup(ctx, job.EpisodeID.UUID, now, sum)
+	case "pathway": // S58 (PRM-03), widened in S60: the episode's timed pathway steps
+		next, err = r.pathwayJob(ctx, job.EpisodeID.UUID, now, sum)
 	case "auto_archive":
 		sum.AutoArchives++
 		next, err = r.autoArchive(ctx, job.HospitalID.UUID, now, sum)

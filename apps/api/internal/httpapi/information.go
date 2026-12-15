@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,9 +17,12 @@ import (
 //     onto the episode when it's made (S36 answers 2), and swapped when its procedure is changed.
 //   - GET, POST and DELETE /api/o/{oid}/h/{hid}/episodes/{eid}/information[/{cid}]: the episode's
 //     list for anyone at the hospital, who may add the library's active items to it or remove any.
-//     Each is audited (patient data), and a change is in the General notes.
+//     Each is audited (patient data), and a change is in the General notes. Removing one that came
+//     from a pathway's information step takes that step off this episode too (S60), so a change of
+//     date doesn't bring it back.
 //   - GET /api/p/episodes/{eid}/information: the patient's, for their own episodes only, with the
-//     active items only (a retired item disappears from every patient's Information).
+//     active items only (a retired item disappears from every patient's Information), and only
+//     those whose day has come (S60: an information step's item is shown from its own day).
 // Every read joins only Preopsis's items and the episode's own trust's, so another trust's item
 // never shows even if one were in a list.
 
@@ -37,6 +41,9 @@ type episodeInfoItem struct {
 	Status        string    `json:"status"`        // a retired one isn't shown to the patient
 	FromProcedure bool      `json:"fromProcedure"` // copied from the procedure, or added for this episode
 	AddedByName   *string   `json:"addedByName"`
+	// S60: an information step's item appears on the patient's home from this day and not before
+	// (answers 4), so staff see "Shown from 3 Mar"; null is shown at once, as S36's items are.
+	ShownFrom *string `json:"shownFrom"`
 }
 
 // listEpisodeInfo is the episode's list, and the library's active items a clinician may add.
@@ -58,8 +65,13 @@ func (s *server) listEpisodeInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	items := []episodeInfoItem{}
 	for _, i := range rows {
-		items = append(items, episodeInfoItem{ID: i.ID, Kind: i.Kind, Title: i.Title, URL: i.Url, LengthSeconds: i.LengthSeconds,
-			Status: i.Status, FromProcedure: i.FromProcedure, AddedByName: i.AddedByName})
+		item := episodeInfoItem{ID: i.ID, Kind: i.Kind, Title: i.Title, URL: i.Url, LengthSeconds: i.LengthSeconds,
+			Status: i.Status, FromProcedure: i.FromProcedure, AddedByName: i.AddedByName}
+		if i.ShownFrom.Valid {
+			day := i.ShownFrom.Time.Format(time.DateOnly)
+			item.ShownFrom = &day
+		}
+		items = append(items, item)
 	}
 	type offered struct {
 		ID            uuid.UUID `json:"id"`
@@ -135,13 +147,27 @@ func (s *server) removeEpisodeInfo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, msg)
 		return
 	}
-	title, err := s.q.RemoveEpisodeInfo(r.Context(), db.RemoveEpisodeInfoParams{EpisodeID: e.ID, ContentItemID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, infoNotOnEpisode)
-		return
-	}
-	if err != nil {
-		serverError(w, "remove information", err)
+	title := ""
+	ok = s.inTx(w, r, func(q *db.Queries) bool {
+		var err error
+		title, err = q.RemoveEpisodeInfo(r.Context(), db.RemoveEpisodeInfoParams{EpisodeID: e.ID, ContentItemID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, infoNotOnEpisode)
+			return false
+		}
+		if err != nil {
+			serverError(w, "remove information", err)
+			return false
+		}
+		// S60: an information step that named it goes from the episode's own steps too, so a later
+		// change of date doesn't put it back. The trust's pathway itself is untouched.
+		if err := q.DropPathwayInfoSteps(r.Context(), db.DropPathwayInfoStepsParams{EpisodeID: e.ID, ContentItemID: id.String()}); err != nil {
+			serverError(w, "remove information", err)
+			return false
+		}
+		return true
+	})
+	if !ok {
 		return
 	}
 	s.event(r, e.ID, "Information removed: "+title, currentUser(r).ID)
@@ -175,11 +201,16 @@ func (s *server) patientInfo(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "hospital settings", err)
 		return
 	}
+	// An information step's item appears on its day and not before (S60 answers 4): quietly, with no
+	// text and no email. The day is the hospital's own (A-20), so a patient in another time zone
+	// sees it on the hospital's date, not theirs.
+	today := dateToday(s.today(f.Timezone))
 	items := []patientInfoItem{}
 	for _, i := range rows {
-		if i.Status == "active" {
-			items = append(items, patientInfoItem{ID: i.ID, Kind: i.Kind, Title: i.Title, URL: i.Url, LengthSeconds: i.LengthSeconds})
+		if i.Status != "active" || (i.ShownFrom.Valid && i.ShownFrom.Time.After(today)) {
+			continue
 		}
+		items = append(items, patientInfoItem{ID: i.ID, Kind: i.Kind, Title: i.Title, URL: i.Url, LengthSeconds: i.LengthSeconds})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hospital": f.HospitalName,

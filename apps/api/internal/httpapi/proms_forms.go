@@ -16,6 +16,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/chapter"
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
+	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/prefill"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
@@ -57,12 +58,16 @@ func (s *server) promsAllowedHere(ctx context.Context, w http.ResponseWriter, f 
 	return true
 }
 
-// promsTimeWords is a line's time point in words: "before the operation", "180 days after discharge".
+// promsTimeWords is a form's time point in words for the General notes: "before the operation" for
+// a baseline (S57's own words, which its notes have always used), else the step's own words —
+// "14 days before the operation", "180 days after discharge" (S60: every anchor said "after
+// discharge" before, so a questionnaire asked a fortnight before the operation was written up as
+// one asked a fortnight after the discharge).
 func promsTimeWords(at string, days *int32) string {
-	if at == proms.Baseline || days == nil {
+	if at == pathway.Baseline || days == nil {
 		return "before the operation"
 	}
-	return fmt.Sprintf("%d days after discharge", *days)
+	return pathway.TimeWords(at, int(*days))
 }
 
 // lastAnswerDay is the last day a follow-up can be answered, as the hospital's own date: its
@@ -181,7 +186,7 @@ type hqPromsForm struct {
 // askedWithHq reports whether a PROMs form belongs with the HQ: a baseline still open. A
 // follow-up after discharge (S58) is never part of the HQ: it's asked months later, on its own.
 func askedWithHq(r db.ListEpisodePromsFormsRow) bool {
-	return r.Status == proms.FormOpen && r.PromsAt == proms.Baseline
+	return r.Status == proms.FormOpen && r.PromsAt == pathway.Baseline
 }
 
 // hqProms are the HQ's PROMs sections: its episode's open PROMs forms the hospital may use, while
@@ -355,7 +360,7 @@ func (s *server) sendStartedProms(ctx context.Context, q *db.Queries, f form) ([
 // when the patient never completed a baseline for the instrument (question 3: the score is shown,
 // nothing is worked out and nothing is asked for).
 func (s *server) promsReviewTask(ctx context.Context, q *db.Queries, f form, formID uuid.UUID, instrument, at string, result json.RawMessage) error {
-	if at != proms.AfterDischarge {
+	if !pathway.Scheduled(at) {
 		return nil
 	}
 	value, ok := proms.Value(instrument, result)
@@ -448,7 +453,7 @@ func promsState(r db.ListEpisodePromsFormsRow, started bool) string {
 		return r.Status
 	}
 	switch {
-	case r.PromsAt == proms.AfterDischarge && !r.OpenedAt.Valid:
+	case pathway.Scheduled(r.PromsAt) && !r.OpenedAt.Valid:
 		return "not_due" // the job opens it on its due day; until then nobody sees it
 	case started:
 		return "started"
@@ -467,10 +472,11 @@ func formsStarted(rows []db.ListEpisodePromsFormsRow) map[uuid.UUID]bool {
 	return out
 }
 
-// getEpisodeProms is the episode's PROMs panel (S57): its baselines with their state and result,
-// and the plan's lines as copied, those the hospital may not use marked (S57 answers 3). S58 adds
-// the follow-ups, S59 the thresholds and the review team the results are read against (PRM-05).
-// Any clinician at the hospital; 403 while PROMs are off there.
+// getEpisodeProms is the episode's **Pathway** panel (S57's PROMs panel, widened in S60): every
+// step of the pathway it copied with its own day (or "Waits for the operation date" where the
+// anchor date isn't known), those the hospital may not use marked (S57 answers 3), the
+// questionnaire forms with their state and result, S58's follow-ups, and S59's thresholds and
+// review team (PRM-05). Any clinician at the hospital; 403 while PROMs are off there.
 func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.loadEpisode(w, r)
 	if !ok {
@@ -486,14 +492,22 @@ func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, promsHospitalOff)
 		return
 	}
-	plan, err := s.q.EpisodePromsPlan(ctx, e.ID)
+	ep, err := s.loadPathway(ctx, s.q, e.ID)
 	if err != nil {
-		serverError(w, "PROMs plan", err)
+		serverError(w, "pathway", err)
 		return
 	}
+	plan := ep.row
 	rows, err := s.q.ListEpisodePromsForms(ctx, e.ID)
 	if err != nil {
 		serverError(w, "PROMs forms", err)
+		return
+	}
+	// The forms first: a questionnaire the patient has already been asked for keeps its own day,
+	// whatever its anchor date says now, so the steps are read with those days (test report 1, F8).
+	steps, err := s.pathwayStepViews(ctx, orgID(r), e.ID, ep, askedDays(rows, ep.zone))
+	if err != nil {
+		serverError(w, "pathway steps", err)
 		return
 	}
 	forms := []promsFormView{}
@@ -507,10 +521,10 @@ func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 		if f.SubmittedAt.Valid {
 			view.SubmittedAt = &f.SubmittedAt.Time
 		}
-		followupView(&view, f, s.location(plan.Timezone))
+		followupView(&view, f, ep.zone)
 		forms = append(forms, view)
 	}
-	out := map[string]any{"hospital": plan.HospitalName, "withHq": plan.PromsWithHq, "lines": plan.PromsPlan, "forms": forms,
+	out := map[string]any{"hospital": plan.HospitalName, "withHq": plan.PromsWithHq, "steps": steps, "forms": forms,
 		// S59 (PRM-05): the thresholds in force (the trust's, over Preopsis's) and who a review task
 		// goes to, so the panel can mark a follow-up much worse than baseline and say who was asked.
 		"thresholds": proms.Thresholds(v), "reviewTeam": proms.ReviewTeam(v)}
@@ -528,6 +542,10 @@ type homeProms struct {
 	ID    uuid.UUID `json:"id"`
 	Name  string    `json:"name"`
 	State string    `json:"state"` // to_do, in_progress, sent, missed, opted_out, closed
+	// Its time point: the pathway step's anchor (S60). "baseline" is asked with the HQ, "discharge"
+	// is a recovery follow-up, and the others are before the operation, so the card can tell them
+	// apart rather than reading a step's days as "days after your operation".
+	At string `json:"at"`
 	// A follow-up's time point (S58): its days after discharge, and the day its window closes, so
 	// the card can say "6 months after your operation" and "please answer by …".
 	Days     *int32     `json:"days"`
@@ -556,15 +574,15 @@ func (s *server) homePromsOf(ctx context.Context, episode uuid.UUID, v settings.
 		// every follow-up without an opened_at, whatever its status (verification 4, finding 2):
 		// one that ended first — Missed, Opted out or Closed — would otherwise be listed with
 		// words about a questionnaire the patient was never shown.
-		if (f.PromsAt == proms.Baseline && !hqSent) || (f.PromsAt == proms.AfterDischarge && !f.OpenedAt.Valid) {
+		if (f.PromsAt == pathway.Baseline && !hqSent) || (pathway.Scheduled(f.PromsAt) && !f.OpenedAt.Valid) {
 			continue
 		}
-		item := homeProms{ID: f.ID, Name: f.Name, Days: f.PromsDays,
+		item := homeProms{ID: f.ID, Name: f.Name, At: f.PromsAt, Days: f.PromsDays,
 			State: map[string]string{"completed": "sent", "started": "in_progress", "not_started": "to_do"}[state]}
 		if item.State == "" {
 			item.State = state // missed, opted_out, closed: ended without an answer (S58)
 		}
-		if f.PromsAt == proms.AfterDischarge && f.ClosesAt.Valid {
+		if pathway.Scheduled(f.PromsAt) && f.ClosesAt.Valid {
 			t := f.ClosesAt.Time
 			item.ClosesAt = &t
 			day := lastAnswerDay(f.ClosesAt, zone)

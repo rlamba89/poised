@@ -34,20 +34,20 @@ func oxfordResult(score int) json.RawMessage {
 // incompleteOxford is a completed form whose score can't be worked out (an item missing).
 var incompleteOxford = json.RawMessage(`{"kind":"oxford","max":48,"missing":["Question 1"]}`)
 
-// resultsPlan asks both instruments before the operation and again 7 days after discharge, so a
+// resultsSteps asks both instruments before the operation and again 7 days after discharge, so a
 // whole baseline-and-follow-up pair can be run through in one test (the follow-up world's own
-// quickPlan has no Oxford baseline).
-const resultsPlan = `[{"instrument":"oxfordhip","at":"baseline"},
-	{"instrument":"eq5d5l","at":"baseline"},
-	{"instrument":"oxfordhip","at":"after_discharge","days":7,"window":3},
-	{"instrument":"eq5d5l","at":"after_discharge","days":7,"window":3}]`
+// quickSteps has no Oxford baseline).
+const resultsSteps = `[{"kind":"form","anchor":"baseline","instrument":"oxfordhip"},
+	{"kind":"form","anchor":"baseline","instrument":"eq5d5l"},
+	{"kind":"form","anchor":"discharge","instrument":"oxfordhip","days":7,"window":3},
+	{"kind":"form","anchor":"discharge","instrument":"eq5d5l","days":7,"window":3}]`
 
 // eq5dResult is a stored EQ-5D-5L result with the index given.
 func eq5dResult(index float64) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"kind":"eq5d5l","profile":"11111","index":%v,"vas":50}`, index))
 }
 
-// resultsWorld is the follow-up world on resultsPlan, with both hospitals opted in to everything,
+// resultsWorld is the follow-up world on resultsSteps, with both hospitals opted in to everything,
 // so an episode's baselines and follow-ups can be sent with scores of the test's choosing.
 type resultsWorld struct {
 	*followupWorld
@@ -58,7 +58,7 @@ func newResultsWorld(t *testing.T) *resultsWorld {
 	t.Helper()
 	w := &resultsWorld{followupWorld: newFollowupWorld(t)}
 	w.optIn(t, &w.a2, map[string]any{"instrument.oxfordHip": true}) // the follow-up world opts it out
-	w.procedure = w.procedureWith(t, resultsPlan)
+	w.procedure = w.procedureWith(t, resultsSteps)
 	return w
 }
 
@@ -97,7 +97,7 @@ func (w *resultsWorld) followupFormOf(t *testing.T, e uuid.UUID, instrument stri
 	t.Helper()
 	var id uuid.UUID
 	if err := w.db.QueryRow(t.Context(), `SELECT id FROM episode_forms WHERE episode_id = $1 AND kind = 'proms'
-		AND proms_at = 'after_discharge' AND proms = $2`, e, instrument).Scan(&id); err != nil {
+		AND proms_at = 'discharge' AND proms = $2`, e, instrument).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -185,7 +185,7 @@ func TestPromsReviewTask(t *testing.T) {
 			t.Errorf("tasks = %+v, want none without a baseline", got)
 		}
 		if n := count(t, w.db, `SELECT count(*) FROM form_outputs o JOIN episode_forms f ON f.id = o.episode_form_id
-			WHERE f.episode_id = $1 AND f.proms_at = 'after_discharge' AND o.result IS NOT NULL`, e.ID); n == 0 {
+			WHERE f.episode_id = $1 AND f.proms_at = 'discharge' AND o.result IS NOT NULL`, e.ID); n == 0 {
 			t.Error("the follow-up's own result wasn't stored")
 		}
 	})
@@ -385,7 +385,7 @@ func TestPromsReport(t *testing.T) {
 	})
 
 	t.Run("fewer than five patients: the numbers are suppressed in Go, not hidden in the browser", func(t *testing.T) {
-		other := w.procedureWith(t, quickPlan)
+		other := w.procedureWith(t, quickSteps)
 		small := 20
 		w.episodesFor(t, w.a, w.cara, 3, 30, &small)
 		v := w.report(t, w.admin, other)

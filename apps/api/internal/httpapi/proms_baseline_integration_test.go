@@ -14,9 +14,9 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/apitest"
 )
 
-// The baseline (plan C9, session S57; PRM-01, PRM-02, PRM-08): a new episode copies its
-// procedure's PROMs plan (S57 answers 2) and gets one form per baseline line its hospital may use
-// (answers 3); a change of procedure swaps the forms nobody has started.
+// The baseline (plan C9, session S57; PRM-01, PRM-02, PRM-08): a new episode copies the steps of
+// its procedure's care pathway (S57 answers 2, S60 answers 2) and gets one form per baseline step
+// its hospital may use (answers 3); a change of procedure swaps the forms nobody has started.
 
 // baselineWorld is trust A, whose PROMs are on with EQ-5D-5L and both Oxford scores, Hospital A1
 // following the trust and Hospital A2 opted out of the Oxford Hip Score (its override wins), with
@@ -24,6 +24,7 @@ import (
 type baselineWorld struct {
 	*promsWorld
 	hip, knee    uuid.UUID
+	pathways     map[string]uuid.UUID // the pathway behind each procedure, by the procedure's name
 	hq           apitest.HQ
 	cara, val    *apitest.Client // clinicians at A1 and A2
 	patientA     uuid.UUID       // a patient of trust A
@@ -32,7 +33,7 @@ type baselineWorld struct {
 
 func newBaselineWorld(t *testing.T) *baselineWorld {
 	t.Helper()
-	w := &baselineWorld{promsWorld: newPromsWorld(t)}
+	w := &baselineWorld{promsWorld: newPromsWorld(t), pathways: map[string]uuid.UUID{}}
 	w.optIn(t, nil, map[string]any{"feature.proms": true, "instrument.eq5d5l": true, "instrument.oxfordHip": true, "instrument.oxfordKnee": true})
 	w.optIn(t, &w.a2, map[string]any{"instrument.oxfordHip": false})
 	w.hq = w.fx.PublishedHQ(t, w.a, w.alex, "hip_hq.json")
@@ -41,17 +42,34 @@ func newBaselineWorld(t *testing.T) *baselineWorld {
 	w.patientA = w.fx.Patient(t, w.a.Org, apitest.PatientRecord{FirstName: "Pat", LastName: "Baseline", DateOfBirth: "1960-05-04"})
 	w.fx.EpisodeOf(t, w.hq, w.a, w.patientA, w.alex, "") // so they're one of A1's patients
 	w.fx.Member(t, w.alex, w.a2, "super_clinician")
-	add := func(name, plan string) uuid.UUID {
-		r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": name, "code": "", "specialty": "", "promsPlan": json.RawMessage(plan)})
+	add := func(name, steps string) uuid.UUID {
+		way := addPathway(t, w.author, w.a.Org, name+" pathway", steps)
+		r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": name, "code": "", "specialty": "",
+			"pathwayId": way.String()})
 		r.Want(t, http.StatusCreated)
 		var got struct{ ID uuid.UUID }
 		r.Decode(t, &got)
+		w.pathways[name] = way
 		return got.ID
 	}
-	w.hip = add("Hip replacement", hipPlan)
-	w.knee = add("Knee replacement", `[{"instrument":"eq5d5l","at":"baseline"},{"instrument":"oxfordknee","at":"baseline"},
-		{"instrument":"oxfordknee","at":"after_discharge","days":180,"window":28}]`)
+	w.hip = add("Hip replacement", hipSteps)
+	w.knee = add("Knee replacement", `[{"kind":"form","anchor":"baseline","instrument":"eq5d5l"},
+		{"kind":"form","anchor":"baseline","instrument":"oxfordknee"},
+		{"kind":"form","anchor":"discharge","days":180,"window":28,"instrument":"oxfordknee"}]`)
 	return w
+}
+
+// pathwayPath is the trust's pathway of that name, for a change.
+func (w *baselineWorld) pathwayPath(name string) string {
+	return pathwaysPath(w.a.Org, "/"+w.pathways[name].String())
+}
+
+// setSteps replaces a pathway's steps, sending the revision it has now.
+func (w *baselineWorld) setSteps(t *testing.T, name, steps string) {
+	t.Helper()
+	rev := findPathway(listPathways(t, w.author, w.a.Org), name+" pathway").Revision
+	body := map[string]any{"steps": json.RawMessage(steps), "revision": rev}
+	w.author.Do("PATCH", w.pathwayPath(name), body).Want(t, http.StatusNoContent)
 }
 
 // newEpisode makes an episode at h, as c, on the procedure (uuid.Nil: none).
@@ -117,12 +135,12 @@ func formNames(fs []baselineForm) []string {
 	return out
 }
 
-// episodePlan is the episode's copy of the plan: each line's instrument, time point and whether
+// episodePlan is the episode's copy of the pathway: each step's instrument, time point and whether
 // the hospital may use it.
 func (w *baselineWorld) episodePlan(t *testing.T, episode uuid.UUID) (lines []map[string]any, withHQ bool) {
 	t.Helper()
 	var raw []byte
-	if err := w.db.QueryRow(t.Context(), `SELECT proms_plan, proms_with_hq FROM episodes WHERE id = $1`, episode).Scan(&raw, &withHQ); err != nil {
+	if err := w.db.QueryRow(t.Context(), `SELECT pathway, proms_with_hq FROM episodes WHERE id = $1`, episode).Scan(&raw, &withHQ); err != nil {
 		t.Fatal(err)
 	}
 	json.Unmarshal(raw, &lines)
@@ -191,9 +209,12 @@ func TestEpisodeBaselineForms(t *testing.T) {
 
 	t.Run("a later change to the procedure's plan leaves the episodes already made alone", func(t *testing.T) {
 		id := w.newEpisode(t, w.cara, w.a, w.hip)
-		w.author.Do("PATCH", proceduresPath(w.a.Org, "/"+w.hip.String()), map[string]any{"promsPlan": json.RawMessage(`[]`), "promsWithHq": false}).Want(t, http.StatusNoContent)
+		rev := findPathway(listPathways(t, w.author, w.a.Org), "Hip replacement pathway").Revision
+		w.author.Do("PATCH", w.pathwayPath("Hip replacement"), map[string]any{"steps": json.RawMessage(`[]`),
+			"promsWithHq": false, "revision": rev}).Want(t, http.StatusNoContent)
 		defer func() {
-			w.author.Do("PATCH", proceduresPath(w.a.Org, "/"+w.hip.String()), map[string]any{"promsPlan": json.RawMessage(hipPlan), "promsWithHq": true}).Want(t, http.StatusNoContent)
+			w.author.Do("PATCH", w.pathwayPath("Hip replacement"), map[string]any{"steps": json.RawMessage(hipSteps),
+				"promsWithHq": true, "revision": rev + 1}).Want(t, http.StatusNoContent)
 		}()
 		if got := formNames(w.forms(t, id)); len(got) != 2 {
 			t.Errorf("forms = %v", got)

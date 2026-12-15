@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -12,13 +13,15 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
+	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
 
-// The PROMs follow-up job (plan C9, session S58; PRM-03): one per episode, made when it's
-// discharged. It opens each follow-up form on its due day and asks the patient to answer it,
-// reminds them once 7 days later, and marks the window's end Missed.
+// The pathway job (plan C9, session S58 as the PROMs follow-up job; widened in S60, PB-741): one
+// per episode. It opens each scheduled questionnaire form on its due day and asks the patient to
+// answer it, reminds them once 7 days later, marks the window's end Missed, and makes each task
+// step's task on its own day (S60).
 //
 // What to do is internal/proms.Decide, a pure function over the forms' dates and what has been
 // sent; this job only carries it out, in the same shape as the HQ's reminders above: each step is
@@ -34,10 +37,10 @@ import (
 // or closed. Cancelling or archiving the episode, and the patient closing their account, end it
 // from the other side (internal/httpapi).
 
-// promsFollowup runs one episode's follow-up job and returns when to look again.
-func (r Runner) promsFollowup(ctx context.Context, episodeID uuid.UUID, now time.Time, sum *Summary) (time.Time, error) {
+// pathwayJob runs one episode's pathway job and returns when to look again.
+func (r Runner) pathwayJob(ctx context.Context, episodeID uuid.UUID, now time.Time, sum *Summary) (time.Time, error) {
 	q := db.New(r.Pool)
-	e, err := q.GetPromsFollowup(ctx, episodeID)
+	e, err := q.GetPathwayEpisode(ctx, episodeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return time.Time{}, nil // cancelled or archived: its follow-ups have already been closed
 	}
@@ -112,7 +115,69 @@ func (r Runner) promsFollowup(ctx context.Context, episodeID uuid.UUID, now time
 			}
 		}
 	}
+	// The task steps (S60): each one makes its task on its own day, once. A step whose anchor date
+	// isn't known yet waits, and is looked at again when the date is set (the episode PATCH
+	// schedules the steps again).
+	taskNext, err := r.stepTasks(ctx, q, e, now, sum)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !taskNext.IsZero() && (next.IsZero() || taskNext.Before(next)) {
+		next = taskNext
+	}
 	return next, nil
+}
+
+// stepTasks makes the task of every task step whose day has come and that has no task yet, and
+// returns when the next one is due (zero: none is left, or none has a date yet).
+func (r Runner) stepTasks(ctx context.Context, q *db.Queries, e db.GetPathwayEpisodeRow, now time.Time, sum *Summary) (time.Time, error) {
+	var steps []pathway.EpisodeStep
+	if err := json.Unmarshal(e.Pathway, &steps); err != nil {
+		return time.Time{}, fmt.Errorf("pathway: %w", err)
+	}
+	tasks := pathway.Allowed(steps, pathway.Task)
+	if len(tasks) == 0 {
+		return time.Time{}, nil
+	}
+	zone, err := r.zone(e.Timezone)
+	if err != nil {
+		return time.Time{}, err
+	}
+	anchors := pathway.Anchors{Listing: dateOf(e.CreatedAt.In(zone)), Poa: e.PoaDate.Time,
+		Operation: e.PlannedDate.Time, Discharge: e.DischargedAt.Time}
+	var next time.Time
+	for _, step := range tasks {
+		due, _, known := anchors.Dates(step, zone)
+		if !known {
+			continue
+		}
+		if now.Before(due) {
+			if next.IsZero() || due.Before(next) {
+				next = due
+			}
+			continue
+		}
+		n, err := q.AddStepTask(ctx, db.AddStepTaskParams{EpisodeID: e.ID, Title: step.Title, Team: step.Team,
+			Step: uuid.NullUUID{UUID: step.ID, Valid: true}})
+		if err != nil {
+			return time.Time{}, err
+		}
+		if n == 0 {
+			continue // the step has already made its task
+		}
+		sum.StepTasks++
+		if err := r.note(ctx, q, e.ID, fmt.Sprintf("Task added from the pathway (%s): %s",
+			pathway.TimeWords(step.Anchor, step.Days), step.Title), now); err != nil {
+			return time.Time{}, err
+		}
+	}
+	return next, nil
+}
+
+// dateOf is a moment's date at the place, as a date (midnight UTC), to count a step's days from.
+func dateOf(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 // splitAllowed divides the episode's follow-ups into the ones the hospital may ask for now
@@ -197,11 +262,13 @@ func (r Runner) sendFollowup(ctx context.Context, q *db.Queries, episodeID uuid.
 	if len(forms) == 0 {
 		return nil
 	}
-	// The line names every follow-up the message covers: an episode has several, and "the message
-	// was sent" doesn't say which (test report 1, "found while exploring" 4).
-	what := "The follow-up message for " + namesOf(forms)
+	// The line names every questionnaire the message covers: an episode has several, and "the
+	// message was sent" doesn't say which (S58 test report 1, "found while exploring" 4). It
+	// doesn't call them follow-ups, because a pathway asks some before the operation (test
+	// report 2, "found while exploring" 2); each one's own time point is in namesOf.
+	what := "The message for " + namesOf(forms)
 	if reminder {
-		what = "The follow-up reminder for " + namesOf(forms)
+		what = "The reminder for " + namesOf(forms)
 	}
 	res, _, err := r.Inviter.SendPromsFollowUp(ctx, episodeID, reminder)
 	if err != nil {
@@ -244,14 +311,14 @@ func (r Runner) closeNotAllowed(ctx context.Context, q *db.Queries, episodeID uu
 	return r.note(ctx, q, episodeID, followupName(f)+" closed: "+reason, now)
 }
 
-// followupName is a follow-up in words for the General notes: "Oxford Hip Score (180 days after
-// discharge)".
+// followupName is a scheduled questionnaire in words for the General notes: "Oxford Hip Score
+// (180 days after discharge)", "EQ-5D-5L (14 days before the operation)".
 func followupName(f db.ListFollowupFormsRow) string {
 	days := int32(0)
 	if f.PromsDays != nil {
 		days = *f.PromsDays
 	}
-	return fmt.Sprintf("%s (%d days after discharge)", f.Name, days)
+	return fmt.Sprintf("%s (%s)", f.Name, pathway.TimeWords(f.PromsAt, int(days)))
 }
 
 // note writes one automatic General notes line, dated at the run's time, so a run "as of" a later

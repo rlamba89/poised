@@ -251,3 +251,17 @@ func (f *Fixtures) exec(t *testing.T, sql string, args ...any) {
 		t.Fatalf("apitest: %v\n%s", err, sql)
 	}
 }
+
+// ContentItem adds an active video to the content library (S33): the trust's own, or Preopsis's
+// when org is uuid.Nil. It returns its id, which a pathway's information step names (S60).
+func (f *Fixtures) ContentItem(t *testing.T, org uuid.UUID, title string) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	owner := uuid.NullUUID{UUID: org, Valid: org != uuid.Nil}
+	if err := f.db.QueryRow(context.Background(), `INSERT INTO content_items (org_id, kind, title, url, length_seconds, status)
+		VALUES ($1, 'video', $2, 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', 125, 'active') RETURNING id`,
+		owner, title).Scan(&id); err != nil {
+		t.Fatalf("apitest: content item: %v", err)
+	}
+	return id
+}

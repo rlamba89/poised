@@ -546,7 +546,12 @@ func TestSaveAndConfirmAssessment(t *testing.T) {
 
 		vte := addAssessment(t, w, e, "vte")
 		var content struct {
-			Pages []struct{ Elements []struct{ Name, Type string; Elements []struct{ Name, Type string } } }
+			Pages []struct {
+				Elements []struct {
+					Name, Type string
+					Elements   []struct{ Name, Type string }
+				}
+			}
 		}
 		for _, a := range listAssessments(t, w.clinician, w.a, e).Assessments {
 			if a.Assessment == "vte" {

@@ -204,9 +204,15 @@ func (s *server) createEpisode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// S57: the procedure's PROMs plan is copied too, with a form for each baseline the hospital may use.
-	if err := copyPromsPlan(ctx, q, orgID(r), hospitalID(r), id, dates.procedure); err != nil {
-		serverError(w, "copy PROMs plan", err)
+	// S57, S60: the procedure's pathway is copied too, with a form for each baseline the hospital
+	// may use, and everything with a date is scheduled from the episode's own dates.
+	if err := copyPathway(ctx, q, orgID(r), hospitalID(r), id, dates.procedure); err != nil {
+		serverError(w, "copy the pathway", err)
+		return
+	}
+	pathwayNote, err := s.scheduleSteps(ctx, q, orgID(r), hospitalID(r), id, causeCreate)
+	if err != nil {
+		serverError(w, "schedule the pathway", err)
 		return
 	}
 	// Its first status, in the history (EPI-03); General notes say "Episode created" below.
@@ -220,6 +226,11 @@ func (s *server) createEpisode(w http.ResponseWriter, r *http.Request) {
 	}
 	auditOf(r).touched(pid, id)
 	s.event(r, id, "Episode created", currentUser(r).ID)
+	if pathwayNote != "" { // S60: the steps the pathway scheduled at once
+		if err := s.q.AddAutomaticEpisodeEventNow(ctx, db.AddAutomaticEpisodeEventNowParams{EpisodeID: id, Text: pathwayNote}); err != nil {
+			log.Printf("httpapi: pathway note for episode %s: %v", id, err)
+		}
+	}
 	s.inviteAfterCreate(r, id) // by SMS and email (PAT-03); a failure is noted, never refused
 	writeJSON(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
 }
@@ -423,16 +434,17 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		if next.procedure != was.procedure { // S36: the items copied from the old procedure give way to the new one's
-			if err := swapPromsPlan(r.Context(), q, orgID(r), hospitalID(r), e.ID, next.procedure); err != nil { // S57: and its PROMs
-				serverError(w, "swap PROMs plan", err)
+			if err := swapPathway(r.Context(), q, orgID(r), hospitalID(r), e.ID, next.procedure); err != nil { // S57, S60: and its pathway
+				serverError(w, "swap the pathway", err)
 				return false
 			}
-			if !s.followupsOnProcedureChange(w, r, q, e) { // S58: and its follow-ups, if it's discharged
+			if !s.swapProcedureInfo(w, r, q, e.ID, next.procedure) {
 				return false
 			}
-			return s.swapProcedureInfo(w, r, q, e.ID, next.procedure)
 		}
-		return true
+		// S60: a change of procedure brings a new pathway, and a changed POA or operation date moves
+		// every step counted from it that isn't done. Both re-schedule in the PATCH's own transaction.
+		return s.rescheduleAfterChange(w, r, q, e.ID, next.procedure != was.procedure)
 	})
 	if !saved {
 		return
@@ -446,23 +458,24 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// followupsOnProcedureChange remakes a discharged episode's PROMs follow-ups for its new procedure
-// (S58 verification 3, finding 1; answer 9), in the PATCH's own transaction, with its General
-// notes line. Before the discharge there is nothing to remake: the forms are made then, from the
-// plan the episode holds by that time. It answers the request itself on failure.
-func (s *server) followupsOnProcedureChange(w http.ResponseWriter, r *http.Request, q *db.Queries, e db.GetEpisodeRow) bool {
-	if e.Status != episode.Discharged || !e.DischargedAt.Valid {
-		return true
+// rescheduleAfterChange writes the episode's steps again after its procedure or one of its dates
+// changed (S60), in the PATCH's own transaction, with its General notes line. Steps not yet done
+// move with the date; one the patient has already been asked for, or started, stays where it is
+// (S58's rules, verifications 3 and 6). It answers the request itself on failure.
+func (s *server) rescheduleAfterChange(w http.ResponseWriter, r *http.Request, q *db.Queries, episodeID uuid.UUID, procedureChanged bool) bool {
+	cause := causeDates
+	if procedureChanged {
+		cause = causeProcedure
 	}
-	note, err := s.remakeFollowups(r.Context(), q, orgID(r), hospitalID(r), e.ID, e.DischargedAt, s.location(e.HospitalTimeZone))
+	note, err := s.scheduleSteps(r.Context(), q, orgID(r), hospitalID(r), episodeID, cause)
 	if err != nil {
-		serverError(w, "remake PROMs follow-ups", err)
+		serverError(w, "schedule the pathway", err)
 		return false
 	}
 	if note == "" {
 		return true
 	}
-	if err := q.AddAutomaticEpisodeEventNow(r.Context(), db.AddAutomaticEpisodeEventNowParams{EpisodeID: e.ID, Text: note}); err != nil {
+	if err := q.AddAutomaticEpisodeEventNow(r.Context(), db.AddAutomaticEpisodeEventNowParams{EpisodeID: episodeID, Text: note}); err != nil {
 		serverError(w, "note", err)
 		return false
 	}

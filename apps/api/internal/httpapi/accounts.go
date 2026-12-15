@@ -425,9 +425,13 @@ type homeEpisode struct {
 	// Its PROMs once the HQ is sent (S57 answers 4): to fill in on their own, or sent. S58: and
 	// each follow-up after discharge the job has opened.
 	Proms []homeProms `json:"proms"`
-	// S58 (PRM-04): the episode has PROMs follow-ups, so the card offers "Stop these follow-up
-	// questionnaires"; and whether they're already stopped.
+	// S58 (PRM-04): the episode has PROMs follow-ups after discharge still to come, so the card can
+	// say so; whether anything the opt-out would stop is waiting, so the card offers "Stop these
+	// questionnaires" (S60 test report 1, F3: a questionnaire asked before the operation is one of
+	// those, and there was no other way for the patient to stop it); and whether they're already
+	// stopped.
 	PromsFollowUps bool `json:"promsFollowUps"`
+	PromsStoppable bool `json:"promsStoppable"`
 	PromsStopped   bool `json:"promsStopped"`
 }
 
@@ -493,8 +497,9 @@ func (s *server) patientHome(w http.ResponseWriter, r *http.Request) {
 		episodes = append(episodes, homeEpisode{ID: e.ID, PatientName: strings.TrimSpace(e.FirstName) + " " + strings.TrimSpace(e.LastName), Hospital: e.HospitalName, QuestionnaireName: e.QuestionnaireName,
 			Procedure: e.Procedure, CreatedAt: e.CreatedAt, State: state, Sent: e.PatientSubmittedAt.Valid, FilesOn: on && readOnly(e.Status) == "",
 			Proms: promsList,
-			// PRM-04 (S58 question 4): "Stop these follow-up questionnaires", once it has any.
-			PromsFollowUps: e.HasFollowUps && promsHere, PromsStopped: e.PromsOptedOutAt.Valid && promsHere})
+			// PRM-04 (S58 question 4): "Stop these questionnaires", once it has one waiting.
+			PromsFollowUps: e.HasFollowUps && promsHere, PromsStoppable: e.HasOpenProms && promsHere,
+			PromsStopped: e.PromsOptedOutAt.Valid && promsHere})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"firstName": firstName,

@@ -26,11 +26,11 @@ import (
 //
 // The schedule itself is internal/proms.Dates and Decide, unit-tested; these check the writes.
 
-// quickPlan has one follow-up 7 days after discharge, open for 3 days, beside a baseline, so a
+// quickSteps has one follow-up 7 days after discharge, open for 3 days, beside a baseline, so a
 // whole follow-up can be run through in one test without months of clock.
-const quickPlan = `[{"instrument":"eq5d5l","at":"baseline"},
-	{"instrument":"eq5d5l","at":"after_discharge","days":7,"window":3},
-	{"instrument":"oxfordhip","at":"after_discharge","days":7,"window":3}]`
+const quickSteps = `[{"kind":"form","anchor":"baseline","instrument":"eq5d5l"},
+	{"kind":"form","anchor":"discharge","days":7,"window":3,"instrument":"eq5d5l"},
+	{"kind":"form","anchor":"discharge","days":7,"window":3,"instrument":"oxfordhip"}]`
 
 // followupWorld is trust A with PROMs and all three instruments on, Hospital A2 opted out of the
 // Oxford Hip Score, a procedure with the quick plan, and a patient who can be texted and emailed.
@@ -38,7 +38,7 @@ type followupWorld struct {
 	*promsWorld
 	hq           apitest.HQ
 	cara, val    *apitest.Client // clinicians at A1 and at A2
-	quick        uuid.UUID       // the procedure with quickPlan
+	quick        uuid.UUID       // the procedure with quickSteps
 	patient      uuid.UUID
 	mobile       string
 	email        string
@@ -67,12 +67,7 @@ func newFollowupWorld(t *testing.T) *followupWorld {
 	// name the record rather than typing the details again.
 	w.fx.EpisodeOf(t, w.hq, w.a, w.patient, w.alex, "")
 	w.fx.EpisodeOf(t, w.hq, w.a2, w.patient, w.alex, "")
-	r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": "Quick hip " + uuid.NewString()[:6],
-		"code": "", "specialty": "", "promsPlan": json.RawMessage(quickPlan)})
-	r.Want(t, http.StatusCreated)
-	var got struct{ ID uuid.UUID }
-	r.Decode(t, &got)
-	w.quick = got.ID
+	w.quick = w.procedureWith(t, quickSteps)
 	return w
 }
 
@@ -160,7 +155,7 @@ type followupRow struct {
 func (w *followupWorld) followups(t *testing.T, e uuid.UUID) []followupRow {
 	t.Helper()
 	rows, err := w.db.Query(t.Context(), `SELECT id, proms, proms_days, status, closed_reason, due_at, closes_at, opened_at, reminded_at, told_at
-		FROM episode_forms WHERE episode_id = $1 AND kind = 'proms' AND proms_at = 'after_discharge' ORDER BY due_at, proms`, e)
+		FROM episode_forms WHERE episode_id = $1 AND kind = 'proms' AND proms_at = 'discharge' ORDER BY due_at, proms`, e)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +184,7 @@ func followupKeys(fs []followupRow) []string {
 func (w *followupWorld) openJobs(t *testing.T, e uuid.UUID) int {
 	t.Helper()
 	var n int
-	if err := w.db.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE episode_id = $1 AND kind = 'proms_followup' AND done_at IS NULL`, e).Scan(&n); err != nil {
+	if err := w.db.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE episode_id = $1 AND kind = 'pathway' AND done_at IS NULL`, e).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -220,15 +215,28 @@ func hasNote(notes []string, want string) bool {
 
 // at24 is noon UTC on the discharge date plus days: the same local date at a UK hospital, and
 // past proms.SendHour there, so a run then is a run on that day with everything due.
+//
+// Never earlier than the real clock, though: a step whose due moment has already passed is pointed
+// at **now** (pointPathwayJob), so on a machine whose UTC time is already past noon a run as of noon
+// would be before the job's own run_at and do nothing. It is still a run on the same day at the
+// hospital, because the discharge date is counted back from today (S60 test report 1's own machine
+// was 5½ hours ahead of the hospital, which is how this was found).
 func (w *followupWorld) at24(days int) time.Time {
-	return w.dischargeDay.AddDate(0, 0, days).Add(12 * time.Hour)
+	at := w.dischargeDay.AddDate(0, 0, days).Add(12 * time.Hour)
+	if now := time.Now().UTC().Add(time.Minute); at.Before(now) {
+		return now
+	}
+	return at
 }
 
-// procedureWith is another of the trust's procedures, with its own PROMs plan.
-func (w *followupWorld) procedureWith(t *testing.T, plan string) uuid.UUID {
+// procedureWith is another of the trust's procedures, on a care pathway of its own with these
+// steps (S60).
+func (w *followupWorld) procedureWith(t *testing.T, steps string) uuid.UUID {
 	t.Helper()
-	r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": "Quick other " + uuid.NewString()[:6],
-		"code": "", "specialty": "", "promsPlan": json.RawMessage(plan)})
+	name := "Quick other " + uuid.NewString()[:6]
+	way := addPathway(t, w.author, w.a.Org, name+" pathway", steps)
+	r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": name,
+		"code": "", "specialty": "", "pathwayId": way.String()})
 	r.Want(t, http.StatusCreated)
 	var got struct{ ID uuid.UUID }
 	r.Decode(t, &got)
@@ -435,7 +443,7 @@ func TestFollowupJob(t *testing.T) {
 				t.Errorf("notes = %q, want %q", n, want)
 			}
 		}
-		if !hasNote(n, "The follow-up message for EQ-5D-5L (7 days after discharge) and Oxford Hip Score (7 days after discharge) was sent by text message and email.") {
+		if !hasNote(n, "The message for EQ-5D-5L (7 days after discharge) and Oxford Hip Score (7 days after discharge) was sent by text message and email.") {
 			t.Errorf("notes = %q: want one send line naming both follow-ups", n)
 		}
 	})
@@ -478,13 +486,9 @@ func TestFollowupJob(t *testing.T) {
 func TestFollowupMessagesAreOncePerRun(t *testing.T) {
 	t.Parallel()
 	w := newFollowupWorld(t)
-	r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": "Two hip " + uuid.NewString()[:6],
-		"code": "", "specialty": "", "promsPlan": json.RawMessage(`[{"instrument":"eq5d5l","at":"after_discharge","days":30,"window":28},
-			{"instrument":"oxfordhip","at":"after_discharge","days":30,"window":28}]`)})
-	r.Want(t, http.StatusCreated)
-	var proc struct{ ID uuid.UUID }
-	r.Decode(t, &proc)
-	e := w.admitted(t, w.cara, w.a, proc.ID)
+	proc := w.procedureWith(t, `[{"kind":"form","anchor":"discharge","days":30,"window":28,"instrument":"eq5d5l"},
+		{"kind":"form","anchor":"discharge","days":30,"window":28,"instrument":"oxfordhip"}]`)
+	e := w.admitted(t, w.cara, w.a, proc)
 	w.discharge(t, w.cara, w.a, e)
 	texts := func() int { return len(w.anon.Messages.To(w.mobile)) }
 	emails := func() int { return len(w.anon.Messages.To(w.email)) }
@@ -504,7 +508,7 @@ func TestFollowupMessagesAreOncePerRun(t *testing.T) {
 				t.Errorf("%+v: every follow-up the one message covered is told", f)
 			}
 		}
-		if n := w.notes(t, e.ID); !hasNote(n, "The follow-up message for "+both+" was sent by text message and email.") {
+		if n := w.notes(t, e.ID); !hasNote(n, "The message for "+both+" was sent by text message and email.") {
 			t.Errorf("notes = %q: want one send line naming both", n)
 		}
 	})
@@ -518,7 +522,7 @@ func TestFollowupMessagesAreOncePerRun(t *testing.T) {
 		if texts() != wasT+1 || emails() != wasE+1 {
 			t.Errorf("%d texts and %d emails, want one each: %+v", texts()-wasT, emails()-wasE, w.anon.Messages.Sent())
 		}
-		if n := w.notes(t, e.ID); !hasNote(n, "The follow-up reminder for "+both+" was sent by text message and email.") {
+		if n := w.notes(t, e.ID); !hasNote(n, "The reminder for "+both+" was sent by text message and email.") {
 			t.Errorf("notes = %q: want one reminder line naming both", n)
 		}
 	})
@@ -562,12 +566,8 @@ func TestFollowupNotAskedWhenTheWindowIsAlmostOver(t *testing.T) {
 func TestFollowupReminder(t *testing.T) {
 	t.Parallel()
 	w := newFollowupWorld(t)
-	r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": "Long hip " + uuid.NewString()[:6],
-		"code": "", "specialty": "", "promsPlan": json.RawMessage(`[{"instrument":"eq5d5l","at":"after_discharge","days":30,"window":28}]`)})
-	r.Want(t, http.StatusCreated)
-	var proc struct{ ID uuid.UUID }
-	r.Decode(t, &proc)
-	e := w.admitted(t, w.cara, w.a, proc.ID)
+	proc := w.procedureWith(t, `[{"kind":"form","anchor":"discharge","days":30,"window":28,"instrument":"eq5d5l"}]`)
+	e := w.admitted(t, w.cara, w.a, proc)
 	w.discharge(t, w.cara, w.a, e)
 	sent := func() int { return len(w.anon.Messages.To(w.mobile)) }
 
@@ -595,7 +595,7 @@ func TestFollowupReminder(t *testing.T) {
 		}
 	})
 	t.Run("a run that misses both days sends one message, not two", func(t *testing.T) {
-		other := w.admitted(t, w.cara, w.a, proc.ID)
+		other := w.admitted(t, w.cara, w.a, proc)
 		w.discharge(t, w.cara, w.a, other)
 		was := sent()
 		runJobs(t, w.anon, w.at24(45)) // past the due day and the reminder day
@@ -1185,13 +1185,7 @@ func newCheckInWorld(t *testing.T) *checkInWorld {
 	w := &checkInWorld{followupWorld: newFollowupWorld(t)}
 	w.hq = w.fx.PublishedHQ(t, w.a, w.alex, "checkin2.json")
 	w.checkIn = w.fx.CheckIn(t, w.a, w.alex, "published", "checkin2.json")
-	plan := fmt.Sprintf(`[{"checkIn":%q,"at":"after_discharge","days":7,"window":3}]`, w.checkIn.ID)
-	r := w.author.Do("POST", proceduresPath(w.a.Org, ""), map[string]any{"name": "Check-in hip " + uuid.NewString()[:6],
-		"code": "", "specialty": "", "promsPlan": json.RawMessage(plan)})
-	r.Want(t, http.StatusCreated)
-	var got struct{ ID uuid.UUID }
-	r.Decode(t, &got)
-	w.proc = got.ID
+	w.proc = w.procedureWith(t, fmt.Sprintf(`[{"kind":"form","anchor":"discharge","days":7,"window":3,"checkIn":%q}]`, w.checkIn.ID))
 	w.sets = w.chaptersOf(t, w.checkIn.VersionID)
 	return w
 }
@@ -1506,7 +1500,7 @@ func TestFollowupsNobodyWasAskedForFollowTheirDischarge(t *testing.T) {
 	})
 
 	t.Run("a change of procedure while they're stopped swaps them, so a resume can't revive the old plan", func(t *testing.T) {
-		knee := w.procedureWith(t, `[{"instrument":"oxfordknee","at":"after_discharge","days":14,"window":5}]`)
+		knee := w.procedureWith(t, `[{"instrument":"oxfordknee","kind":"form","anchor":"discharge","days":14,"window":5}]`)
 		e := w.admitted(t, w.cara, w.a, w.quick)
 		w.discharge(t, w.cara, w.a, e)
 		stop(t, e.ID)
@@ -1760,7 +1754,7 @@ func TestFollowupLastDayIsTheHospitalsDay(t *testing.T) {
 func TestProcedureChangeRemakesTheFollowups(t *testing.T) {
 	t.Parallel()
 	w := newFollowupWorld(t)
-	knee := w.procedureWith(t, `[{"instrument":"oxfordknee","at":"after_discharge","days":14,"window":5}]`)
+	knee := w.procedureWith(t, `[{"instrument":"oxfordknee","kind":"form","anchor":"discharge","days":14,"window":5}]`)
 
 	t.Run("the old procedure's follow-ups go and the new procedure's are scheduled", func(t *testing.T) {
 		e := w.admitted(t, w.cara, w.a, w.quick)
@@ -1810,7 +1804,7 @@ func TestProcedureChangeRemakesTheFollowups(t *testing.T) {
 	// delete used to take every open row, losing opened_at and told_at and sending a second text
 	// and email for the same questionnaire days later.
 	t.Run("a follow-up the patient has been asked for stays when the new plan asks the same line", func(t *testing.T) {
-		same := w.procedureWith(t, `[{"instrument":"eq5d5l","at":"after_discharge","days":7,"window":3}]`)
+		same := w.procedureWith(t, `[{"instrument":"eq5d5l","kind":"form","anchor":"discharge","days":7,"window":3}]`)
 		e := w.admitted(t, w.cara, w.a, w.quick)
 		w.discharge(t, w.cara, w.a, e)
 		runJobs(t, w.anon, w.at24(7)) // both open, and the patient is texted and emailed

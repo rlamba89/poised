@@ -380,23 +380,22 @@ func (s *server) applyStatus(w http.ResponseWriter, r *http.Request, e db.GetEpi
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// followupsOnStatusChange does the PROMs follow-ups' side of a status change, in the move's own
-// transaction (S58): Discharge makes them, an Undo from Discharged removes the ones nobody has
-// started, and Cancel or Archive ends the open ones. It answers the request itself on failure.
+// followupsOnStatusChange does the pathway's side of a status change, in the move's own
+// transaction (S58, widened in S60): a Discharge schedules the steps counted from it, an Undo from
+// Discharged takes away the ones nobody has been asked for (the discharge date has just gone, so
+// nothing counted from it has a date any more), and Cancel or Archive ends the open questionnaires.
+// It answers the request itself on failure.
+//
+// Admission is not an anchor (S60 answers 3: listing, the POA date, the operation and discharge),
+// so its move changes nothing here.
 func (s *server) followupsOnStatusChange(ctx context.Context, w http.ResponseWriter, q *db.Queries,
 	org, hospital, episodeID uuid.UUID, c statusChange, from string, zone *string) bool {
 	note := ""
 	switch {
-	case c.move == episode.Discharge:
+	case c.move == episode.Discharge, c.move == episode.Undo && from == episode.Discharged:
 		var err error
-		if note, err = s.makeFollowups(ctx, q, org, hospital, episodeID, c.date, s.location(zone)); err != nil {
-			serverError(w, "schedule PROMs follow-ups", err)
-			return false
-		}
-	case c.move == episode.Undo && from == episode.Discharged:
-		var err error
-		if note, err = dropFollowups(ctx, q, episodeID); err != nil {
-			serverError(w, "remove PROMs follow-ups", err)
+		if note, err = s.scheduleSteps(ctx, q, org, hospital, episodeID, causeDischarge); err != nil {
+			serverError(w, "schedule the pathway", err)
 			return false
 		}
 	default:
