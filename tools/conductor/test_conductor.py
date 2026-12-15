@@ -316,5 +316,38 @@ class RunOrder(unittest.TestCase):
         self.assertIsNone(c.previous(README, "S57"))
 
 
+class Ports(unittest.TestCase):
+    """S59 and S60 stopped three times on a busy port: an agent's own make dev left running after it
+    was stopped, or the conductor's app still closing when the ports were checked."""
+
+    def test_a_make_dev_the_conductors_agents_started_is_its_to_stop(self):
+        env = {
+            101: "node vite PATH=/bin POISED_CONDUCTOR=1 HOME=/Users/x",  # an agent's, left running
+            102: "api PATH=/bin HOME=/Users/x",  # Rahul's own make dev
+            103: "node x.js NOT_POISED_CONDUCTOR=1",
+        }
+        self.assertEqual(c.split_listeners(env), ([101], [102, 103]))
+
+    def test_ports_that_close_a_moment_later_are_waited_for(self):
+        open_until = {8080: 3, 3000: 0}  # 8080 closes on the 3rd look
+        looks = {8080: 0, 3000: 0}
+
+        def is_open(p):
+            looks[p] += 1
+            return looks[p] < open_until[p]
+
+        self.assertEqual(c.wait_until_free([3000, 8080], 60, is_open, sleep=lambda s: None), [])
+
+    def test_a_port_that_stays_busy_is_reported_when_the_wait_runs_out(self):
+        clock = [0.0]
+
+        def sleep(s):
+            clock[0] += s
+
+        busy = c.wait_until_free([3000, 8080], 60, lambda p: p == 8080, sleep=sleep, clock=lambda: clock[0])
+        self.assertEqual(busy, [8080])
+        self.assertGreaterEqual(clock[0], 60)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -280,6 +280,7 @@ class Run:
         self.app = None  # the make dev process group
         STATE.mkdir(exist_ok=True)
         os.environ["PATH"] = DOCKER_BIN + os.pathsep + os.environ["PATH"]
+        os.environ[MARK] = "1"  # inherited by every agent and its make dev: see split_listeners
 
     # --- the log, the state file and Rahul's notifications -------------------------------------
 
@@ -315,7 +316,9 @@ class Run:
     def restart_app(self, sid):
         """Before every test round and verification, so the agent sees the latest Go code."""
         self.stop_app()
-        busy = [p for p in (3000, 8080) if port_open(p)]
+        if [p for p in APP_PORTS if port_open(p)] and stop_leftovers(APP_PORTS):
+            self.log(sid, "stopped a make dev an earlier agent left running")
+        busy = wait_until_free(APP_PORTS, PORT_WAIT)  # Rahul's own is never stopped
         if busy:
             return f"ports {busy} are in use: stop your own `make dev`, the conductor runs it"
         db = subprocess.run(["docker", "compose", "up", "-d", "--wait", "db"], cwd=ROOT, capture_output=True, text=True)
@@ -499,6 +502,51 @@ def port_open(port):
     with socket.socket() as s:
         s.settimeout(1)
         return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+# Every agent and the conductor's own make dev inherit this, so a make dev an agent left running
+# (it outlives an agent stopped for a lost network, S60 14 Dec) can be told from Rahul's own.
+MARK = "POISED_CONDUCTOR"
+APP_PORTS = (3000, 8080, 8090)
+PORT_WAIT = 60  # the conductor's app can take a few seconds to let go of its ports (S59, S60)
+
+
+def split_listeners(env):
+    """env maps each listening pid to its command and environment (`ps -E`): (ours, Rahul's)."""
+    ours = [pid for pid, text in env.items() if f"{MARK}=1" in text.split()]
+    return ours, [pid for pid in env if pid not in ours]
+
+
+def wait_until_free(ports, seconds, is_open=port_open, sleep=time.sleep, clock=time.monotonic):
+    """The ports still busy once they have all closed or the time has run out."""
+    end = clock() + seconds
+    while True:
+        busy = [p for p in ports if is_open(p)]
+        if not busy or clock() >= end:
+            return busy
+        sleep(2)
+
+
+def listeners(ports):
+    """{pid: command and environment} of what listens on the ports."""
+    args = ["lsof", "-t", "-sTCP:LISTEN"] + [f"-iTCP:{p}" for p in ports]
+    pids = {int(p) for p in subprocess.run(args, capture_output=True, text=True).stdout.split()}
+    return {pid: subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)],
+                                capture_output=True, text=True).stdout for pid in pids}
+
+
+def stop_leftovers(ports):
+    """Stop what the conductor's agents left listening on the app's ports; the pids it stopped."""
+    ours, _ = split_listeners(listeners(ports))
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in ours:
+            try:
+                os.kill(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        if not ours or not wait_until_free(ports, 20):
+            break
+    return ours
 
 
 def wait_for(url, seconds):
