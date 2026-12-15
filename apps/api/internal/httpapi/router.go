@@ -188,6 +188,12 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/o/{oid}/procedures", org(s.audited("procedure.create", s.createProcedure)))
 	mux.HandleFunc("PATCH /api/o/{oid}/procedures/{prid}", org(s.audited("procedure.update", s.updateProcedure)))
 
+	// The trust's care pathways (S60, PB-741): everyone in the trust reads them; whole-trust super
+	// clinicians and admins change them. No patient data, so not audited (as S54's templates).
+	mux.HandleFunc("GET /api/o/{oid}/pathways", org(s.listPathways))
+	mux.HandleFunc("POST /api/o/{oid}/pathways", org(s.createPathway))
+	mux.HandleFunc("PATCH /api/o/{oid}/pathways/{wid}", org(s.updatePathway))
+
 	// The question library (S24): the platform's starter set and the trust's own, for whole-trust
 	// super clinicians and admins; no patient data (library.go).
 	mux.HandleFunc("GET /api/o/{oid}/library-questions", org(s.listLibrary))

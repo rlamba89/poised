@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
-	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
@@ -27,12 +26,15 @@ import (
 //     questionnaires. A procedure is never deleted: it's retired (answers 5).
 //   - The default HQ is a questionnaire of the trust's with a published version; a new episode
 //     gets that version (answers 6), or the hospital's default HQ (S10) when it has none.
+//   - S60: each procedure points at one of the trust's care pathways (pathways.go), in place of
+//     S57's PROMs plan, which is now the pathway's form steps. A new episode copies its steps.
 
 const (
 	procedureNotFound  = "Procedure not found."
 	proceduresRole     = "Only super clinicians and admins of the whole trust can change the trust's procedures."
 	procedureNameTaken = "The trust already has a procedure with this name (retired ones included)."
 	procedureDefaultHQ = "Default HQ: choose one of the trust's published questionnaires."
+	procedurePathway   = "Care pathway: choose one of the trust's pathways that isn't retired."
 	maxProcedureName   = 200
 	maxProcedureCode   = 50
 	maxSpecialty       = 100
@@ -174,11 +176,9 @@ type procedureFields struct {
 	DefaultQuestionnaire  uuid.NullUUID
 	Info                  []uuid.UUID // the Information list (S36): content item ids, in order
 	Retired               bool
-	// The PROMs plan (S57) as stored, and how its baseline is asked: inside the HQ, or once it's sent.
-	Plan   json.RawMessage
-	WithHQ bool
-	// planSent is a plan in the request, checked (and stored in Plan) by checkProcedure.
-	planSent json.RawMessage
+	// The care pathway this procedure follows (S60), or none: the trust's own, not retired. A new
+	// episode copies its steps, in place of S57's PROMs plan.
+	Pathway uuid.NullUUID
 }
 
 // procedureChange is a POST or PATCH body, decoded over the current fields: a field left out
@@ -192,8 +192,7 @@ type procedureChange struct {
 	DefaultQuestionnaireID json.RawMessage `json:"defaultQuestionnaireId"`
 	InfoContent            *[]string       `json:"infoContent"` // S36: content item ids, in order
 	Retired                *bool           `json:"retired"`
-	PromsPlan              json.RawMessage `json:"promsPlan"`   // S57: its lines (internal/proms)
-	PromsWithHq            *bool           `json:"promsWithHq"` // S57: the baseline inside the HQ
+	PathwayID              json.RawMessage `json:"pathwayId"` // S60: the pathway it follows, or null
 }
 
 // readProcedureChange checks the caller may change the trust's procedures, reads the body over
@@ -208,8 +207,7 @@ func readProcedureChange(w http.ResponseWriter, r *http.Request, current procedu
 	for _, id := range current.Info {
 		info = append(info, id.String())
 	}
-	in := procedureChange{Name: &next.Name, Code: &next.Code, Specialty: &next.Specialty, Retired: &next.Retired, InfoContent: &info,
-		PromsWithHq: &next.WithHQ}
+	in := procedureChange{Name: &next.Name, Code: &next.Code, Specialty: &next.Specialty, Retired: &next.Retired, InfoContent: &info}
 	if !readJSON(w, r, 8<<10, &in) {
 		return current, false
 	}
@@ -222,10 +220,9 @@ func readProcedureChange(w http.ResponseWriter, r *http.Request, current procedu
 
 // apply trims and checks the decoded change and puts it into p; it returns a plain-language problem, or "".
 func (in procedureChange) apply(p *procedureFields) string {
-	if in.Name == nil || in.Code == nil || in.Specialty == nil || in.Retired == nil || in.InfoContent == nil || in.PromsWithHq == nil {
+	if in.Name == nil || in.Code == nil || in.Specialty == nil || in.Retired == nil || in.InfoContent == nil {
 		return "The request could not be read."
 	}
-	p.WithHQ, p.planSent = *in.PromsWithHq, in.PromsPlan
 	if len(*in.InfoContent) > maxProcedureInfo {
 		return fmt.Sprintf("Information: %d videos and leaflets at most.", maxProcedureInfo)
 	}
@@ -265,6 +262,13 @@ func (in procedureChange) apply(p *procedureFields) string {
 		}
 		p.DefaultQuestionnaire = q
 	}
+	if in.PathwayID != nil {
+		w, ok := parseHospitalID(in.PathwayID) // any optional id: null, or a uuid
+		if !ok {
+			return procedurePathway
+		}
+		p.Pathway = w
+	}
 	return ""
 }
 
@@ -278,7 +282,7 @@ func checkProcedure(w http.ResponseWriter, r *http.Request, q *db.Queries, curre
 	if !checkProcedureInfo(w, r, q, current.Info, next.Info) {
 		return false
 	}
-	if next.planSent != nil && !checkPromsPlan(w, r, q, next) {
+	if next.Pathway != current.Pathway && !checkProcedurePathway(w, r, q, next.Pathway) {
 		return false
 	}
 	if next.DefaultQuestionnaire == current.DefaultQuestionnaire || !next.DefaultQuestionnaire.Valid {
@@ -297,7 +301,7 @@ func checkProcedure(w http.ResponseWriter, r *http.Request, q *db.Queries, curre
 }
 
 func (s *server) createProcedure(w http.ResponseWriter, r *http.Request) {
-	in, ok := readProcedureChange(w, r, procedureFields{Plan: json.RawMessage("[]"), WithHQ: true})
+	in, ok := readProcedureChange(w, r, procedureFields{})
 	if !ok {
 		return
 	}
@@ -309,7 +313,7 @@ func (s *server) createProcedure(w http.ResponseWriter, r *http.Request) {
 		var err error
 		id, err = q.CreateProcedure(r.Context(), db.CreateProcedureParams{
 			OrgID: orgID(r), HospitalID: in.HospitalID, Name: in.Name, Code: in.Code, Specialty: in.Specialty,
-			DefaultQuestionnaireID: in.DefaultQuestionnaire, InfoContent: infoJSON(in.Info), PromsPlan: in.Plan, PromsWithHq: in.WithHQ,
+			DefaultQuestionnaireID: in.DefaultQuestionnaire, InfoContent: infoJSON(in.Info), PathwayID: in.Pathway,
 			UpdatedBy: uuid.NullUUID{UUID: currentUser(r).ID, Valid: true},
 		})
 		return procedureSaved(w, err)
@@ -341,7 +345,7 @@ func (s *server) updateProcedure(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		current := procedureFields{Name: row.Name, Code: row.Code, Specialty: row.Specialty, HospitalID: row.HospitalID,
-			DefaultQuestionnaire: row.DefaultQuestionnaireID, Retired: row.Retired, Plan: row.PromsPlan, WithHQ: row.PromsWithHq}
+			DefaultQuestionnaire: row.DefaultQuestionnaireID, Retired: row.Retired, Pathway: row.PathwayID}
 		if err := json.Unmarshal(row.InfoContent, &current.Info); err != nil {
 			serverError(w, "procedure information", err)
 			return false
@@ -353,7 +357,7 @@ func (s *server) updateProcedure(w http.ResponseWriter, r *http.Request) {
 		err = q.UpdateProcedure(r.Context(), db.UpdateProcedureParams{
 			ID: id, OrgID: orgID(r), HospitalID: next.HospitalID, Name: next.Name, Code: next.Code, Specialty: next.Specialty,
 			DefaultQuestionnaireID: next.DefaultQuestionnaire, InfoContent: infoJSON(next.Info), Retired: next.Retired,
-			PromsPlan: next.Plan, PromsWithHq: next.WithHQ,
+			PathwayID: next.Pathway,
 			UpdatedBy: uuid.NullUUID{UUID: currentUser(r).ID, Valid: true},
 		})
 		return procedureSaved(w, err)
@@ -389,25 +393,22 @@ func checkProcedureInfo(w http.ResponseWriter, r *http.Request, q *db.Queries, c
 	return true
 }
 
-// checkPromsPlan answers 400 unless the plan sent has the right shape (internal/proms.ReadPlan),
-// naming any check-in only if it's one of the trust's published ones, and stores it in next.Plan.
-// A plan not sent isn't checked again: a check-in retired since doesn't stop a rename.
-func checkPromsPlan(w http.ResponseWriter, r *http.Request, q *db.Queries, next *procedureFields) bool {
-	ids, err := q.TrustPublishedCheckIns(r.Context(), orgID(r))
-	if err != nil {
-		serverError(w, "check-ins", err)
+// checkProcedurePathway answers 400 unless the pathway chosen is one of the trust's and isn't
+// retired (S60 brief). The one a procedure already has stays on it even when retired, as a retired
+// procedure stays on its episodes, so only a change is checked.
+func checkProcedurePathway(w http.ResponseWriter, r *http.Request, q *db.Queries, id uuid.NullUUID) bool {
+	if !id.Valid {
+		return true
+	}
+	retired, err := q.PathwayIsTheTrusts(r.Context(), db.PathwayIsTheTrustsParams{ID: id.UUID, OrgID: orgID(r)})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), err == nil && retired:
+		writeError(w, http.StatusBadRequest, procedurePathway)
+		return false
+	case err != nil:
+		serverError(w, "pathway", err)
 		return false
 	}
-	checkIns := map[uuid.UUID]bool{}
-	for _, id := range ids {
-		checkIns[id] = true
-	}
-	lines, msg := proms.ReadPlan(next.planSent, checkIns)
-	if msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
-		return false
-	}
-	next.Plan, _ = json.Marshal(lines)
 	return true
 }
 

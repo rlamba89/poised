@@ -27,8 +27,10 @@ type procedureView struct {
 	HospitalName             *string
 	DefaultQuestionnaireID   *uuid.UUID
 	DefaultQuestionnaireName *string
-	InfoContent, PromsPlan   json.RawMessage
-	PromsWithHq              bool // S57: the baseline is asked inside the HQ
+	InfoContent              json.RawMessage
+	PathwayID                *uuid.UUID // S60: the care pathway it follows, or none
+	PathwayName              *string
+	PathwayRetired           *bool
 	Retired                  bool
 	DefaultVersionID         *uuid.UUID // ?hospital= only: the HQ chosen first on a new episode there
 }
@@ -123,7 +125,7 @@ func TestListProcedures(t *testing.T) {
 		p := findProcedure(got, "Hip replacement")
 		if p == nil || p.ID != hip || p.Code != "HIP-1" || p.Specialty != "Orthopaedics" || p.HospitalID != nil ||
 			p.DefaultQuestionnaireID == nil || *p.DefaultQuestionnaireID != w.hq.ID || p.DefaultQuestionnaireName == nil ||
-			*p.DefaultQuestionnaireName != w.hq.Name || p.Retired || string(p.InfoContent) != "[]" || string(p.PromsPlan) != "[]" {
+			*p.DefaultQuestionnaireName != w.hq.Name || p.Retired || string(p.InfoContent) != "[]" || p.PathwayID != nil {
 			t.Errorf("hip = %+v", p)
 		}
 		if c := findProcedure(got, "Cataract"); c == nil || c.HospitalID == nil || *c.HospitalID != w.a1.ID || c.HospitalName == nil {
