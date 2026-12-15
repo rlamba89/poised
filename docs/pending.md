@@ -57,6 +57,17 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S60's build (14 Dec; [build notes](sessions/S60-pathway-timeline/build-notes.md); none blocking)
+
+- **A pathway is the whole trust's, never one hospital's** (S60 brief, "Not in this session"). A questionnaire or a document template may be one hospital's; a pathway may not. When a trust wants "the A2 version of the hip pathway" it needs `pathways.hospital_id`, as the procedures have.
+- **An episode with no procedure has no pathway**, so nothing is timed for it (S60 brief). A trust that books patients before the procedure is known would want a default pathway per hospital.
+- **No branching:** a step happens for everyone on the pathway, whatever the answers (S60 brief). "Only if they said they smoke" is the obvious next ask.
+- **A task step's task is made once and never re-dated.** The job makes it on the step's day; moving the date afterwards leaves the task where it is, which is right (it is the hospital's own work, perhaps already done), but a **corrected** operation date that moves a step by weeks leaves a task that looks early. A clinician can complete it.
+- **An information step and the procedure's own Information list can name the same item.** The step's row then keeps whichever came first: the procedure's list shows it at once, so the step's day is ignored. The shape check refuses the same item twice **within** a pathway, but can't see the procedure's list. It is only ever "shown earlier than planned", never hidden.
+- **With PROMs off at the hospital the episode's Pathway card is hidden altogether**, though its information and task steps still work (the videos appear on the patient's home on their day, the tasks appear in Tasks). The card's route is S57's `GET …/episodes/{eid}/proms`, gated on `feature.proms` (403), and the episode GET's `promsOn` keeps the web app from calling it. Widening the gate to "PROMs are on **or** the episode has steps" is a small change, but it rewrites a contract S57–S59 assert, so it was left out of S60: the brief asks for the timeline where PROMs are on. Worth doing in S61, which touches the panel anyway.
+- **The job wakes for a task step on its day even where PROMs are off.** `proms.Allowed` holds back questionnaires only (answers 5), which is what the answers say, but it means a hospital with PROMs off still runs a pathway job for its information and tasks. That is the point of the split; worth remembering when reading `feature.proms`.
+- **S61 is written against this:** patient messages as a kind, the HQ sent by the timeline, repeating steps, and a flag or task when a pre-operative questionnaire is Missed (PB-741's "non-completion flags"). Its brief is written after S60 is verified.
+
 ### From S59's build (13 Dec; [build notes](sessions/S59-proms-results/build-notes.md); none blocking)
 
 - **The "much worse than baseline" thresholds need a clinician's eye** (S59 answers 1), a **go-live item** like the ASA guide and the ASA rules' defaults. Preopsis's figures (`packages/clinical/src/promsResults.ts`, `PROMS_MEASURES`; written to Go's `internal/proms/measures.json`) are **a fall of 8 in the Oxford Hip Score, 7 in the Oxford Knee Score and 0.07 in the EQ-5D-5L index**, each with its source in the file and marked "made up for testing until a clinician confirms it". The published "smallest change that matters" figures are quoted in several forms by method, and a trust may take its own view (its admins can change them in Settings). **To confirm at go-live:** the exact figures from the papers, and whether a trust should start from Preopsis's at all.
@@ -1241,3 +1252,36 @@ docker compose up -d --force-recreate db
 - **`itemsOf` guesses the assessment from its content's keys** (`packages/clinical/src/assessments.ts`); pass the row's `assessment` id instead before a variant shares another's keys.
 - **The pre-fill's two caches rely on object identity** (web `hqParts` keeps `from.hq` stable for clinical's `WeakMap`); a spread of `from.hq` would silently bring back the per-keystroke cost.
 - **A stray blank line** in `AssessmentsPanel.tsx` where the sex note was.
+
+### From S60's test report 2 (15 Dec; cosmetic, nothing failed)
+
+- **The procedure form's Care pathway menu and a step's Questionnaire menu can't be filtered by
+  typing**, while the step's Video or leaflet menu and the episode form's Procedure menu can (Mantine
+  `searchable`). With ~35 pathways locally — nearly all e2e leftovers — the list has to be scrolled.
+  The same note as S40's E-8 and S46's: worth doing to all of them at once.
+- **"Follow-up questionnaires stopped / started again" stays in the General notes** while the panel's
+  own words no longer say "follow-up" (§2, 15 Dec). The notes are a record and nothing in them is
+  wrong, but a trust reading a pre-operative-only pathway's history will see the word.
+- **`make seed` never removes a trust's own questionnaires**, so check-ins left by earlier manual
+  rounds keep appearing in a step's Questionnaire menu. Expected, but it means a test plan can't say
+  "there are none published yet".
+- **The whole-trust audit CSV can outlast the journeys' 120-second read** (`e2e/support.py`'s
+  `stream_find`, `test_audit.py::test_another_trusts_admin_sees_nothing_of_trust_a`). On a
+  long-lived local database Trust A's audit log holds every row every journey has ever written, and
+  at the end of a full `make e2e` the read times out; the same file passes on its own in 83 s. It is
+  the local database, not the export (nothing has changed in it since S11), but if a real trust's log
+  grows the same way the export wants a date range by default or a streamed download with no
+  server-side limit. The same flake was seen in S60 fix round 1 without a cause.
+
+### From S60's test report 1 (15 Dec; minor, not S60's)
+
+- **A backlog of auto-archives fills one job run.** `ClaimDueJob` puts the auto-archives first on
+  purpose (S22 test report 1, F-2) and `maxPerRun` is 500, so where 500 or more are due in one run
+  nothing else — reminders, PROMs messages, pathway tasks — runs until the next one. In production the
+  runs are minutes apart, so it heals itself; locally one QA run as of a far-future date makes every
+  idle episode archive-due at once (477 of them here), which is enough to starve the rest of that run.
+  It was found as a **J8 failure that passes as soon as the jobs are run twice** (S60 fix round 1).
+- **Dates in the General notes are written ISO-style** ("Planned procedure date set to 2027-02-13",
+  `httpapi/episodes.go`'s `changes`, since S19), while the rest of the app writes 13/02/2027. Writing
+  them as the app writes them elsewhere means a locale, which lives only in config (A-20), so it is a
+  change of its own and touches every episode's history.

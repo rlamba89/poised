@@ -33,6 +33,77 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 15 Dec 2026: nothing an episode's questionnaires say names a point in the care (S60 test report 2)
+
+[Test report 2](sessions/S60-pathway-timeline/test-report-2.md) passed every case (17 of 17) and found
+three wording faults while exploring, all the same family as report 1's F2 and F7 and all fixed:
+
+- **The closed reasons don't say "follow-up" either** (`proms.ReasonPatientOptOut`,
+  `ReasonStaffOptOut` are now "the patient / the hospital stopped **these questionnaires**"). They are
+  shown to the patient as well as to staff, and an episode whose only dated questionnaire was 14 days
+  **before** the operation read "Opted out: the patient stopped the follow-up questionnaires".
+  `TestReasonsNameNoPointInTheCare` holds every reason to the rule the four templates already keep.
+- **The job's General notes lines are "The message for …" and "The reminder for …"**, each
+  questionnaire's own time point already beside its name.
+- **The staff panel's banner is "Questionnaires stopped by <who> on <day>: <reason>"**
+  (`promsWords.ts`'s `stoppedBanner`, which is where it can be tested), above a button that has said
+  "Stop these questionnaires" since report 1. Only the General notes keep S58's "Follow-up
+  questionnaires stopped": the test plan puts those out of scope, and a record of what happened is
+  not wrong.
+- **The patient's home says a thing once.** A stopped row's badge reads **Stopped** and the card's one
+  line explains it; the row repeated the whole sentence, and would have been wrong anyway on a row
+  left over after the hospital started them again.
+- **"1 day after discharge", not "1 days".** The compact after-discharge note puts one unit after the
+  whole list of days, so a lone 1 takes the singular.
+- **`internal/proms/plan.go` and `FollowupLines` are deleted.** `internal/pathway` replaced them in
+  S60 and nothing but their own tests used them. The general rule: a session that replaces a package's
+  work deletes what it replaced in the same session, or a reader can't tell which one is live.
+
+Recorded in [S60's build notes](sessions/S60-pathway-timeline/build-notes.md) (fix round 2).
+
+### 15 Dec 2026: what a questionnaire before the operation tells the patient (S60 test report 1)
+
+A pathway can now ask a questionnaire **before** the operation, and S58's words for one asked after
+discharge were read out to a patient a fortnight before theirs
+([test report 1](sessions/S60-pathway-timeline/test-report-1.md), F2 and F3).
+
+- **The four `templates.proms*` defaults name no point in the care.** The email said "how you are
+  getting on **since your operation**". A pathway asks some of these before the operation, so the
+  words may not assume the patient has had it; the help text says so for a hospital writing its own.
+- **One switch, one name: "Stop these questionnaires".** The message tells the patient to sign in and
+  choose it, and it must exist: their home offers it whenever **anything the opt-out would reach** is
+  waiting (`promsStoppable`, the home query's `has_open_proms` — any open scheduled questionnaire,
+  one before the operation counting once they have really been asked for it). Keeping it to recovery
+  (the 14 Dec note) left them told to press a button that wasn't there, and no other way to stop it.
+  The staff panel's button says the same. The General notes keep S58's "Follow-up questionnaires
+  stopped": they are a record, and nothing about them is wrong.
+- **A re-scheduling touches only the questionnaires whose dates really move.** The episode's steps are
+  written again whenever *any* of its dates moves, so a discharge re-wrote the steps counted from the
+  operation too: it deleted and re-made a questionnaire that was already **Missed** before anyone
+  could be asked, putting it back to Not due and counting it as newly scheduled (F4, F5).
+  `DeleteUnstartedFollowupForms`'s `keep` now spares **every** row at a time point still wanted, and
+  `AddFollowupForm`'s `DO UPDATE` fires only when the version or the dates differ.
+- **A questionnaire at another anchor is a "questionnaire", not a "PROMs follow-up"** — in the General
+  notes for the ones removed as well as the ones made, and on `/qa/jobs` (F7).
+
+### 14 Dec 2026: S60, the care-pathway timeline, built (PB-741)
+
+Built as the brief and `answers.md` say. The choices the builder made along the way
+([build notes](sessions/S60-pathway-timeline/build-notes.md)):
+
+- **A new package `internal/pathway` holds the steps; the schedule stays in `internal/proms`.** S58 wrote `Dates`, `Decide` and `NextSend` over anchor + offset + window on purpose, and they know nothing about PROMs. `pathway` needs `proms` (for the instruments and `Allowed`), so it imports it and adds the anchors and the kinds on top. Moving the schedule would have churned `jobs` and `httpapi` without changing behaviour.
+- **The baseline is a fifth anchor, `baseline`.** S57's baseline is asked *with the HQ* (or once it's sent), not on a date, so it isn't anchor + offset. Keeping it as an anchor value leaves S57 and S58 unchanged and makes the migration a straight move. The four dated anchors are `listing`, `poa`, `operation` and `discharge`.
+- **`episode_forms.proms_at` is the step's anchor:** `after_discharge` became `discharge`, and `proms_days` takes −730…730. Every query that said `proms_at = 'after_discharge'` now says `proms_at <> 'baseline'` — "a questionnaire with dates" — **except** the "PROMs follow-up" mark and worklist, which stay `= 'discharge'` (the brief: the worklist is unchanged).
+- **Steps carry an `id`.** An information step's episode row (`episode_info_items.pathway_step`) and a task step's task (`tasks.created_by_step`) name it, so a step shows its item once, makes its task once, and a change of the dates finds the same row again. **Form rows keep S58's key** (the questionnaire, the anchor and the days), because a change of procedure must keep a form the patient was already asked for when the **new** pathway asks the same questionnaire at the same time point (S58 verification 6), and that holds across different step ids.
+- **The job kind is renamed `proms_followup` → `pathway`:** it opens questionnaires at any anchor and makes the task steps' tasks, so the old name would be wrong.
+- **The opt-out covers every scheduled questionnaire**, before the operation as well as after discharge. Answer 5 distinguishes *kinds* (questionnaires vs information vs tasks), not time points, and one switch per episode is what the patient's button says. **The job stays alive for the tasks** while they're stopped. The "coming after your operation" line stays about recovery only (`has_follow_ups` is still `proms_at = 'discharge'`), but **the button is "Stop these questionnaires"** and is offered for any of them (see 15 Dec below).
+- **`proms_with_hq` moved onto the pathway** (the brief's default): it is how *that pathway* asks its baseline.
+- **The episode's Pathway panel keeps the route `GET …/episodes/{eid}/proms`** (audited `proms.list`), widened to carry `steps`. A new path would have cost an audit action and a round of churn for no behaviour.
+- **Admission is not an anchor** (answer 3 names listing, the POA date, the operation and discharge), so the Admit move and its undo schedule nothing.
+- **A step whose anchor date isn't known writes nothing at all** — no form row, no information row — so there is never a row the patient could see early. "Waits for the operation date" is read from the episode's own steps.
+
+Recorded in [CLAUDE.md](../CLAUDE.md) and [S60's build notes](sessions/S60-pathway-timeline/build-notes.md).
+
 ### 14 Dec 2026: S60's questions, the care-pathway timeline (PB-741, Rahul)
 
 - **Two sessions:** S60 builds the timeline (four anchors; three kinds of step: a form, information, a staff task; the editor; re-dating). S61 adds patient messages, the HQ sent by the timeline, repeats and non-completion flags.
