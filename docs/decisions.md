@@ -2391,7 +2391,7 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 
 ## 5. Open items (as of 8 Oct 2026)
 
-- ~~**Rahul to decide (19 Nov):** should C9's PROMs schedule be built as the general pathway timeline (PB-741)?~~ **Answered 5 Dec: PROMs now, timeline-ready** (§2, 5 Dec). Still to do: put that in PB-741's Decision field in Jira. The brief is written (S60, 14 Dec). **S61 finishes PB-741** (tested 21 Dec): marking the story Done in Jira is Rahul's, as the builder can't reach it.
+- ~~**Rahul to decide (19 Nov):** should C9's PROMs schedule be built as the general pathway timeline (PB-741)?~~ **Answered 5 Dec: PROMs now, timeline-ready** (§2, 5 Dec). Built as S60 and S61 (both Verified 15 and 21 Dec); **PB-741 marked Done in Jira on 21 Dec, Decision "Do now"** (the field is a fixed list, so "PROMs now, timeline-ready" itself isn't in it). **S61 finishes PB-741** (tested 21 Dec): marking the story Done in Jira is Rahul's, as the builder can't reach it.
 - ~~**Jira stories may be stale (19 Nov):** PB-420 and PB-389 had stayed To Do after C7 built them, so other stories built since S18 may also still say To Do. Check them against the sessions.~~ **Done 5 Dec:** the built Build sub-tasks are marked Done (§2, 5 Dec).
 - ~~Rahul to decide (S47 verification 2): which HQ answers STOP-Bang's pre-fill uses mid-validation~~ **Answered 6 Nov (Rahul):** the clinician's copy once started. See 6 Nov "S47 verification 3: Rahul's answers" in §2.
 - ~~Rahul to decide (S47, 5 Nov): should a confirmed assessment say when a value it used has changed since~~ **Answered 6 Nov (Rahul):** yes, a line on the card. See the same entry in §2.
