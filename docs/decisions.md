@@ -33,6 +33,16 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 21 Dec 2026: S61's questions, the rest of the care pathway (PB-741, Rahul)
+
+- **The HQ invite can be a pathway step** ("Send the HQ", once per pathway): it waits until its day, at 09:00 at the hospital; staff can send it now; S16's reminders count from the invite that went. No such step: the invite goes when the episode is made, as before.
+- **A message step carries its own words** (a text and an email), with the template placeholders; the editor warns not to name the operation in a text.
+- **No repeating steps.** Claude recommended "every N days, up to M times"; Rahul chose none.
+- **A questionnaire before the operation that is Missed raises an amber episode flag** (S43's), if the step asks for it, cleared with a reason. Claude recommended a task, as S59 chose for PROMs; Rahul chose the flag.
+- **Care pathways get their own hospital switch, `feature.pathways`** (Claude recommended none). Off, nothing but the questionnaires runs and the invite goes at once; PROMs keep working either way.
+
+Recorded in [S61's answers](sessions/S61-pathway-messages/answers.md) and its brief.
+
 ### 15 Dec 2026: nothing an episode's questionnaires say names a point in the care (S60 test report 2)
 
 [Test report 2](sessions/S60-pathway-timeline/test-report-2.md) passed every case (17 of 17) and found

@@ -1,4 +1,4 @@
-# S61: the care pathway's messages, the HQ on the timeline, repeats and missed forms
+# S61: the care pathway's messages, the HQ on the timeline, missed forms and its own switch
 
 **Plan:** none (after C9), like S60. **Jira:** PB-741 "Configurable care pathways: personalised schedules, enrolment, non-completion flags" (High). This session finishes it; mark PB-741 Done once S61 is verified.
 **Decision it follows:** S60 answers 1 (Rahul, 14 Dec): two sessions. S60 built the timeline (four anchors, three kinds, the library, re-dating); S61 adds what touches the patient's messages and the HQ.
@@ -31,48 +31,54 @@
    - (b) No repeats in S61; a trust adds the step several times.
 
    **Recommended: (a).** Monthly waiting-list check-ins are the main "waiting well" use, and a waiting time isn't known, so "stop at the operation" matters more than a count.
+
+   **Rahul chose (b), 21 Dec: no repeats.**
 4. **When a questionnaire before the operation is Missed** (PB-741: "non-completion flags").
    - (a) **A form step anchored before the operation has "If missed: a task for <team>"** (none by default, chosen in the editor). When its window closes unanswered, one task is made for that team ("Not answered: Oxford Hip Score, 14 days before the operation"), `created_by_step` like S60's tasks, never twice; a General notes line. **After discharge, nothing new:** the PROMs follow-up worklist and Missed already cover it. **No flag.**
    - (b) An amber flag on the episode (S43's flags), cleared with a reason.
    - (c) Both.
 
    **Recommended: (a).** A task has a team and a Done; a flag needs a clinician's reason to clear and says "clinical risk", which a missed questionnaire isn't. S59 chose a task over a flag for PROMs for the same reason.
+
+   **Rahul chose (b), 21 Dec: an amber flag.**
 5. **The pathway without PROMs.** With messages and the HQ on it, a pathway is no longer only PROMs.
    - (a) **The episode's Pathway card shows whenever the episode has steps**, whatever `feature.proms` says; questionnaire steps still need PROMs (and the instrument) on, and say "Not used here" otherwise, as now. No new switch: a trust that doesn't want pathways doesn't give its procedures one.
    - (b) A new switch, `feature.pathways`, at the trust and the hospital.
 
    **Recommended: (a).** It fixes the pending "Pathway card hidden where PROMs are off" gap, and one more switch is one more thing to set at every trust.
 
+   **Rahul chose (b), 21 Dec: a new on/off setting.**
+
 ## Build
 
-- **Test-first, as always.** The pure parts first (`internal/pathway`: the new kinds, the repeat, the shape check; `jobs.Due` unchanged), then API → database integration tests, then the web.
-- **The step model** (`internal/pathway`): kinds `message` and `hq` (question 1 and 2's names are the builder's; record them in `build-notes.md`); a `repeat {every, times}` (question 3) with its checks (a form's window under its interval; information can't repeat; **at most one HQ step** per pathway, never a baseline, never after the operation; a message's text and email within the template limits); a form step's `ifMissed: <team>` (question 4; only for anchors before the operation). The shape check names the step (400), in the order the editor shows them (S60 test report 1, F10).
-- **Unit tests:** each new kind; a repeat's dates (every anchor, a negative start, the last repeat before the operation dropped, the count reached first); an HQ step whose day has passed (at once); an HQ step waiting for its date; a missed pre-operative form with and without `ifMissed`.
-- **Migration:** whatever the new kinds need on their rows (e.g. `episode_messages.pathway_step` and the occurrence, so a message never goes twice; the occurrence on `episode_forms` and `tasks`), and `episodes.invite_due_at` or the like for a waiting HQ. Existing pathways and episodes keep working with no repeats and no HQ step.
+- **Test-first, as always.** The pure parts first (`internal/pathway`: the new kinds, the shape check, the switch; `jobs.Due` unchanged), then API → database integration tests, then the web.
+- **The step model** (`internal/pathway`): kinds `message` and `hq` (the names are the builder's; record them in `build-notes.md`), with their checks (**at most one HQ step** per pathway, never a baseline, never after the operation; a message's text and email within the template limits); a form step's `flagIfMissed` (question 4; only for anchors before the operation). **No repeats** (question 3). The shape check names the step (400), in the order the editor shows them (S60 test report 1, F10).
+- **Unit tests:** each new kind; an HQ step whose day has passed (at once); an HQ step waiting for its date; a missed pre-operative form with and without `flagIfMissed`; what runs with `feature.pathways` off (question 5).
+- **Migration:** whatever the new kinds need on their rows (e.g. `episode_messages.pathway_step`, so a message never goes twice; the step on `episode_flags`, so a missed form flags once), and `episodes.invite_due_at` or the like for a waiting HQ. Existing pathways and episodes keep working with no HQ step.
 - **The HQ step** (question 1): the create handler sends no invite when the episode's pathway has an HQ step whose day hasn't come; the pathway job sends it, through `invite.Sender.Send` kind `First` (the General notes say "Invite sent by the care pathway"); **Send invite now** is the existing `First` send by staff, audited as now. Re-dating moves a waiting invite with its anchor; an invite that went stays. A change of procedure to one whose pathway has no HQ step sends a waiting invite at once. Cancel and archive stop a waiting invite.
 - **Messages** (question 2): `invite.Sender` gains a send of a step's own words (the placeholders filled as the templates are; a text only to the country's mobiles, PAT-11); the job sends each on its day once (claimed on its row before it's sent, as S58's forms are); a failure is a General notes line, never retried. **The opt-out doesn't stop them** (S60 answers 5: it stops questionnaires only).
-- **Repeats** (question 3): each occurrence made by the same code that makes the first, with its own date; re-dating moves the ones not yet done; "on or after the operation" is read at the moment each is made, so a moved operation date is respected.
-- **Missed before the operation** (question 4): when the job marks a pre-operative form Missed and its step has `ifMissed`, one task (`created_by_step` with the occurrence, never twice).
-- **The editor** (S60's Care pathways page): the two new kinds, the repeat, `ifMissed`, a message's boxes with the privacy line and a preview with made-up names; the list in date order reads them ("Every 28 days from listing, up to 6 times, until the operation: Check-in 'Waiting well'").
-- **Staff:** the Pathway card (question 5: shown whenever there are steps) lists messages (sent / not sent / waiting), the HQ step ("Invite goes on 3 Mar", **Send invite now**) and each repeat. The General notes say what the job did.
+- **Missed before the operation** (question 4): when the job marks a pre-operative form Missed and its step has `flagIfMissed`, **one amber episode flag** (S43's `episode_flags`, shown amber; the name e.g. "Not answered: Oxford Hip Score", from the step, never twice) with a General notes line. Any clinician at the hospital clears it with a reason (S43's route, audited `flag.clear`). Check what a standing flag does elsewhere (the worklists, the auto-triage guards, Ready for admission) and record it: it must not hold anything up that S43's rule flags don't.
+- **The switch** (question 5): a hospital opt-in **`feature.pathways`** (the console, like `feature.proms` and `feature.files`; off by default; the seed turns it on for Trust A). **Off:** nothing non-questionnaire runs at that hospital: no HQ step (the invite goes at once, as today), no messages, no information steps, no tasks, no missed-form flags, and the Pathway card shows only the questionnaire steps where PROMs are on (else it's hidden, as now). **PROMs keep working with it off**, because S60 moved every PROMs plan onto a pathway: questionnaire steps still follow `feature.proms` and the instrument's opt-in, exactly as today. **On:** the card shows whenever the episode has steps, even with PROMs off (questionnaire steps then say "Not used here"). What an episode already scheduled does when the switch changes is the builder's call (the simplest: read it when each step falls due, as `proms.Allowed` is); record it.
+- **The editor** (S60's Care pathways page): the two new kinds, "Flag if not answered", a message's boxes with the privacy line and a preview with made-up names; the list in date order reads them ("42 days before the operation: Send the HQ").
+- **Staff:** the Pathway card (question 5) lists messages (sent / not sent / waiting) and the HQ step ("Invite goes on 3 Mar", **Send invite now**); the missed-form flag shows with the episode's other flags. The General notes say what the job did.
 - **S60's leftovers:** the "no longer in the pathway" note when only a date went; the four strings; the instrument names in the editor where PROMs are off (from the platform's list, not the PROMs route).
 - **Routes:** no new route if the pathways routes carry the new fields; **Send invite now** reuses the invite route if there is one for a first send, else `POST …/episodes/{eid}/send-invite`, with the five integration cases.
-- **Integration:** an episode whose pathway has an HQ step 42 days before the operation is made with no invite, gets it on its day, and its reminders count from then; the same with no operation date waits, then goes when the date is set; Send invite now sends it once; a message step goes once on its day with its own words, by text and email, and again for each repeat; a repeat on or after the operation isn't made; a pre-operative form Missed with `ifMissed` makes one task; with PROMs off the card still shows a message and a task; another trust → 404; every S16, S58 and S60 test still passes unchanged in meaning.
+- **Integration:** an episode whose pathway has an HQ step 42 days before the operation is made with no invite, gets it on its day, and its reminders count from then; the same with no operation date waits, then goes when the date is set; Send invite now sends it once; a message step goes once on its day with its own words, by text and email; a pre-operative form Missed with `flagIfMissed` makes one flag, cleared with a reason; with `feature.pathways` off the invite goes at once and no message, information, task or flag step runs, while PROMs still do; with it on and PROMs off the card shows a message and a task; the switch's routes and console are the platform admin's, as `feature.proms`'s; another trust → 404; every S16, S58 and S60 test still passes unchanged in meaning.
 - **E2E:** none for timing (end-to-end tests don't time-travel). J15 (the pathway editor) gains a message step; J3 still sees an invite at once for a procedure with no HQ step.
 - **Docs:** CLAUDE.md (the pathway paragraph), decisions.md, pending.md; **mark PB-741 Done in Jira** (Rahul or the conductor's notes say so; the builder can't reach Jira).
 
 ## Not in this session
 
-- Branching (a step only if an answer says so), pathways for one hospital, pathways for episodes without a procedure (pending.md, S60).
+- Repeating steps (question 3: Rahul, 21 Dec, no repeats; a trust adds a step more than once). Branching (a step only if an answer says so), pathways for one hospital, pathways for episodes without a procedure (pending.md, S60).
 - Two-way messages (the patient replying), and messages to anyone but the patient.
 - Long-term condition programmes with no operation (PB-831, only with a named buyer).
 
 ## Manual test focus
 
-1. As Alex, add to the hip pathway: **Send the HQ** 42 days before the operation, a **message** 14 days before ("Hello {{firstName}}, {{hospital}} has a short video for you: {{link}}"), a **monthly check-in from listing, up to 6 times**, and **If missed: a task for the nurse team** on a pre-operative questionnaire. It reads correctly in date order; the refusals name the step.
+1. As Sam, switch **care pathways** on for Hospital A1 (and check it's off by default elsewhere). As Alex, add to the hip pathway: **Send the HQ** 42 days before the operation, a **message** 14 days before ("Hello {{firstName}}, {{hospital}} has a short video for you: {{link}}"), and **Flag if not answered** on a pre-operative questionnaire. It reads correctly in date order; the refusals name the step.
 2. A new hip episode with an operation 90 days out: **no invite yet**, the card says when it goes; **Send invite now** sends it once, and the reminders follow it. Another with no operation date: the invite waits; set the date and it's scheduled.
-3. With the QA clock: the message goes once on its day, captured by text and email with its own words; the check-in repeats monthly and stops before the operation; a missed pre-operative questionnaire makes one nurse task.
-4. Move the operation date: a waiting invite and the unsent messages and repeats move; sent ones stay.
+3. With the QA clock: the message goes once on its day, captured by text and email with its own words; a missed pre-operative questionnaire raises one amber flag, which a clinician clears with a reason.
+4. Move the operation date: a waiting invite and the unsent messages move; sent ones stay.
 5. The patient's opt-out stops the questionnaires, not the messages, the tasks or the HQ.
-6. **With PROMs off at the hospital** the Pathway card still shows the message, the task and the HQ step.
+6. **With care pathways off** at a hospital: a hip episode's invite goes at once, no message or task steps run, and its PROMs still work. **With care pathways on and PROMs off:** the Pathway card shows the message, the task and the HQ step.
 7. A procedure with no HQ step still sends the invite at once (J3 unchanged).
