@@ -281,16 +281,49 @@ func (s Sender) SendPromsFollowUp(ctx context.Context, episodeID uuid.UUID, remi
 	return s.sendNotice(ctx, episodeID, n)
 }
 
+// SendPathwayMessage sends a care pathway's message step, in the pathway's own words (S61 answers
+// 2): the trust writes the text and the email in the pathway editor, with {{firstName}},
+// {{hospital}} and an optional {{link}} (the sign-in page), so there is no template setting and no
+// switch. It goes by whichever contacts the patient's record has, and a text only to the country's
+// own mobiles (PAT-11). on is always true; the error is as SendStatus's.
+func (s Sender) SendPathwayMessage(ctx context.Context, episodeID uuid.UUID, sms, subject, email string) (res Result, on bool, err error) {
+	return s.sendNotice(ctx, episodeID, notice{always: true, anyContact: true, kind: "pathway",
+		words: &words{sms: sms, subject: subject, email: email}})
+}
+
 // notice is a message to the patient about their episode that carries no new link: a status
-// message (S21), the "file shared" message (S51) or a PROMs follow-up (S58).
+// message (S21), the "file shared" message (S51), a PROMs follow-up (S58) or a care pathway's
+// message step (S61).
 type notice struct {
 	switches   string // the setting keys of its switches, without "Sms" / "Email"; "" with always
 	always     bool   // it has no switch: it is always sent (S58's PROMs follow-ups)
 	anyContact bool   // one contact is enough: the other's absence isn't a problem (S51, S58)
-	templates  string // the setting keys of its templates
+	templates  string // the setting keys of its templates; "" when the words come with the message
 	kind       string // as episode_messages records it
 	status     *string
 	subject    func(hospital string) string
+	// words are the message's own text and email, in place of the hospital's templates: a care
+	// pathway's message step carries its own (S61 answers 2). The subject comes with them too.
+	words *words
+}
+
+// words are a message's own text, subject and email, with the same {{placeholders}} as a template.
+type words struct{ sms, subject, email string }
+
+// body is the notice's text or email, filled in: its own words, or the hospital's template.
+func (n notice) body(v settings.Values, email bool, vars map[string]string) (string, error) {
+	if n.words != nil {
+		text := n.words.sms
+		if email {
+			text = n.words.email
+		}
+		return settings.FillText(text, vars), nil
+	}
+	key := n.templates + "Sms"
+	if email {
+		key = n.templates + "Email"
+	}
+	return settings.Fill(v, key, vars)
 }
 
 func (s Sender) sendNotice(ctx context.Context, episodeID uuid.UUID, n notice) (res Result, on bool, err error) {
@@ -337,9 +370,15 @@ func (s Sender) sendNotice(ctx context.Context, episodeID uuid.UUID, n notice) (
 	}
 	res.Tried = true
 	vars := map[string]string{"firstName": d.FirstName, "hospital": d.HospitalName, "link": s.AppURL + "/signin"}
+	subject := ""
+	if n.subject != nil {
+		subject = n.subject(d.HospitalName)
+	} else if n.words != nil { // the message's own subject, with the same placeholders (S61)
+		subject = settings.FillText(n.words.subject, vars)
+	}
 	now := s.now()
 	if useSMS {
-		body, err := settings.Fill(v, n.templates+"Sms", vars)
+		body, err := n.body(v, false, vars)
 		if err != nil {
 			return Result{}, true, err
 		}
@@ -353,11 +392,11 @@ func (s Sender) sendNotice(ctx context.Context, episodeID uuid.UUID, n notice) (
 		s.record(ctx, q, d.ID, n.kind, n.status, "sms", id, err, now)
 	}
 	if useEmail {
-		body, err := settings.Fill(v, n.templates+"Email", vars)
+		body, err := n.body(v, true, vars)
 		if err != nil {
 			return Result{}, true, err
 		}
-		id, err := s.Email.SendEmail(ctx, d.Email, n.subject(d.HospitalName), body)
+		id, err := s.Email.SendEmail(ctx, d.Email, subject, body)
 		if err != nil {
 			log.Printf("%s message for episode %s: email: %v", n.kind, episodeID, err)
 			res.Problems = append(res.Problems, "The email couldn't be sent.")

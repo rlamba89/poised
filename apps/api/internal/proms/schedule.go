@@ -54,16 +54,6 @@ func FormsNote(n int64, what string) string {
 	return fmt.Sprintf("%d PROMs follow-ups %s", n, what)
 }
 
-// ClosedNote is the line for follow-ups ended because the episode was cancelled or archived, or
-// the account closed (question 6), or "" for none. It is here, not in the handlers, because the
-// auto-archive job writes the same line as a clinician's Archive does (verification 3, finding 3).
-func ClosedNote(n int64, reason string) string {
-	if n == 0 {
-		return ""
-	}
-	return FormsNote(n, "closed: "+reason)
-}
-
 // SendHour is the hour of the due day, at the place, a follow-up opens and its message goes
 // (Rahul, 7 Dec, answer 10; verification 3, finding 2). The due moment is when the patient is
 // texted and emailed, so it is a working hour everywhere rather than the start of the day: at

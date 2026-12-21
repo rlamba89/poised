@@ -18,7 +18,6 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
-	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
 
 // An episode's care pathway (session S60; PB-741). It replaces S57's copy of the PROMs plan and
@@ -180,7 +179,11 @@ func (s *server) scheduleSteps(ctx context.Context, q *db.Queries, org, hospital
 	if err != nil {
 		return "", err
 	}
-	formNote, err := s.scheduleForms(ctx, q, org, hospital, episodeID, e, v, cause)
+	// The opt-ins and the pathway switch are read now, not as they were when the episode was made:
+	// a hospital may have opted in, or care pathways may have been switched on or off (S57 answers
+	// 3, S61 answers 5).
+	e.steps = pathway.Remark(e.steps, v)
+	formNote, err := s.scheduleForms(ctx, q, org, hospital, episodeID, e, cause)
 	if err != nil {
 		return "", err
 	}
@@ -229,7 +232,12 @@ func (s *server) nextPathwayWork(ctx context.Context, q *db.Queries, episodeID u
 	if err != nil {
 		return time.Time{}, err
 	}
-	at, err := s.taskDue(ctx, q, episodeID, e)
+	v, err := settingsIn(ctx, q, e.row.OrgID, e.row.HospitalID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	e.steps = pathway.Remark(e.steps, v)
+	at, err := s.stepsDue(ctx, q, episodeID, e)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -260,9 +268,9 @@ type scheduledForm struct {
 // asked for would hold up the auto-archive for ever. A resume brings back the ones whose window is
 // still open. The job itself stays alive for the task steps (S60 answers 5).
 func (s *server) scheduleForms(ctx context.Context, q *db.Queries, org, hospital, episodeID uuid.UUID,
-	e episodePathway, v settings.Values, cause string) (string, error) {
+	e episodePathway, cause string) (string, error) {
 	wanted := []scheduledForm{}
-	for _, step := range pathway.FormSteps(pathway.ForEpisode(stepsOf(e.steps), v)) {
+	for _, step := range pathway.FormSteps(e.steps) {
 		due, _, known := e.anchors.Dates(step, e.zone)
 		if known {
 			wanted = append(wanted, scheduledForm{step: step, due: due})
@@ -383,34 +391,169 @@ func scheduleInfo(ctx context.Context, q *db.Queries, org, episodeID uuid.UUID, 
 	if removed == 0 {
 		return "", nil
 	}
-	return fmt.Sprintf("%s no longer in the pathway, so %s taken out of the patient's Information",
+	// "no longer dated", not "no longer in the pathway" (S60 verification 1, finding 1): clearing the
+	// operation date leaves the step where it is and takes only its date away, which is the commoner
+	// of the two cases.
+	return fmt.Sprintf("%s no longer dated in the pathway, so %s taken out of the patient's Information",
 		count(removed, "video or leaflet", "videos or leaflets"), itThey(removed)), nil
 }
 
-// taskDue is the earliest moment a task step of the episode falls due that hasn't made its task
-// yet, or zero if there is none: every task step's anchor date is unknown, or every one has its
-// task. A step makes its task once (tasks.created_by_step), so once they all have one the job has
-// nothing left to do for them.
-func (s *server) taskDue(ctx context.Context, q *db.Queries, episodeID uuid.UUID, e episodePathway) (time.Time, error) {
-	steps := pathway.Allowed(e.steps, pathway.Task)
-	if len(steps) == 0 {
+// stepsDue is the earliest moment a step of the episode that isn't a questionnaire falls due and
+// still has something to do: a task step with no task yet (S60), a message step whose message
+// hasn't been tried, or the HQ step while no invite has reached the patient (S61). Zero: there is
+// nothing left, or every such step is waiting for an anchor date that isn't known.
+//
+// Each of these happens once — tasks.created_by_step, episode_step_messages, episodes.invited_at —
+// so once they all have, the job has nothing left to do for them.
+func (s *server) stepsDue(ctx context.Context, q *db.Queries, episodeID uuid.UUID, e episodePathway) (time.Time, error) {
+	tasks := pathway.Allowed(e.steps, pathway.Task)
+	msgs := pathway.Allowed(e.steps, pathway.Message)
+	hq, hasHQ := pathway.HQStep(e.steps)
+	if len(tasks) == 0 && len(msgs) == 0 && !hasHQ {
 		return time.Time{}, nil
 	}
-	made, err := q.EpisodeStepTasks(ctx, episodeID)
-	if err != nil {
-		return time.Time{}, err
-	}
 	var next time.Time
-	for _, step := range steps {
+	soonest := func(step pathway.Step) {
 		due, _, known := e.anchors.Dates(step, e.zone)
-		if !known || slices.ContainsFunc(made, func(id uuid.NullUUID) bool { return id.Valid && id.UUID == step.ID }) {
-			continue
-		}
-		if next.IsZero() || due.Before(next) {
+		if known && (next.IsZero() || due.Before(next)) {
 			next = due
 		}
 	}
+	if len(tasks) > 0 {
+		made, err := q.EpisodeStepTasks(ctx, episodeID)
+		if err != nil {
+			return time.Time{}, err
+		}
+		for _, step := range tasks {
+			if !slices.ContainsFunc(made, func(id uuid.NullUUID) bool { return id.Valid && id.UUID == step.ID }) {
+				soonest(step)
+			}
+		}
+	}
+	if len(msgs) > 0 || hasHQ {
+		sent, err := s.stepsMessaged(ctx, q, episodeID)
+		if err != nil {
+			return time.Time{}, err
+		}
+		for _, step := range msgs {
+			if !sent[step.ID] {
+				soonest(step)
+			}
+		}
+		if hasHQ && !sent[hq.ID] && !e.row.InvitedAt.Valid && !e.row.HqSubmittedAt.Valid {
+			soonest(hq)
+		}
+	}
 	return next, nil
+}
+
+// stepsMessaged are the episode's steps whose message has already been tried, whether or not it
+// went (as the job reads them): a step's message is never sent twice and never retried.
+func (s *server) stepsMessaged(ctx context.Context, q *db.Queries, episodeID uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := q.EpisodeStepMessages(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID]bool{}
+	for _, row := range rows {
+		out[row.Step] = true
+	}
+	return out, nil
+}
+
+// --- The HQ step (S61 answers 1) ---
+
+// hqInviteWaits says whether a new episode's invitation waits for its pathway's HQ step, instead of
+// going at once as it always has (S61 answers 1). It waits while the step's day is still to come,
+// or while its anchor date isn't known at all; with no HQ step, or with one whose day has already
+// passed, the invite goes now and the step is claimed, so the job never sends a second one.
+//
+// It runs in the episode's own transaction, after the steps are scheduled.
+func (s *server) hqInviteWaits(ctx context.Context, q *db.Queries, org, hospital, episodeID uuid.UUID) (bool, string, error) {
+	e, err := s.loadPathway(ctx, q, episodeID)
+	if err != nil {
+		return false, "", err
+	}
+	v, err := settingsIn(ctx, q, org, hospital)
+	if err != nil {
+		return false, "", err
+	}
+	step, ok := pathway.HQStep(pathway.Remark(e.steps, v))
+	if !ok {
+		return false, "", nil
+	}
+	due, _, known := e.anchors.Dates(step, e.zone)
+	if !known || s.clock.Now().Before(due) {
+		return true, inviteStepNote(step, known), nil
+	}
+	_, err = q.ClaimStepMessage(ctx, db.ClaimStepMessageParams{EpisodeID: episodeID, Step: step.ID, Now: s.clock.Now()})
+	return false, "", err
+}
+
+// hasHQStep says whether the episode's pathway holds a "Send the HQ" step its hospital may use.
+func (s *server) hasHQStep(ctx context.Context, q *db.Queries, org, hospital, episodeID uuid.UUID) (bool, error) {
+	e, err := s.loadPathway(ctx, q, episodeID)
+	if err != nil {
+		return false, err
+	}
+	v, err := settingsIn(ctx, q, org, hospital)
+	if err != nil {
+		return false, err
+	}
+	_, ok := pathway.HQStep(pathway.Remark(e.steps, v))
+	return ok, nil
+}
+
+// inviteStepNote is the General notes line for an episode whose invite waits for its pathway's HQ
+// step. It says the step's time point rather than a date, as every other pathway note does, and
+// what it is waiting for where the anchor date isn't known yet.
+func inviteStepNote(step pathway.Step, known bool) string {
+	note := "The invite will be sent by the care pathway, " + pathway.TimeWords(step.Anchor, step.Days) + "."
+	if !known {
+		note += " " + pathway.WaitsFor(step.Anchor) + "."
+	}
+	return note
+}
+
+// inviteStepView is the pathway's HQ step as the episode page reads it (S61 answers 1): when the
+// invite goes, or what it waits for, and so whether to offer Send invite now. It is null for an
+// episode with no HQ step, or one whose invite has already gone.
+type inviteStepView struct {
+	// Day is the date the invite goes on at the hospital (YYYY-MM-DD), or null while its anchor
+	// date isn't known.
+	Day *string `json:"day"`
+	// When is the step's time point in words ("42 days before the operation"), and Waits what it is
+	// waiting for ("Waits for the operation date"), or "".
+	When  string `json:"when"`
+	Waits string `json:"waits"`
+}
+
+// inviteStep is the episode's HQ step for its page, or nil: no pathway HQ step the hospital may
+// use, or the invite has already reached the patient (or the HQ has been sent without one).
+func (s *server) inviteStep(ctx context.Context, org, hospital, episodeID uuid.UUID) (*inviteStepView, error) {
+	e, err := s.loadPathway(ctx, s.q, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	if e.row.InvitedAt.Valid || e.row.HqSubmittedAt.Valid {
+		return nil, nil
+	}
+	v, err := s.hospitalSettings(ctx, org, hospital)
+	if err != nil {
+		return nil, err
+	}
+	step, ok := pathway.HQStep(pathway.Remark(e.steps, v))
+	if !ok {
+		return nil, nil
+	}
+	out := &inviteStepView{When: pathway.TimeWords(step.Anchor, step.Days)}
+	if day, known := e.anchors.Day(step); known {
+		d := day.Format(time.DateOnly)
+		out.Day = &d
+	} else {
+		out.Waits = pathway.WaitsFor(step.Anchor)
+	}
+	return out, nil
 }
 
 // askedDays is the day each of the episode's scheduled questionnaires the patient has already been
@@ -504,28 +647,17 @@ func itThey(n int64) string {
 func formsNote(removed, made []pathway.Step, stopped bool, cause string) string {
 	gone := ""
 	if len(removed) > 0 && cause != causeCreate {
-		gone = pathway.FormsNote(int64(len(removed)), allAfterDischarge(removed), cause)
+		gone = pathway.FormsNote(int64(len(removed)), pathway.AfterDischarge(removed), cause)
 	}
 	if len(made) == 0 {
 		return gone
 	}
-	afterDischarge := allAfterDischarge(made)
+	afterDischarge := pathway.AfterDischarge(made)
 	what := "scheduled"
 	if stopped {
 		what = "made, but stopped, so nothing will be asked for"
 	}
 	return joinNotes(gone, pathway.FormsNote(int64(len(made)), afterDischarge, what)+": "+timePoints(made, afterDischarge))
-}
-
-// allAfterDischarge says whether every one of the steps is a PROMs follow-up after discharge, which
-// is the only case S58's own wording fits.
-func allAfterDischarge(steps []pathway.Step) bool {
-	for _, step := range steps {
-		if step.Anchor != pathway.Discharge || step.Days <= 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // timePoints lists the time points of the forms just scheduled, each once (S58 verification 6,
@@ -593,14 +725,30 @@ type pathwayStepView struct {
 	Content    *uuid.UUID `json:"content,omitempty"`
 	Team       string     `json:"team,omitempty"`
 	Title      string     `json:"title,omitempty"`
+	// S61: a message step's own words, so staff can read what the patient was sent.
+	SMS     string `json:"sms,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Email   string `json:"email,omitempty"`
+	// FlagIfMissed: this questionnaire raises an amber flag if its window closes unanswered.
+	FlagIfMissed bool `json:"flagIfMissed,omitempty"`
 	// Day is the date the step falls on at the hospital (YYYY-MM-DD), or null while it waits for an
 	// anchor date that isn't known yet (S60 answers 3).
 	Day *string `json:"day"`
 	// Information: the content item's title and whether it's retired, so the panel can name it
 	// without another request. Task: whether its task has been made (the job makes it on its day).
+	// A message step and the HQ step (S61): Done once it has been sent, NotSent when it was tried
+	// and nothing went (the General notes say why) — the patient has no mobile or email, or the
+	// message failed, and it is never retried.
 	Name    string `json:"name,omitempty"`
 	Retired bool   `json:"retired,omitempty"`
 	Done    bool   `json:"done,omitempty"`
+	NotSent bool   `json:"notSent,omitempty"`
+	// SentOn is the day the message really went, at the hospital (YYYY-MM-DD), for a message step
+	// or the HQ step that has been sent. It is not Day: the job may run late, staff may send the
+	// invite early with Send invite now, and Day itself moves when the operation date is edited —
+	// so "sent <Day>" claimed the patient was written to on a day that could be in the future and
+	// changed afterwards (S61 test report 1, F1).
+	SentOn *string `json:"sentOn,omitempty"`
 }
 
 // pathwayStepViews is the episode's steps for its Pathway panel, in time order within each anchor,
@@ -619,12 +767,17 @@ func (s *server) pathwayStepViews(ctx context.Context, org, episodeID uuid.UUID,
 	if err != nil {
 		return nil, err
 	}
+	messages, err := s.q.EpisodeStepMessages(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
 	out := []pathwayStepView{}
 	for _, anchor := range pathway.AnchorOrder {
 		for _, step := range inOrder(e.steps, anchor) {
 			v := pathwayStepView{ID: step.ID, Kind: step.Kind, Anchor: step.Anchor, Days: step.Days, Window: step.Window,
 				NotAllowed: step.NotAllowed, Instrument: step.Instrument, CheckIn: step.CheckIn, Content: step.Content,
-				Team: step.Team, Title: step.Title}
+				Team: step.Team, Title: step.Title, SMS: step.SMS, Subject: step.Subject, Email: step.Email,
+				FlagIfMissed: step.FlagIfMissed}
 			if day, known := e.anchors.Day(step.Step); known {
 				d := day.Format(time.DateOnly)
 				v.Day = &d
@@ -641,11 +794,45 @@ func (s *server) pathwayStepViews(ctx context.Context, org, episodeID uuid.UUID,
 				}
 			case pathway.Task:
 				v.Done = slices.ContainsFunc(made, func(id uuid.NullUUID) bool { return id.Valid && id.UUID == step.ID })
+			case pathway.Message:
+				m, was := messageOf(messages, step.ID)
+				v.Done, v.NotSent = was && m.Sent, was && !m.Sent
+				if v.Done {
+					v.SentOn = dayAt(m.TriedAt, e.zone)
+				}
+			case pathway.HQ:
+				// The invite has gone when it reached the patient, however it was sent: the step's
+				// own send, staff's Send invite now, or an invite before the step was added.
+				v.Done = e.row.InvitedAt.Valid
+				if v.Done {
+					v.SentOn = dayAt(e.row.InvitedAt.Time, e.zone)
+				}
+				if !v.Done {
+					_, v.NotSent = messageOf(messages, step.ID)
+				}
 			}
 			out = append(out, v)
 		}
 	}
 	return out, nil
+}
+
+// messageOf is the step's own message row: when it was tried and whether it went.
+func messageOf(rows []db.EpisodeStepMessagesRow, step uuid.UUID) (db.EpisodeStepMessagesRow, bool) {
+	for _, m := range rows {
+		if m.Step == step {
+			return m, true
+		}
+	}
+	return db.EpisodeStepMessagesRow{}, false
+}
+
+// dayAt is a moment as the hospital's own day (YYYY-MM-DD), which is how every date on the Pathway
+// card is sent: a browser in another time zone would otherwise read some of them as another day
+// (S58 verification 1, finding 5).
+func dayAt(at time.Time, zone *time.Location) *string {
+	d := at.In(zone).Format(time.DateOnly)
+	return &d
 }
 
 // inOrder is the episode's steps at one anchor, earliest offset first, keeping the pathway's own

@@ -8,6 +8,7 @@ import (
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
+	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 )
 
@@ -27,17 +28,33 @@ import (
 // cancelled or archived) and returns the General notes line to write, or "" if there was none.
 // The caller stops the job itself (FinishEpisodeJobs stops all of the episode's).
 func closeFollowups(ctx context.Context, q *db.Queries, episodeID uuid.UUID, reason string) (string, error) {
-	n, err := q.CloseOpenFollowups(ctx, db.CloseOpenFollowupsParams{EpisodeID: episodeID,
+	rows, err := q.CloseOpenFollowups(ctx, db.CloseOpenFollowupsParams{EpisodeID: episodeID,
 		Status: proms.FormClosed, Reason: &reason})
 	if err != nil {
 		return "", err
 	}
-	return proms.ClosedNote(n, reason), nil
+	ended := make(endedForms, 0, len(rows))
+	for _, r := range rows {
+		ended = append(ended, formPoint(r.PromsAt, r.PromsDays))
+	}
+	return pathway.ClosedNote(int64(len(ended)), pathway.AfterDischarge(ended), reason), nil
 }
 
-// followupNote is a General notes line about n follow-ups at once (internal/proms holds the
-// wording, which the auto-archive job writes too).
-func followupNote(n int64, what string) string { return proms.FormsNote(n, what) }
+// endedForms are the time points of the questionnaires a change has just ended or reopened: that
+// is all the General notes line needs, because the only thing it turns on is whether every one of
+// them is a PROMs follow-up after discharge (S61 test report 1, F4: a pathway asks some of them
+// before the operation, where "PROMs follow-up" is wrong).
+type endedForms []pathway.Step
+
+// note is the line about them: "PROMs follow-up open again", "2 questionnaires open again".
+func (f endedForms) note(what string) string {
+	return pathway.FormsNote(int64(len(f)), pathway.AfterDischarge(f), what)
+}
+
+// formPoint is one ended questionnaire's time point as the wording reads it.
+func formPoint(at string, days int32) pathway.Step {
+	return pathway.Step{Kind: pathway.Form, Anchor: at, Days: int(days)}
+}
 
 // followupStatusReason is why a status change ends the episode's follow-ups, or "" if it doesn't.
 func followupStatusReason(move episode.Move) string {
@@ -52,10 +69,13 @@ func followupStatusReason(move episode.Move) string {
 
 // --- The opt-out (PRM-04, S58 question 4) ---
 
+// S60 verification 1, finding 2: none of these names a point in the care, because the opt-out
+// covers every questionnaire the pathway asks for — some of them before the operation (the 15 Dec
+// decision; the panel's own words, the templates and the closed reasons were fixed in S60).
 const (
 	promsHospitalOff    = "PROMs aren't switched on at this hospital."
-	promsAlreadyStopped = "These follow-up questionnaires are already stopped."
-	promsNotStopped     = "These follow-up questionnaires aren't stopped."
+	promsAlreadyStopped = "These questionnaires are already stopped."
+	promsNotStopped     = "These questionnaires aren't stopped."
 )
 
 // optOutProms stops an episode's follow-ups, in one transaction: the episode's opt-out (who, when
@@ -83,10 +103,14 @@ func (s *server) optOutProms(w http.ResponseWriter, r *http.Request, episodeID, 
 			writeError(w, http.StatusConflict, promsAlreadyStopped)
 			return false
 		}
-		closed, err := q.CloseOpenFollowups(ctx, db.CloseOpenFollowupsParams{EpisodeID: episodeID, Status: status, Reason: &why})
+		rows, err := q.CloseOpenFollowups(ctx, db.CloseOpenFollowupsParams{EpisodeID: episodeID, Status: status, Reason: &why})
 		if err != nil {
 			serverError(w, "stop follow-ups", err)
 			return false
+		}
+		closed := make(endedForms, 0, len(rows))
+		for _, r := range rows {
+			closed = append(closed, formPoint(r.PromsAt, r.PromsDays))
 		}
 		// The job keeps going for the information and the task steps, which the opt-out doesn't
 		// touch (S60 answers 5); it ends only if nothing at all is left to do.
@@ -94,9 +118,9 @@ func (s *server) optOutProms(w http.ResponseWriter, r *http.Request, episodeID, 
 			serverError(w, "stop follow-ups", err)
 			return false
 		}
-		note = withReason("Follow-up questionnaires stopped", reason)
-		if closed > 0 {
-			note += ". " + followupNote(closed, "still waiting: now Opted out")
+		note = withReason("Questionnaires stopped", reason)
+		if len(closed) > 0 {
+			note += ". " + closed.note("still waiting: now Opted out")
 		}
 		return true
 	})
@@ -128,18 +152,22 @@ func (s *server) resumeProms(w http.ResponseWriter, r *http.Request, episodeID, 
 			return false
 		}
 		now := s.clock.Now()
-		back, err := q.ReopenFollowups(ctx, db.ReopenFollowupsParams{EpisodeID: episodeID, Now: now})
+		rows, err := q.ReopenFollowups(ctx, db.ReopenFollowupsParams{EpisodeID: episodeID, Now: now})
 		if err != nil {
 			serverError(w, "start follow-ups", err)
 			return false
+		}
+		back := make(endedForms, 0, len(rows))
+		for _, r := range rows {
+			back = append(back, formPoint(r.PromsAt, r.PromsDays))
 		}
 		if err := s.pointPathwayJob(ctx, q, episodeID, false, now); err != nil {
 			serverError(w, "start follow-ups", err)
 			return false
 		}
-		note = withReason("Follow-up questionnaires started again", reason)
-		if back > 0 {
-			note += ". " + followupNote(back, "open again")
+		note = withReason("Questionnaires started again", reason)
+		if len(back) > 0 {
+			note += ". " + back.note("open again")
 		}
 		return true
 	})
@@ -175,7 +203,7 @@ func (s *server) patientOptOutProms(w http.ResponseWriter, r *http.Request) {
 // staffOptOutProms is POST …/episodes/{eid}/proms/opt-out {reason}: staff stop an episode's
 // follow-ups on the patient's behalf. The reason is required.
 func (s *server) staffOptOutProms(w http.ResponseWriter, r *http.Request) {
-	e, in, ok := s.readPromsOptOut(w, r, "Say why the follow-up questionnaires are being stopped.")
+	e, in, ok := s.readPromsOptOut(w, r, "Say why the questionnaires are being stopped.")
 	if !ok {
 		return
 	}
@@ -187,7 +215,7 @@ func (s *server) staffOptOutProms(w http.ResponseWriter, r *http.Request) {
 // staffResumeProms is POST …/episodes/{eid}/proms/resume {reason}: staff start them again at the
 // patient's request.
 func (s *server) staffResumeProms(w http.ResponseWriter, r *http.Request) {
-	e, in, ok := s.readPromsOptOut(w, r, "Say why the follow-up questionnaires are being started again.")
+	e, in, ok := s.readPromsOptOut(w, r, "Say why the questionnaires are being started again.")
 	if !ok {
 		return
 	}

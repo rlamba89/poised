@@ -109,3 +109,72 @@ func TestPromsTimeWords(t *testing.T) {
 		}
 	}
 }
+
+// The General notes line about the questionnaires a change has just ended or reopened: stopping
+// them, starting them again, and the episode being cancelled or archived (S58 question 4 and
+// question 6).
+//
+// S61 test report 1, F4: these four lines still said "PROMs follow-up" about a questionnaire the
+// pathway asks *before* the operation, which is exactly the wording S60 took out of everything
+// else. Where every one of them really is after discharge, S58's own words stand.
+func TestEndedFormsNote(t *testing.T) {
+	after := func(days ...int32) endedForms {
+		out := endedForms{}
+		for _, d := range days {
+			out = append(out, formPoint(pathway.Discharge, d))
+		}
+		return out
+	}
+	before := func(days ...int32) endedForms {
+		out := endedForms{}
+		for _, d := range days {
+			out = append(out, formPoint(pathway.Operation, d))
+		}
+		return out
+	}
+	cases := []struct {
+		name  string
+		forms endedForms
+		what  string
+		want  string
+	}{
+		{"one after discharge, stopped", after(180), "still waiting: now Opted out", "PROMs follow-up still waiting: now Opted out"},
+		{"two after discharge, stopped", after(90, 180), "still waiting: now Opted out", "2 PROMs follow-ups still waiting: now Opted out"},
+		{"one after discharge, started again", after(180), "open again", "PROMs follow-up open again"},
+		{"one before the operation, stopped", before(-14), "still waiting: now Opted out", "Questionnaire still waiting: now Opted out"},
+		{"one before the operation, started again", before(-14), "open again", "Questionnaire open again"},
+		{"two before the operation", before(-14, -7), "open again", "2 questionnaires open again"},
+		{"both kinds", append(before(-14), after(180)...), "open again", "2 questionnaires open again"},
+		{"on the day of the operation", before(0), "open again", "Questionnaire open again"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.forms.note(c.what); got != c.want {
+				t.Errorf("note = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// The line for the questionnaires an episode's end closes, which the auto-archive job writes too.
+func TestClosedNote(t *testing.T) {
+	cases := []struct {
+		name           string
+		n              int64
+		afterDischarge bool
+		want           string
+	}{
+		{"none", 0, true, ""},
+		{"one after discharge", 1, true, "PROMs follow-up closed: the episode was cancelled"},
+		{"two after discharge", 2, true, "2 PROMs follow-ups closed: the episode was cancelled"},
+		{"one before the operation", 1, false, "Questionnaire closed: the episode was cancelled"},
+		{"two before the operation", 2, false, "2 questionnaires closed: the episode was cancelled"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := pathway.ClosedNote(c.n, c.afterDischarge, "the episode was cancelled"); got != c.want {
+				t.Errorf("ClosedNote = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/invite"
 )
@@ -35,6 +36,56 @@ func (s *server) inviteAfterCreate(r *http.Request, episodeID uuid.UUID) {
 	s.event(r, episodeID, note, by)
 }
 
+// sendInviteNow is POST …/episodes/{eid}/send-invite (S61 answers 1): the pathway's HQ step is
+// still to come, and staff send the invitation now instead of waiting. It is the same first invite
+// the episode would have sent itself (invite.First), so S16's reminders and "not responding" count
+// from it; once one has gone, Resend invite is the route to use.
+func (s *server) sendInviteNow(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.loadEpisode(w, r)
+	if !ok {
+		return
+	}
+	if msg := inviteRefused(e); msg != "" {
+		writeError(w, http.StatusConflict, msg)
+		return
+	}
+	if e.InvitedAt.Valid {
+		writeError(w, http.StatusConflict, "The invite has already been sent. Use Resend invite to send a new link.")
+		return
+	}
+	by := currentUser(r).ID
+	res, err := s.inviter.Send(context.WithoutCancel(r.Context()), e.ID, by, invite.First)
+	if err != nil {
+		serverError(w, "send invite", err)
+		return
+	}
+	note := res.Note("Invite sent", "No invite sent")
+	if !res.Tried {
+		writeError(w, http.StatusConflict, note+" Fill in the HQ on their behalf, or ask them to contact the hospital.")
+		return
+	}
+	s.event(r, e.ID, note, by)
+	if !res.Sent {
+		writeError(w, http.StatusBadGateway, note)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": note})
+}
+
+// inviteRefused is why no invite can be sent for this episode, or "": the same three reasons for a
+// first send (S61) as for a resend.
+func inviteRefused(e db.GetEpisodeRow) string {
+	switch {
+	case e.Status == episode.Cancelled: // S20 answers 5: the patient's links ended with it
+		return "This episode is cancelled, so no invite can be sent."
+	case e.Status == episode.Archived: // S22 answers 2: read-only
+		return "This episode is archived, so no invite can be sent. A super clinician can un-archive it."
+	case e.PatientSubmittedAt.Valid:
+		return "The patient's answers have already been sent, so there's nothing to invite them to."
+	}
+	return ""
+}
+
 // resendInvite is POST …/episodes/{eid}/resend-invite: a new link, by SMS and email, replacing the
 // old one (which also undoes a lock: PAT-05's "ask for a new one").
 func (s *server) resendInvite(w http.ResponseWriter, r *http.Request) {
@@ -42,16 +93,8 @@ func (s *server) resendInvite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if e.Status == episode.Cancelled { // S20 answers 5: the patient's links ended with it
-		writeError(w, http.StatusConflict, "This episode is cancelled, so no invite can be sent.")
-		return
-	}
-	if e.Status == episode.Archived { // S22 answers 2: read-only
-		writeError(w, http.StatusConflict, "This episode is archived, so no invite can be sent. A super clinician can un-archive it.")
-		return
-	}
-	if e.PatientSubmittedAt.Valid {
-		writeError(w, http.StatusConflict, "The patient's answers have already been sent, so there's nothing to invite them to.")
+	if msg := inviteRefused(e); msg != "" {
+		writeError(w, http.StatusConflict, msg)
 		return
 	}
 	by := currentUser(r).ID

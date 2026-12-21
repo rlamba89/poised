@@ -55,7 +55,10 @@ func newFollowupWorld(t *testing.T) *followupWorld {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	w := &followupWorld{promsWorld: newPromsWorld(t), mobile: "+447700900555", email: "pat.followup@example.test",
 		dateOfBirth: "1958-07-19", dischargeDay: today.AddDate(0, 0, -2), oldDay: today.AddDate(0, 0, -60)}
-	w.optIn(t, nil, map[string]any{"feature.proms": true, "instrument.eq5d5l": true, "instrument.oxfordHip": true, "instrument.oxfordKnee": true})
+	// S61 answers 5: care pathways are on, so everything a pathway does runs here — the
+	// questionnaires follow PROMs and each instrument's own opt-in, as before.
+	w.optIn(t, nil, map[string]any{"feature.proms": true, "feature.pathways": true,
+		"instrument.eq5d5l": true, "instrument.oxfordHip": true, "instrument.oxfordKnee": true})
 	w.optIn(t, &w.a2, map[string]any{"instrument.oxfordHip": false})
 	w.hq = w.fx.PublishedHQ(t, w.a, w.alex, "workflow.json")
 	w.cara = w.anon.LoginAs(t, w.fx.User(t, w.a, "clinician"))
@@ -779,7 +782,7 @@ func TestFollowupOptOut(t *testing.T) {
 		if len(w.anon.Messages.To(w.mobile)) != sent {
 			t.Errorf("messages %+v, want none after the opt-out", w.anon.Messages.Sent())
 		}
-		if n := w.notes(t, e.ID); !hasNote(n, "Follow-up questionnaires stopped: the patient asked us to stop") {
+		if n := w.notes(t, e.ID); !hasNote(n, "Questionnaires stopped: the patient asked us to stop") {
 			t.Errorf("notes = %q", n)
 		}
 		// Stopping twice is a conflict, and the reason is required.

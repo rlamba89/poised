@@ -488,7 +488,11 @@ func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "settings", err)
 		return
 	}
-	if !proms.Allowed(v, proms.CheckIn) {
+	// S61 answers 5: the card is the episode's pathway, not only its PROMs, so it shows wherever
+	// care pathways are on — with PROMs off its questionnaire steps say "not used here". With both
+	// off there is nothing to show.
+	pathwayOn := pathway.On(v)
+	if !proms.Allowed(v, proms.CheckIn) && !pathwayOn {
 		writeError(w, http.StatusForbidden, promsHospitalOff)
 		return
 	}
@@ -496,6 +500,19 @@ func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		serverError(w, "pathway", err)
 		return
+	}
+	// The opt-ins and the switch are read now, not as they were when the episode was made. With
+	// care pathways off, the steps that aren't questionnaires are left out altogether: nothing will
+	// ever happen for them here (S61 answers 5).
+	ep.steps = pathway.Remark(ep.steps, v)
+	if !pathwayOn {
+		kept := []pathway.EpisodeStep{}
+		for _, step := range ep.steps {
+			if step.Kind == pathway.Form {
+				kept = append(kept, step)
+			}
+		}
+		ep.steps = kept
 	}
 	plan := ep.row
 	rows, err := s.q.ListEpisodePromsForms(ctx, e.ID)
@@ -525,6 +542,9 @@ func (s *server) getEpisodeProms(w http.ResponseWriter, r *http.Request) {
 		forms = append(forms, view)
 	}
 	out := map[string]any{"hospital": plan.HospitalName, "withHq": plan.PromsWithHq, "steps": steps, "forms": forms,
+		// S61 answers 5: which of the two switches is on, so the card says the right thing about a
+		// questionnaire step it can't use, and offers Send invite now only where it means anything.
+		"pathwayOn": pathwayOn, "promsOn": proms.Allowed(v, proms.CheckIn),
 		// S59 (PRM-05): the thresholds in force (the trust's, over Preopsis's) and who a review task
 		// goes to, so the panel can mark a follow-up much worse than baseline and say who was asked.
 		"thresholds": proms.Thresholds(v), "reviewTeam": proms.ReviewTeam(v)}

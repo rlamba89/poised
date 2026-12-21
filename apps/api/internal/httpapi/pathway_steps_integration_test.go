@@ -412,6 +412,18 @@ func TestTaskStepMakesOneTask(t *testing.T) {
 	if note := strings.Join(w.notes(t, e.ID), " | "); !strings.Contains(note, "Task added from the pathway (2 days after discharge): Ring the patient") {
 		t.Errorf("notes = %s", note)
 	}
+	// The Tasks panel names the pathway, not a person and not a rule (S61 test report 1, F3: it
+	// read "Added by rule:" with nothing after it).
+	var tasks []struct {
+		CreatedByName, CreatedByRule *string
+		FromProms, FromStep          bool
+	}
+	r := w.cara.Do("GET", at(w.a, "/episodes/"+e.ID.String()+"/tasks"), nil)
+	r.Want(t, http.StatusOK)
+	r.Decode(t, &tasks)
+	if len(tasks) != 1 || tasks[0].CreatedByName != nil || tasks[0].CreatedByRule != nil || tasks[0].FromProms || !tasks[0].FromStep {
+		t.Errorf("the task = %+v, want one from the pathway's own step", tasks)
+	}
 	// Another run makes nothing more.
 	runJobs(t, w.anon, w.at24(2).Add(time.Hour))
 	if got := w.stepTasks(t, e.ID); len(got) != 1 {

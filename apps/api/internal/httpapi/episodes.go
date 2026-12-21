@@ -16,6 +16,7 @@ import (
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
+	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/patient"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/role"
@@ -215,6 +216,14 @@ func (s *server) createEpisode(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "schedule the pathway", err)
 		return
 	}
+	// S61 answers 1: with a "Send the HQ" step whose day is still to come — or whose anchor date
+	// isn't known yet — the invite waits, and the pathway job sends it. With no such step the
+	// invite goes at once, as it always has.
+	inviteWaits, inviteNote, err := s.hqInviteWaits(ctx, q, orgID(r), hospitalID(r), id)
+	if err != nil {
+		serverError(w, "the pathway's HQ step", err)
+		return
+	}
 	// Its first status, in the history (EPI-03); General notes say "Episode created" below.
 	if err := recordStatus(ctx, q, id, episode.Create, "", episode.HQNotComplete, "", currentUser(r).ID, ""); err != nil {
 		serverError(w, "status history", err)
@@ -231,7 +240,13 @@ func (s *server) createEpisode(w http.ResponseWriter, r *http.Request) {
 			log.Printf("httpapi: pathway note for episode %s: %v", id, err)
 		}
 	}
-	s.inviteAfterCreate(r, id) // by SMS and email (PAT-03); a failure is noted, never refused
+	if inviteWaits {
+		if err := s.q.AddAutomaticEpisodeEventNow(ctx, db.AddAutomaticEpisodeEventNowParams{EpisodeID: id, Text: inviteNote}); err != nil {
+			log.Printf("httpapi: invite note for episode %s: %v", id, err)
+		}
+	} else {
+		s.inviteAfterCreate(r, id) // by SMS and email (PAT-03); a failure is noted, never refused
+	}
 	writeJSON(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
 }
 
@@ -320,6 +335,13 @@ func (s *server) getEpisode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	promsOn := proms.Allowed(v, proms.CheckIn) // S57: the PROMs panel
+	pathwayOn := pathway.On(v)                 // S61 answers 5: the Pathway card without PROMs
+	// S61 answers 1: when the pathway sends the invite, while it hasn't gone yet.
+	step, err := s.inviteStep(r.Context(), orgID(r), hospitalID(r), e.ID)
+	if err != nil {
+		serverError(w, "the pathway's HQ step", err)
+		return
+	}
 	// S58: the "PROMs follow-up" mark is a PROMs thing, so it goes with PROMs, as the worklist and
 	// the panel do (test report 1, "found while exploring" 2).
 	e.PromsFollowUp = e.PromsFollowUp && promsOn
@@ -329,7 +351,8 @@ func (s *server) getEpisode(w http.ResponseWriter, r *http.Request) {
 	e.TriageMessagePending = e.TriageMessagePending && episode.StatusMessage(episode.AutoTriage, e.Status) != ""
 	writeJSON(w, http.StatusOK, map[string]any{"episode": e, "events": events, "invite": invite, "undelivered": undelivered,
 		"moves": status.Moves, "undo": status.Undo, "unarchive": status.Unarchive, "statusHistory": status.History, "flags": flags,
-		"anaesthetistAsaGrades": grades, "observationsOn": obsOn, "assessmentsOn": asmOn, "filesOn": fileOn, "promsOn": promsOn})
+		"anaesthetistAsaGrades": grades, "observationsOn": obsOn, "assessmentsOn": asmOn, "filesOn": fileOn, "promsOn": promsOn,
+		"pathwayOn": pathwayOn, "inviteStep": step})
 }
 
 // episodeChange is what updateEpisode changes. A field sent as null decodes to a nil pointer;
@@ -419,6 +442,9 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Choose an ASA grade from 1 to 6.")
 		return
 	}
+	// S61 answers 1: a waiting invite follows the new procedure's pathway. With no HQ step on it,
+	// nothing would ever send the invitation, so it goes as soon as the change is saved.
+	sendInvite, hadHQStep := false, false
 	saved := s.inTx(w, r, func(q *db.Queries) bool {
 		n, err := q.UpdateEpisode(r.Context(), db.UpdateEpisodeParams{
 			ID: e.ID, Revision: *in.Revision, ProcedureID: next.procedure, PlannedDate: next.planned,
@@ -433,6 +459,16 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 			writeStale(w)
 			return false
 		}
+		if next.procedure != was.procedure && !e.InvitedAt.Valid && inviteRefused(e) == "" {
+			// S61 answers 1: this episode's invite may be waiting for its pathway's HQ step. Whether
+			// it was is read before the swap, because only an invite the pathway was going to send
+			// needs sending now: one that simply failed is Resend invite's business.
+			var err error
+			if hadHQStep, err = s.hasHQStep(r.Context(), q, orgID(r), hospitalID(r), e.ID); err != nil {
+				serverError(w, "the pathway's HQ step", err)
+				return false
+			}
+		}
 		if next.procedure != was.procedure { // S36: the items copied from the old procedure give way to the new one's
 			if err := swapPathway(r.Context(), q, orgID(r), hospitalID(r), e.ID, next.procedure); err != nil { // S57, S60: and its pathway
 				serverError(w, "swap the pathway", err)
@@ -444,12 +480,26 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 		}
 		// S60: a change of procedure brings a new pathway, and a changed POA or operation date moves
 		// every step counted from it that isn't done. Both re-schedule in the PATCH's own transaction.
-		return s.rescheduleAfterChange(w, r, q, e.ID, next.procedure != was.procedure)
+		if !s.rescheduleAfterChange(w, r, q, e.ID, next.procedure != was.procedure) {
+			return false
+		}
+		if hadHQStep {
+			waits, _, err := s.hqInviteWaits(r.Context(), q, orgID(r), hospitalID(r), e.ID)
+			if err != nil {
+				serverError(w, "the pathway's HQ step", err)
+				return false
+			}
+			sendInvite = !waits
+		}
+		return true
 	})
 	if !saved {
 		return
 	}
 	uid := currentUser(r).ID
+	if sendInvite {
+		s.inviteAfterCreate(r, e.ID)
+	}
 	for _, msg := range append(was.changes(next, procedureName), nurseMsg) {
 		if msg != "" {
 			s.event(r, e.ID, msg, uid)

@@ -329,6 +329,8 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/complete-review", hosp(s.audited("review.complete", s.completeReview)))
 	// The patient's invite (S14): a new link by SMS and email, replacing the old one.
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/resend-invite", hosp(s.audited("invite.resend", s.resendInvite)))
+	// S61 answers 1: the pathway's HQ step is still to come, and staff send the invitation now.
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/send-invite", hosp(s.audited("invite.send", s.sendInviteNow)))
 	// Completing the HQ on the patient's behalf (PAT-09): their form, answers marked "entered by".
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form", hosp(s.audited("behalf.view", s.staffPatientForm)))
 	mux.HandleFunc("PUT /api/o/{oid}/h/{hid}/episodes/{eid}/patient-form/answers/{cid}", hosp(s.audited("behalf.save", s.staffSavePatientForm)))

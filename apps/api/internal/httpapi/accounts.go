@@ -804,17 +804,17 @@ func (s *server) closeAccount(w http.ResponseWriter, r *http.Request) {
 			}
 			// One line per episode, however many of its follow-ups closed: the same line twice
 			// doesn't say which (test report 1, "found while exploring" 4).
-			perEpisode := map[uuid.UUID]int64{}
+			perEpisode := map[uuid.UUID]endedForms{}
 			order := []uuid.UUID{}
-			for _, eid := range closed {
-				if perEpisode[eid] == 0 {
-					order = append(order, eid)
+			for _, row := range closed {
+				if len(perEpisode[row.EpisodeID]) == 0 {
+					order = append(order, row.EpisodeID)
 				}
-				perEpisode[eid]++
+				perEpisode[row.EpisodeID] = append(perEpisode[row.EpisodeID], formPoint(row.PromsAt, row.PromsDays))
 			}
 			for _, eid := range order {
 				if err := q.AddAutomaticEpisodeEventNow(ctx, db.AddAutomaticEpisodeEventNowParams{EpisodeID: eid,
-					Text: followupNote(perEpisode[eid], "closed: "+reason)}); err != nil {
+					Text: perEpisode[eid].note("closed: " + reason)}); err != nil {
 					return err
 				}
 			}

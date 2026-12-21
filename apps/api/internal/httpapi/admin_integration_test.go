@@ -173,7 +173,7 @@ func TestAdminCreateTrust(t *testing.T) {
 			t.Errorf("trust %+v", got)
 		}
 		if !got.OptIns["feature.proms"] || !got.EffectiveOptIns["instrument.eq5d5l"] || got.EffectiveOptIns["instrument.oxfordHip"] ||
-			!got.EffectiveOptIns["feature.assessments"] || len(got.OptInDefs) != 7 {
+			!got.EffectiveOptIns["feature.assessments"] || len(got.OptInDefs) != 8 {
 			t.Errorf("opt-ins %+v %+v (%d defs)", got.OptIns, got.EffectiveOptIns, len(got.OptInDefs))
 		}
 		if len(got.Hospitals) != 0 || len(got.Admins) != 1 || got.Admins[0].Email != "ann.admin@elsewhere.example" ||
@@ -728,7 +728,7 @@ func TestAdminOptInDefs(t *testing.T) {
 			Default    bool
 		}
 		r.Decode(t, &defs)
-		if len(defs) != 7 || defs[0].Key != "feature.assessments" || !defs[0].Default || defs[0].Label == "" {
+		if len(defs) != 8 || defs[0].Key != "feature.assessments" || !defs[0].Default || defs[0].Label == "" {
 			t.Errorf("defs %s", r.Body)
 		}
 		for _, d := range defs {

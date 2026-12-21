@@ -83,6 +83,7 @@ var auditActions = map[string]string{
 	"answers.save":        "Saved the clinician's answers",
 	"review.complete":     "Completed the HQ review",
 	"invite.resend":       "Resent the patient's invite",
+	"invite.send":         "Sent the patient's invite early", // S61: the care pathway was still to send it
 	"behalf.view":         "Opened the patient's HQ to fill in for them",
 	"behalf.save":         "Saved answers for the patient",
 	"behalf.submit":       "Sent the HQ for the patient",

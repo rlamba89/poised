@@ -31,6 +31,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/invite"
+	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
@@ -57,7 +58,12 @@ type Summary struct {
 	PromsMissed    int `json:"promsMissed"`
 	PromsClosed    int `json:"promsClosed"`
 	StepTasks      int `json:"stepTasks"` // S60: tasks made from a pathway's task steps
-	Failed         int `json:"failed"`    // jobs that failed; each is tried again later
+	// S61: the pathway's own messages to the patient, the HQ invites it sent on their day, and the
+	// amber flags a questionnaire before the operation raised by not being answered.
+	StepMessages int `json:"stepMessages"`
+	StepInvites  int `json:"stepInvites"`
+	StepFlags    int `json:"stepFlags"`
+	Failed       int `json:"failed"` // jobs that failed; each is tried again later
 }
 
 // maxPerRun bounds one RunDue, so a backlog can't run past a Lambda's time limit; the rest wait
@@ -323,12 +329,16 @@ func (r Runner) archive(ctx context.Context, e db.ListArchiveCandidatesRow, rule
 		return false, err
 	}
 	reason := proms.ReasonArchived
-	closed, err := q.CloseOpenFollowups(ctx, db.CloseOpenFollowupsParams{EpisodeID: e.ID,
+	rows, err := q.CloseOpenFollowups(ctx, db.CloseOpenFollowupsParams{EpisodeID: e.ID,
 		Status: proms.FormClosed, Reason: &reason})
 	if err != nil {
 		return false, err
 	}
-	if note := proms.ClosedNote(closed, reason); note != "" {
+	closed := make([]pathway.Step, 0, len(rows))
+	for _, r := range rows {
+		closed = append(closed, pathway.Step{Kind: pathway.Form, Anchor: r.PromsAt, Days: int(r.PromsDays)})
+	}
+	if note := pathway.ClosedNote(int64(len(closed)), pathway.AfterDischarge(closed), reason); note != "" {
 		if err := q.AddAutomaticEpisodeEvent(ctx, db.AddAutomaticEpisodeEventParams{EpisodeID: e.ID, Text: note, At: now}); err != nil {
 			return false, err
 		}
