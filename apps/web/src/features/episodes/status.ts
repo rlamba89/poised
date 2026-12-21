@@ -175,3 +175,39 @@ export const suggestionLines = (
 /** The standing flags' names (S43), each once in the order added: two rules may add the same flag (verification 1, finding 4). */
 export const standingFlagNames = (flags: { name: string; clearedAt: string | null }[] | undefined): string[] =>
   [...new Set((flags ?? []).filter((f) => !f.clearedAt).map((f) => f.name))];
+
+/**
+ * Whether a flag is a care pathway's, not a rule's (S61 answers 4): a questionnaire before the
+ * operation that nobody answered. Those are shown amber — it isn't the clinical risk a rule's flag
+ * is, and a clinician clears it the same way.
+ */
+export const isAmberFlag = (flag: { pathwayStep?: string | null }): boolean => flag.pathwayStep != null;
+
+/**
+ * Who added a flag, for the Flags card: the rule that fired it, or the care pathway for a step's
+ * (S61 test report 1, F3 — a step's flag has no rule, so the line read `Added by the rule “”`; the
+ * wording follows S59's "Added automatically from the PROMs results").
+ */
+export const flagAddedBy = (flag: { rule: string | null; pathwayStep?: string | null }): string =>
+  isAmberFlag(flag) ? "Added automatically from the care pathway" : `Added by the rule “${flag.rule ?? ""}”`;
+
+/**
+ * Whether the episode's Pathway card is drawn, which is also when a change of dates must reload it
+ * (S61 answers 5: either switch). The card used to be re-fetched only where PROMs were on, so with
+ * care pathways on and PROMs off it kept the old dates until the page was reloaded (test report 1,
+ * F2).
+ */
+export const pathwayCardOn = (d: { promsOn?: boolean; pathwayOn?: boolean } | null): boolean =>
+  Boolean(d && (d.promsOn || d.pathwayOn));
+
+/**
+ * What the episode page says while the care pathway is still to send the HQ's invite (S61 answers
+ * 1): the day it goes at the hospital, or what it is waiting for. day formats the server's
+ * YYYY-MM-DD, which is the hospital's own day.
+ */
+export function inviteWhenText(step: { day: string | null; when: string; waits: string } | null, day: (ymd: string) => string): string {
+  if (!step) return "";
+  const when = step.when ? ` (${step.when})` : "";
+  if (!step.day) return `The care pathway sends the invite${when}. ${step.waits || "Waits"}.`;
+  return `The care pathway sends the invite on ${day(step.day)}${when}.`;
+}

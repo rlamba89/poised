@@ -80,11 +80,16 @@ export type Episode = EpisodeRow & {
 /** A status a rule suggests (S43; Go: triage.Suggestion). */
 export type RuleSuggestion = { rule: string; status: EpisodeStatus };
 
-/** A rule's flag on the episode (S43; Go: ListEpisodeFlags): standing until a clinician clears it with a reason. */
+/**
+ * A flag on the episode (S43; Go: ListEpisodeFlags): standing until a clinician clears it with a
+ * reason. It comes from one of the HQ's rules, or, with pathwayStep, from a care pathway's
+ * questionnaire before the operation that wasn't answered (S61 answers 4), which is shown amber.
+ */
 export type EpisodeFlag = {
   id: string;
   name: string;
-  rule: string;
+  rule: string | null;
+  pathwayStep: string | null;
   createdAt: string;
   clearedAt: string | null;
   clearedByName: string | null;

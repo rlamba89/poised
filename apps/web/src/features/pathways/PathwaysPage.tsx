@@ -13,23 +13,34 @@
 //
 // The form is inline, not a modal: testers' browser tabs can hide Mantine's modals (decisions.md §4).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Badge, Button, Card, Group, NumberInput, Radio, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Checkbox, Group, NumberInput, Radio, Select, Stack, Table, Text, TextInput, Textarea, Title } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import {
   ANCHORS,
   DEFAULT_WINDOW,
   MAX_DAYS,
+  MAX_EMAIL,
+  MAX_SMS,
+  MAX_SUBJECT,
   MAX_WINDOW,
+  MESSAGE_PRIVACY,
+  PLACEHOLDER_HELP,
   TEAMS,
   anchorWords,
+  beforeOperation,
+  fillMessage,
+  hqAnchors,
   inOrder,
   kindWords,
   newFormStep,
+  newHqStep,
   newInfoStep,
+  newMessageStep,
   newTaskStep,
   teamWords,
   timeWords,
   withAnchor,
+  withDays,
   type Anchor,
   type Step,
   type StepKind,
@@ -239,6 +250,7 @@ function Steps({ form, library, proms, promsOff, onChange }: {
   const used = steps.filter((s) => s.kind === "information").map((s) => s.content ?? "");
   const addableItems = addable(library, used);
   const hasBaseline = steps.some((s) => s.kind === "form" && s.anchor === "baseline");
+  const hasHQ = steps.some((s) => s.kind === "hq"); // a pathway sends the HQ once only (S61 answers 1)
   return (
     <Stack gap="xs" mt="md" data-testid="pathway-step-list">
       <div>
@@ -276,17 +288,31 @@ function Steps({ form, library, proms, promsOff, onChange }: {
         <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} onClick={() => add(newTaskStep())}>
           Add a task
         </Button>
+        <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} onClick={() => add(newMessageStep())}>
+          Add a message
+        </Button>
+        <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} disabled={hasHQ}
+          title={hasHQ ? "A pathway sends the HQ once only" : undefined} onClick={() => add(newHqStep())}>
+          Add the HQ
+        </Button>
       </Group>
     </Stack>
   );
 }
 
-/** The anchors a step can count from: a questionnaire may be asked with the HQ, nothing else may. */
+/**
+ * The anchors a step can count from: a questionnaire may be asked with the HQ, nothing else may, and
+ * the HQ step itself is only ever before the operation (S61 answers 1).
+ */
 const anchorChoices = (kind: StepKind) =>
-  ANCHORS.filter((a) => a !== "baseline" || kind === "form").map((a) => ({
+  (kind === "hq" ? hqAnchors() : ANCHORS.filter((a) => a !== "baseline" || kind === "form")).map((a) => ({
     value: a,
     label: a === "baseline" ? "With the HQ (before the operation)" : anchorWords(a),
   }));
+
+/** The colour of a step's kind badge. */
+const kindColour = (kind: StepKind) =>
+  ({ form: "blue", information: "teal", task: "grape", message: "orange", hq: "indigo" })[kind];
 
 function StepCard({ step, index, library, proms, promsOff, onChange, onRemove }: {
   step: Step;
@@ -308,7 +334,7 @@ function StepCard({ step, index, library, proms, promsOff, onChange, onRemove }:
   return (
     <Card withBorder p="xs" data-testid={`pathway-step-${index + 1}`} aria-label={`${kindWords(step.kind)}: ${name}, ${when}`}>
       <Group align="flex-end" gap="xs" wrap="wrap">
-        <Badge variant="light" mb={10} color={step.kind === "task" ? "grape" : step.kind === "information" ? "teal" : "blue"}>
+        <Badge variant="light" mb={10} color={kindColour(step.kind)}>
           {kindWords(step.kind)}
         </Badge>
         {step.kind === "form" && (
@@ -330,8 +356,9 @@ function StepCard({ step, index, library, proms, promsOff, onChange, onRemove }:
         <Select label="Counted from" w={180} allowDeselect={false} data={anchorChoices(step.kind)} value={step.anchor}
           onChange={(v) => v && onChange(withAnchor(step, v as Anchor))} />
         {step.anchor !== "baseline" && (
-          <StepNumber label="Days (− before)" min={-MAX_DAYS} max={MAX_DAYS} fallback={0} value={step.days}
-            onChange={(n) => onChange({ ...step, days: n })} />
+          // The HQ is sent before the operation, so its own step never counts forwards from it.
+          <StepNumber label="Days (− before)" min={-MAX_DAYS} max={step.kind === "hq" && step.anchor === "operation" ? 0 : MAX_DAYS}
+            fallback={0} value={step.days} onChange={(n) => onChange(withDays(step, n))} />
         )}
         {step.kind === "form" && step.anchor !== "baseline" && (
           <StepNumber label="Open for (days)" min={1} max={MAX_WINDOW} fallback={DEFAULT_WINDOW} value={step.window}
@@ -341,6 +368,20 @@ function StepCard({ step, index, library, proms, promsOff, onChange, onRemove }:
           Remove
         </Button>
       </Group>
+      {step.kind === "message" && <MessageWords step={step} onChange={onChange} />}
+      {/* S61 answers 4: only a questionnaire before the operation can be flagged when it isn't
+          answered — after discharge the PROMs follow-up worklist and Missed already cover it. */}
+      {step.kind === "form" && beforeOperation(step.anchor, step.days) && (
+        <Checkbox mt="xs" size="sm" label="Flag if not answered" checked={step.flagIfMissed ?? false}
+          description="When the window closes with no answer, the episode gets an amber flag for a clinician to clear."
+          onChange={(e) => onChange({ ...step, flagIfMissed: e.currentTarget.checked || undefined })} />
+      )}
+      {step.kind === "hq" && (
+        <Text size="xs" c="dimmed" mt={4}>
+          The patient is invited to fill in the HQ on this day, in the hospital&apos;s own invitation wording. Without this step the
+          invite goes as soon as the episode is made.
+        </Text>
+      )}
       <Text size="xs" c="dimmed" mt={4} data-testid="pathway-step-when">{when}</Text>
       {step.kind === "form" && !proms && <Text size="xs" c="dimmed">{promsOff || "Loading the trust's PROMs…"}</Text>}
       {notHere.length > 0 && (
@@ -349,6 +390,34 @@ function StepCard({ step, index, library, proms, promsOff, onChange, onRemove }:
         </Text>
       )}
     </Card>
+  );
+}
+
+/**
+ * A message step's own words (S61 answers 2): the text message, and the email's subject and body,
+ * with {{firstName}}, {{hospital}} and an optional {{link}} (the patient's sign-in page). Under them
+ * is a preview with made-up names, so the trust can see what the patient will read.
+ *
+ * The privacy line is a warning, not a check: nothing can tell an operation's name from a word.
+ */
+function MessageWords({ step, onChange }: { step: Step; onChange: (step: Step) => void }) {
+  const vars = { firstName: "Pat", hospital: "Hospital A1", link: "https://example.test/signin" };
+  return (
+    <Stack gap="xs" mt="xs" data-testid="pathway-message-words">
+      <Alert color="yellow" p="xs" data-testid="pathway-message-privacy">{MESSAGE_PRIVACY}</Alert>
+      <Textarea label="Text message" autosize minRows={2} maxLength={MAX_SMS} description={PLACEHOLDER_HELP}
+        value={step.sms ?? ""} onChange={(e) => onChange({ ...step, sms: e.currentTarget.value })} />
+      <TextInput label="Email subject" maxLength={MAX_SUBJECT} value={step.subject ?? ""}
+        onChange={(e) => onChange({ ...step, subject: e.currentTarget.value })} />
+      <Textarea label="Email" autosize minRows={3} maxLength={MAX_EMAIL} description={PLACEHOLDER_HELP}
+        value={step.email ?? ""} onChange={(e) => onChange({ ...step, email: e.currentTarget.value })} />
+      <div data-testid="pathway-message-preview">
+        <Text size="xs" fw={500}>What the patient reads</Text>
+        <Text size="xs" c="dimmed" style={{ whiteSpace: "pre-wrap" }}>{fillMessage(step.sms ?? "", vars)}</Text>
+        <Text size="xs" c="dimmed" mt={4} fw={500}>{fillMessage(step.subject ?? "", vars)}</Text>
+        <Text size="xs" c="dimmed" style={{ whiteSpace: "pre-wrap" }}>{fillMessage(step.email ?? "", vars)}</Text>
+      </div>
+    </Stack>
   );
 }
 

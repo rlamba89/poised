@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  asaRequirement, awaitingCheck, historyText, pickLabel, standingFlagNames, suggestionLines, historyWho, notResponding, pickOptions, statusRequest, triageStamp, type StatusEvent, type StatusOption,
+  asaRequirement, awaitingCheck, flagAddedBy, historyText, inviteWhenText, isAmberFlag, pathwayCardOn, pickLabel, standingFlagNames, suggestionLines, historyWho, notResponding, pickOptions, statusRequest, triageStamp, type StatusEvent, type StatusOption,
 } from "./status";
 import { STATUS_LABELS, type EpisodeStatus } from "./types";
 
@@ -177,5 +177,49 @@ describe("standingFlagNames", () => {
     expect(standingFlagNames([flag("Anaesthetic review"), flag("Airway", "2026-10-27T09:00:00Z"), flag("Anaesthetic review"), flag("Diabetes")]))
       .toEqual(["Anaesthetic review", "Diabetes"]);
     expect(standingFlagNames(undefined)).toEqual([]);
+  });
+});
+
+// S61 answers 1: the invite waits for the pathway's "Send the HQ" step, and the page says when it
+// goes — or what it is waiting for, where the anchor date isn't known yet.
+describe("inviteWhenText", () => {
+  const day = (ymd: string) => `[${ymd}]`;
+  it("says the day the care pathway sends the invite", () => {
+    expect(inviteWhenText({ day: "2027-03-03", when: "42 days before the operation", waits: "" }, day))
+      .toBe("The care pathway sends the invite on [2027-03-03] (42 days before the operation).");
+  });
+  it("says what it waits for with no date yet", () => {
+    expect(inviteWhenText({ day: null, when: "42 days before the operation", waits: "Waits for the operation date" }, day))
+      .toBe("The care pathway sends the invite (42 days before the operation). Waits for the operation date.");
+  });
+  it("is nothing for an episode with no HQ step", () => {
+    expect(inviteWhenText(null, day)).toBe("");
+  });
+});
+
+// S61 answers 4: a care pathway's "not answered" flag is amber; a rule's is red.
+describe("isAmberFlag", () => {
+  it("is the flag that came from a pathway step", () => {
+    expect(isAmberFlag({ pathwayStep: "s1" })).toBe(true);
+    expect(isAmberFlag({ pathwayStep: null })).toBe(false);
+    expect(isAmberFlag({})).toBe(false);
+  });
+
+  // Test report 1, F3: a step's flag has no rule, so the Flags card read `Added by the rule “”`.
+  it("says who added the flag", () => {
+    expect(flagAddedBy({ rule: "High risk" })).toBe("Added by the rule “High risk”");
+    expect(flagAddedBy({ rule: null, pathwayStep: "s1" })).toBe("Added automatically from the care pathway");
+  });
+});
+
+// Test report 1, F2: the Pathway card was re-fetched after a change of dates only where PROMs were
+// on, so with care pathways on and PROMs off it kept the old dates until the page was reloaded.
+describe("pathwayCardOn", () => {
+  it("is on while either switch is", () => {
+    expect(pathwayCardOn({ promsOn: true, pathwayOn: false })).toBe(true);
+    expect(pathwayCardOn({ promsOn: false, pathwayOn: true })).toBe(true);
+    expect(pathwayCardOn({ promsOn: false, pathwayOn: false })).toBe(false);
+    expect(pathwayCardOn({})).toBe(false);
+    expect(pathwayCardOn(null)).toBe(false);
   });
 });

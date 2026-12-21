@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   ANCHORS,
   DEFAULT_WINDOW,
+  STEP_KINDS,
+  beforeOperation,
+  fillMessage,
+  hqAnchors,
+  newHqStep,
+  newMessageStep,
   anchorWords,
   formTimeWords,
   inOrder,
@@ -15,6 +21,7 @@ import {
   timeWords,
   waitsFor,
   withAnchor,
+  withDays,
   type Step,
 } from "./pathway";
 
@@ -109,5 +116,73 @@ describe("inOrder", () => {
 describe("scheduled", () => {
   it("is every anchor but the baseline", () => {
     expect(ANCHORS.filter(scheduled)).toEqual(["listing", "poa", "operation", "discharge"]);
+  });
+});
+
+// --- S61: the message and HQ kinds, and "flag if not answered" ---
+
+describe("the new kinds (S61)", () => {
+  it("names each kind as a clinician reads it", () => {
+    expect(STEP_KINDS.map(kindWords)).toEqual(["Questionnaire", "Information", "Task", "Message", "The HQ"]);
+  });
+
+  it("reads a message step by its subject and the HQ step by what it does", () => {
+    const message = newMessageStep();
+    expect(stepWords(message, () => "")).toBe("A message from {{hospital}}, 14 days before the operation");
+    expect(stepWords(newHqStep(), () => "")).toBe("Send the HQ, 42 days before the operation");
+  });
+
+  it("gives a new message step words with the placeholders in them", () => {
+    const step = newMessageStep();
+    for (const text of [step.sms, step.subject, step.email]) {
+      expect(text).toContain("{{hospital}}");
+    }
+    expect(step.sms).toContain("{{link}}");
+  });
+
+  it("fills a preview's placeholders from made-up names", () => {
+    const filled = fillMessage("Hello {{firstName}}, {{hospital}}: {{link}}",
+      { firstName: "Pat", hospital: "Hospital A1", link: "https://example.test/signin" });
+    expect(filled).toBe("Hello Pat, Hospital A1: https://example.test/signin");
+    // A placeholder nothing is given for comes out empty, not as itself.
+    expect(fillMessage("Hi {{firstName}}", {})).toBe("Hi ");
+  });
+
+  it("offers the HQ step only the anchors before the operation", () => {
+    expect(hqAnchors()).toEqual(["listing", "poa", "operation"]);
+  });
+});
+
+describe("beforeOperation", () => {
+  it("is listing, the POA date and the operation with a negative offset", () => {
+    expect(beforeOperation("listing", 30)).toBe(true);
+    expect(beforeOperation("poa", -7)).toBe(true);
+    expect(beforeOperation("operation", -14)).toBe(true);
+    expect(beforeOperation("operation", 0)).toBe(false);
+    expect(beforeOperation("discharge", 180)).toBe(false);
+    expect(beforeOperation("baseline")).toBe(false);
+  });
+
+  it("drops a questionnaire's flag when it moves past the operation", () => {
+    const flagged: Step = { kind: "form", anchor: "operation", days: -14, window: 14, instrument: "eq5d5l", flagIfMissed: true };
+    expect(withAnchor(flagged, "poa").flagIfMissed).toBe(true);
+    expect(withAnchor(flagged, "discharge").flagIfMissed).toBeUndefined();
+  });
+
+  // Verification 1: the Days box dropped the tick nowhere, so a step flagged at the operation, -20
+  // kept its flag at +20, where the checkbox is no longer drawn and only Go's refusal says so.
+  it("drops a questionnaire's flag when its offset moves past the operation", () => {
+    const flagged: Step = { kind: "form", anchor: "operation", days: -20, window: 14, instrument: "eq5d5l", flagIfMissed: true };
+    expect(withDays(flagged, -5).flagIfMissed).toBe(true);
+    expect(withDays(flagged, 20).flagIfMissed).toBeUndefined();
+    expect(withDays(flagged, 0).flagIfMissed).toBeUndefined();
+    expect(withDays(flagged, 20).days).toBe(20);
+  });
+
+  it("keeps every other step's own fields when its offset moves", () => {
+    const info: Step = { kind: "information", anchor: "operation", days: -7, content: "c1" };
+    expect(withDays(info, 3)).toEqual({ kind: "information", anchor: "operation", days: 3, content: "c1" });
+    const task: Step = { kind: "task", anchor: "listing", days: 2, team: "nurse", title: "Ring the patient" };
+    expect(withDays(task, 40)).toEqual({ ...task, days: 40 });
   });
 });

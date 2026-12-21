@@ -20,8 +20,11 @@ import { formatDateTime, formatOptionalDate } from "@/lib/format";
 import { openTaskCount } from "./tasks";
 import { patientName, STATUS_COLORS, STATUS_LABELS, type EpisodeRow, type EpisodeStatus } from "./types";
 
-/** openTasks: how many of its tasks are open (S21); flags: the rules' standing flags (S43). */
-type ListRow = EpisodeRow & { hospitalId: string; hospitalName: string; openTasks: number; flags: string[] };
+/**
+ * openTasks: how many of its tasks are open (S21); flags: the rules' standing flags (S43);
+ * amberFlags: the care pathway's (S61 answers 4), shown amber.
+ */
+type ListRow = EpisodeRow & { hospitalId: string; hospitalName: string; openTasks: number; flags: string[]; amberFlags: string[] };
 
 /** One worklist tab (Go: worklistCount in internal/httpapi/worklists.go). */
 type WorklistTab = { key: string; label: string; help: string; count: number };
@@ -130,10 +133,11 @@ export function EpisodeList({ base }: { base: string }) {
                 <Table.Td>
                   <Text fw={700}>{patientName(e)}</Text>
                   {e.hospitalNumber && <Text size="sm" c="dimmed">{e.hospitalNumber}</Text>}
-                  {e.flags?.length > 0 && (
+                  {(e.flags?.length > 0 || e.amberFlags?.length > 0) && (
                     <Group gap={4} mt={2}>
                       {/* Go sends each standing name once (verification 1, finding 4). */}
-                      {e.flags.map((f) => <FlagBadge key={f} name={f} size="sm" />)}
+                      {(e.flags ?? []).map((f) => <FlagBadge key={f} name={f} size="sm" />)}
+                      {(e.amberFlags ?? []).map((f) => <FlagBadge key={f} name={f} size="sm" amber />)}
                     </Group>
                   )}
                 </Table.Td>
@@ -163,6 +167,11 @@ export function StatusBadge({ status }: { status: EpisodeStatus }) {
 }
 
 /** A rule's standing flag (S43), as the episode page's header and the list's rows show it. */
-export function FlagBadge({ name, size }: { name: string; size?: "sm" | "md" }) {
-  return <Badge color="red" variant="filled" size={size} data-testid="flag-badge">{name}</Badge>;
+export function FlagBadge({ name, size, amber }: { name: string; size?: "sm" | "md"; amber?: boolean }) {
+  // S61 answers 4: a care pathway's "not answered" flag is amber, not the red of a rule's.
+  return (
+    <Badge color={amber ? "orange" : "red"} variant="filled" size={size} data-testid="flag-badge" data-amber={amber ? "true" : undefined}>
+      {name}
+    </Badge>
+  );
 }

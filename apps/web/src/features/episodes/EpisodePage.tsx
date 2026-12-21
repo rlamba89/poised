@@ -12,13 +12,13 @@ import { AUDIENCE_LABELS } from "@/features/chapters/types";
 import { DocumentsButton } from "@/features/documents/DocumentsButton";
 import { api, ApiError } from "@/lib/api";
 import { nationalIdLabel } from "@/lib/config";
-import { formatDate, formatDateTime, formatOptionalDate } from "@/lib/format";
+import { formatDate, formatDateTime, formatDayOf, formatOptionalDate } from "@/lib/format";
 import { EpisodeInformation } from "@/features/information/EpisodeInformation";
 import { EditProcedure } from "./EditProcedure";
 import { FlagBadge, StatusBadge } from "./EpisodeList";
 import { GeneralNotes } from "./GeneralNotes";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
-import { awaitingCheck, historyWho, notResponding, standingFlagNames, triageStamp, type StatusEvent, type StatusOption, type UndoOption } from "./status";
+import { awaitingCheck, flagAddedBy, historyWho, inviteWhenText, isAmberFlag, notResponding, pathwayCardOn, standingFlagNames, triageStamp, type StatusEvent, type StatusOption, type UndoOption } from "./status";
 import { StatusControl, StatusHistory } from "./StatusControl";
 import { isStale, SaveError } from "./StatusControl";
 import { SuggestedAsaLine } from "./SuggestedAsa";
@@ -58,7 +58,22 @@ export type EpisodeDetail = {
   filesOn: boolean;
   /** S57: whether PROMs are on at the hospital; off, the PROMs card never calls its route. */
   promsOn: boolean;
+  /** S61 answers 5: whether care pathways are on at the hospital. With either switch on, the
+   * Pathway card is drawn: with PROMs off it shows the message, task and HQ steps only. */
+  pathwayOn: boolean;
+  /** S61 answers 1: when the care pathway sends the HQ's invite, while it hasn't gone yet; null
+   * for an episode with no HQ step, or one whose invite has already gone. */
+  inviteStep: InviteStep;
 };
+
+/** The pathway's "Send the HQ" step as the page reads it (S61 answers 1). */
+export type InviteStep = {
+  /** The day the invite goes at the hospital (YYYY-MM-DD), or null while its date isn't known. */
+  day: string | null;
+  /** "42 days before the operation", and what it waits for ("Waits for the operation date"), or "". */
+  when: string;
+  waits: string;
+} | null;
 
 /** Loads an episode and its events; `reload` refetches both. */
 export function useEpisode(base: string, episodeId: string) {
@@ -87,7 +102,15 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
   const obs = useObservations(path, data?.observationsOn);
   const assessments = useAssessments(path, data?.assessmentsOn);
   const files = useFiles(path, data?.filesOn);
-  const proms = usePromsPanel(path, data?.promsOn);
+  // S61 answers 5: the card is the episode's pathway, so either switch brings it.
+  const cardOn = data ? pathwayCardOn(data) : undefined;
+  const proms = usePromsPanel(path, cardOn);
+  const promsLoad = proms.load;
+  // Anything that can move the pathway's own dates — a change of procedure or of the dates, a status
+  // move, the information items, and the invite the pathway was waiting to send — refetches the card
+  // as well as the episode, or it keeps showing the day it was going to happen on (test report 1,
+  // F2; test report 2, "found while exploring" 2, which was this one path short).
+  const reloadAll = useCallback(() => { reload(); if (cardOn) promsLoad(); }, [reload, cardOn, promsLoad]);
   if (!data) return error ? <Alert color="red">{error}</Alert> : <Center h="40vh"><Loader /></Center>;
   const e = data.episode;
   const cancelled = e.status === "cancelled";
@@ -119,7 +142,8 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
             // PROMs follow-up is marked, and is on the PROMs follow-up worklist.
             <Badge color="blue" variant="light" data-testid="proms-follow-up">PROMs follow-up</Badge>
           )}
-          {standingFlagNames(data.flags).map((name) => <FlagBadge key={name} name={name} />)}
+          {standingFlagNames((data.flags ?? []).filter((f) => !isAmberFlag(f))).map((name) => <FlagBadge key={name} name={name} />)}
+          {standingFlagNames((data.flags ?? []).filter(isAmberFlag)).map((name) => <FlagBadge key={name} name={name} amber />)}
           {inviteFailed.length > 0 && !e.patientSubmittedAt && (
             // OPS-05 (S17): a text or email of the latest invite, or a later reminder, didn't reach the patient.
             <Badge color="red" variant="light" data-testid="undelivered-badge">Invite not delivered</Badge>
@@ -174,17 +198,19 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
       </Card>
       {editing && (
         <EditProcedure path={path} episode={e} onCancel={() => setEditing(false)}
-          onSaved={() => { setEditing(false); reload(); if (data.promsOn) proms.load(); }} />
+          onSaved={() => { setEditing(false); reloadAll(); }} />
       )}
 
-      {e.status === "hq_not_complete" && <Invite path={path} episode={e} invite={data.invite} undelivered={inviteFailed} onSent={reload} />}
+      {e.status === "hq_not_complete" && (
+        <Invite path={path} episode={e} invite={data.invite} inviteStep={data.inviteStep} undelivered={inviteFailed} onSent={reloadAll} />
+      )}
 
       <QuestionSets base={base} episode={e} hq={hq} onReviewed={reload} />
 
       <Card withBorder>
         {/* A discharge schedules the PROMs follow-ups, and its undo removes them, so the PROMs
             card is read again too (test report 1, "found while exploring" 1). */}
-        <StatusControl path={path} detail={data} onChanged={() => { reload(); if (data.promsOn) proms.load(); }} />
+        <StatusControl path={path} detail={data} onChanged={reloadAll} />
         {statusFailed.length > 0 && (
           // S21 (EPI-08): a message about a status change that didn't reach the patient.
           <Alert color="red" mt="sm" title="Message not delivered" data-testid="status-undelivered">
@@ -211,7 +237,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
 
       {/* Adding or removing an item changes the pathway's steps too (S60: a removed step goes off
           the episode), so the Pathway card is read again (test report 1, F11). */}
-      <EpisodeInformation path={path} episode={e} onChanged={() => { reload(); if (data.promsOn) proms.load(); }} />
+      <EpisodeInformation path={path} episode={e} onChanged={reloadAll} />
 
       <Card withBorder>
         <Title order={4} mb="xs">Status history</Title>
@@ -231,15 +257,18 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
  * General notes say how), whether five wrong dates of birth locked it, Resend, and filling in the
  * HQ on the patient's behalf (PAT-09).
  */
-function Invite({ path, episode, invite, undelivered, onSent }: {
-  path: string; episode: Episode; invite: EpisodeInvite; undelivered: Undelivered[]; onSent: () => void;
+function Invite({ path, episode, invite, inviteStep, undelivered, onSent }: {
+  path: string; episode: Episode; invite: EpisodeInvite; inviteStep: InviteStep; undelivered: Undelivered[]; onSent: () => void;
 }) {
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  // S61 answers 1: while the care pathway is still to send the invite, Send invite now is the
+  // pathway's own first send, so the reminders count from it as they would have.
+  const waiting = inviteStep != null && !episode.invitedAt;
   const resend = async () => {
     setSending(true);
     try {
-      const { message } = await api<{ message: string }>(`${path}/resend-invite`, { method: "POST" });
+      const { message } = await api<{ message: string }>(`${path}/${waiting ? "send-invite" : "resend-invite"}`, { method: "POST" });
       setResult({ ok: true, text: message });
       onSent();
     } catch (err) {
@@ -252,6 +281,11 @@ function Invite({ path, episode, invite, undelivered, onSent }: {
   return (
     <Card withBorder data-testid="invite">
       <Text fw={600} mb={4}>Patient&apos;s invite</Text>
+      {waiting && (
+        <Alert color="blue" mb="xs" data-testid="invite-step">
+          {inviteWhenText(inviteStep, formatDayOf)} Send it now if the patient needs it sooner.
+        </Alert>
+      )}
       <Text size="sm" c="dimmed" mb="xs">
         {invite
           ? `Last sent ${formatDateTime(invite.sentAt)}. The patient opens the link in their text message or email, then confirms their date of birth. The General notes say how it was sent.`
@@ -286,7 +320,7 @@ function Invite({ path, episode, invite, undelivered, onSent }: {
       {result && <Alert color={result.ok ? "green" : "red"} mb="xs">{result.text}</Alert>}
       <Group gap="xs">
         <Button variant="default" onClick={resend} loading={sending} disabled={!episode.mobile && !episode.email}>
-          {invite ? "Resend invite" : "Send invite"}
+          {waiting ? "Send invite now" : invite ? "Resend invite" : "Send invite"}
         </Button>
         <Button variant="default" component={Link} to={`${path}/patient-form`}>Fill in for the patient</Button>
       </Group>
@@ -402,10 +436,14 @@ function RuleFlags({ path, episode: e, flags, onChanged }: { path: string; episo
             <Group justify="space-between" wrap="nowrap" align="flex-start">
               <div>
                 <Group gap="xs">
-                  <Badge color={f.clearedAt ? "gray" : "red"} variant={f.clearedAt ? "outline" : "filled"}>{f.name}</Badge>
+                  {/* S61 test report 1, F3: a care pathway's flag is amber here too, as it is in the
+                      badges beside the patient's name and on the list rows — on this card the two
+                      kinds were the same red. */}
+                  <Badge color={f.clearedAt ? "gray" : isAmberFlag(f) ? "orange" : "red"} variant={f.clearedAt ? "outline" : "filled"}
+                    data-amber={!f.clearedAt && isAmberFlag(f) ? "true" : undefined}>{f.name}</Badge>
                   {f.clearedAt && <Text size="xs" c="dimmed">Cleared</Text>}
                 </Group>
-                <Text size="xs" c="dimmed" mt={2}>Added by the rule “{f.rule}” on {formatDateTime(f.createdAt)}</Text>
+                <Text size="xs" c="dimmed" mt={2}>{flagAddedBy(f)} on {formatDateTime(f.createdAt)}</Text>
                 {f.clearedAt && (
                   <Text size="xs" c="dimmed" data-testid="flag-cleared">
                     Cleared by {f.clearedByName ?? "someone"} on {formatDateTime(f.clearedAt)}: {f.clearedReason}

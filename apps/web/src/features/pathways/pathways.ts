@@ -3,7 +3,7 @@
 // step can name (the trust's PROMs page data, GET /api/o/<trust>/proms), which video or leaflet an
 // information step can name (the content library, S33), and where a form step won't be used (S57
 // answers 3). The step itself is @poised/clinical's Step; Go checks the shape.
-import { withAnchor, type Step } from "@poised/clinical";
+import { PROMS, withAnchor, type Step } from "@poised/clinical";
 import type { PromsPageData } from "@/features/proms/proms";
 import type { LibraryItem } from "@/features/information/info";
 
@@ -33,14 +33,23 @@ export function formFrom(value: string, was: Step): Step {
   return checkIn && was.anchor === "baseline" ? withAnchor(base, "discharge") : base;
 }
 
+/**
+ * The instruments a questionnaire step can name, with their names. They come from the platform's own
+ * list (@poised/clinical's PROMS), not from GET /o/{trust}/proms, which is a 403 while PROMs are off
+ * for the whole trust — a pathway editor then showed "eq5d5l" instead of "EQ-5D-5L" (S60
+ * verification 1, finding 3). The PROMs page is still what says where a step won't be used.
+ */
+const instrumentChoices = () => PROMS.map((i) => ({ value: `i:${i.id}`, label: i.name }));
+
 /** A check-in a step can name: it has a published version (its latest, or an earlier one while a new draft is made). */
 const offered = (c: PromsPageData["checkIns"][number]) => c.status === "published" || (c.status === "draft" && c.versionNo > 1);
 
-/** The questionnaire menu: the licensed instruments, then the trust's check-ins. */
-export function questionnaireChoices(data: PromsPageData): { value: string; label: string }[] {
+/** The questionnaire menu: the licensed instruments, then the trust's check-ins (none without the
+ * PROMs page, which is where the check-ins come from). */
+export function questionnaireChoices(data: PromsPageData | null): { value: string; label: string }[] {
   return [
-    ...data.instruments.map((i) => ({ value: `i:${i.id}`, label: i.name })),
-    ...data.checkIns.filter(offered).map((c) => ({ value: `c:${c.id}`, label: `Check-in: ${c.name}` })),
+    ...instrumentChoices(),
+    ...(data?.checkIns ?? []).filter(offered).map((c) => ({ value: `c:${c.id}`, label: `Check-in: ${c.name}` })),
   ];
 }
 
@@ -50,7 +59,9 @@ export function formName(s: Step, data: PromsPageData | null): string {
     const c = data?.checkIns.find((x) => x.id === s.checkIn);
     return c ? `Check-in: ${c.name}` : "A check-in no longer published";
   }
-  return data?.instruments.find((i) => i.id === s.instrument)?.name ?? s.instrument ?? "";
+  // The platform's own list, so the name is right even where PROMs are off for the whole trust and
+  // the PROMs page is a 403 (S60 verification 1, finding 3).
+  return PROMS.find((i) => i.id === s.instrument)?.name ?? s.instrument ?? "";
 }
 
 /** The information step's item's title, from the content library. */
@@ -62,6 +73,8 @@ export function contentName(s: Step, library: LibraryItem[]): string {
 export function stepName(s: Step, data: PromsPageData | null, library: LibraryItem[]): string {
   if (s.kind === "information") return contentName(s, library);
   if (s.kind === "task") return s.title ?? "";
+  if (s.kind === "message") return s.subject ?? "A message";
+  if (s.kind === "hq") return "Send the HQ";
   return formName(s, data);
 }
 

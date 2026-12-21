@@ -16,6 +16,8 @@ export type Task = {
   createdByRule: string | null;
   /** S59: added from the PROMs results, not by a person or a rule (PRM-05). */
   fromProms: boolean;
+  /** S61: the care pathway's own task step made it (S60), so no person and no rule named it. */
+  fromStep?: boolean;
   /** Set while it's done. */
   doneAt: string | null;
   doneByName: string | null;
@@ -41,10 +43,14 @@ export const MAX_TASK_TITLE = 200;
  * "Completed by …" or, for one that was re-opened, "Re-opened by …".
  */
 export function taskHistory(t: Task): string[] {
-  // S43: "Added by rule: High risk"; S59: "Added automatically from the PROMs results".
+  // S43: "Added by rule: High risk"; S59: "Added automatically from the PROMs results"; S61: a
+  // care pathway's task step (test report 1, F3 — it had no creator at all, so the line read
+  // "Added by rule:" with nothing after it).
   const added = t.fromProms
     ? "Added automatically from the PROMs results"
-    : `Added by ${t.createdByName ?? `rule: ${t.createdByRule ?? ""}`.trim()}`;
+    : t.fromStep
+      ? "Added automatically from the care pathway"
+      : `Added by ${t.createdByName ?? `rule: ${t.createdByRule ?? ""}`.trim()}`;
   const out = [`${added} on ${formatDateTime(t.createdAt)}`];
   if (t.doneAt) out.push(`Completed by ${t.doneByName ?? "someone"} on ${formatDateTime(t.doneAt)}`);
   else if (t.reopenedAt) out.push(`Re-opened by ${t.reopenedByName ?? "someone"} on ${formatDateTime(t.reopenedAt)}`);

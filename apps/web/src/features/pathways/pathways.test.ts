@@ -23,8 +23,14 @@ const data = {
 const library = [{ id: "v1", kind: "video", title: "Getting fit for surgery" }] as never;
 
 describe("the questionnaire menu", () => {
-  it("offers the instruments and the check-ins with a published version", () => {
-    expect(questionnaireChoices(data).map((c) => c.value)).toEqual(["i:eq5d5l", "i:oxfordhip", "c:c1", "c:c3"]);
+  it("offers the platform's instruments and the check-ins with a published version", () => {
+    expect(questionnaireChoices(data).map((c) => c.value)).toEqual(["i:eq5d5l", "i:oxfordhip", "i:oxfordknee", "c:c1", "c:c3"]);
+  });
+  // S60 verification 1, finding 3: with PROMs off for the whole trust the PROMs page is a 403, and
+  // the editor used to show a step's instrument id. The names come from the platform's own list.
+  it("names the instruments with no PROMs page at all", () => {
+    expect(questionnaireChoices(null).map((c) => c.label)).toContain("EQ-5D-5L");
+    expect(formName({ kind: "form", anchor: "baseline", instrument: "eq5d5l" }, null)).toBe("EQ-5D-5L");
   });
   it("reads a step's questionnaire as one value", () => {
     expect(formValue({ kind: "form", anchor: "baseline", instrument: "eq5d5l" })).toBe("i:eq5d5l");

@@ -15,8 +15,11 @@ export type Anchor = "baseline" | "listing" | "poa" | "operation" | "discharge";
 /** The anchors in the order a pathway reads, forwards through time. */
 export const ANCHORS: Anchor[] = ["baseline", "listing", "poa", "operation", "discharge"];
 
-/** What a step does (S60 answers 1; S61 adds a message to the patient). */
-export type StepKind = "form" | "information" | "task";
+/** What a step does (S60 answers 1; S61 answers 1 and 2 add the HQ and a message to the patient). */
+export type StepKind = "form" | "information" | "task" | "message" | "hq";
+
+/** The kinds in the order the editor offers them. */
+export const STEP_KINDS: StepKind[] = ["form", "information", "task", "message", "hq"];
 
 /** The teams a task step can be for (S21). */
 export const TEAMS = ["nurse", "anaesthetist", "admin"] as const;
@@ -39,7 +42,27 @@ export type Step = {
   /** A task step makes one task for a team, with its title (S21). */
   team?: Team;
   title?: string;
+  /** A message step's own words (S61 answers 2): the text message, and the email's subject and
+   * body, with {{firstName}}, {{hospital}} and an optional {{link}} (the sign-in page). */
+  sms?: string;
+  subject?: string;
+  email?: string;
+  /** A questionnaire before the operation raises one amber flag if its window closes unanswered
+   * (S61 answers 4). */
+  flagIfMissed?: boolean;
 };
+
+/** A message step's limits, the same as the hospital's own templates' (Go's internal/pathway). */
+export const MAX_SMS = 600;
+export const MAX_SUBJECT = 200;
+export const MAX_EMAIL = 5000;
+
+/** What a message step's words may use. */
+export const PLACEHOLDER_HELP = "Use {{firstName}}, {{hospital}} and {{link}}.";
+
+/** Why a text message shouldn't name the operation (S61 answers 2: a warning, not a check). */
+export const MESSAGE_PRIVACY =
+  "Someone else may read the patient's text messages. Don't name the operation or anything about their health.";
 
 /** An episode's copy of a step: notAllowed where its hospital can't use the questionnaire (S57 answers 3). */
 export type EpisodeStep = Step & { notAllowed?: boolean };
@@ -62,15 +85,57 @@ export const newFormStep = (instrument: string): Step => ({ kind: "form", anchor
 export const newInfoStep = (content: string): Step => ({ kind: "information", anchor: "operation", days: -7, content });
 export const newTaskStep = (): Step => ({ kind: "task", anchor: "discharge", days: 2, team: "nurse", title: "" });
 
+/** A new message step, two weeks before the operation, and the HQ six weeks before it (S61). */
+export const newMessageStep = (): Step => ({
+  kind: "message",
+  anchor: "operation",
+  days: -14,
+  sms: "Hello {{firstName}}, a message from {{hospital}}: {{link}}",
+  subject: "A message from {{hospital}}",
+  email: "Hello {{firstName}},\n\nA message from {{hospital}}:\n\n{{link}}",
+});
+export const newHqStep = (): Step => ({ kind: "hq", anchor: "operation", days: -42 });
+
+/** Whether a step's time point is before the operation: what may be flagged when a questionnaire
+ * isn't answered (S61 answers 4), and how late the HQ step may go (answers 1). The day of the
+ * operation is not before it. */
+export function beforeOperation(anchor: Anchor, days = 0): boolean {
+  if (anchor === "listing" || anchor === "poa") return true;
+  return anchor === "operation" && days < 0;
+}
+
+/** The anchors the HQ step may use: it is sent before the operation, so never after it. */
+export const hqAnchors = (): Anchor[] => ["listing", "poa", "operation"];
+
+/** Fills a message's placeholders, for the editor's preview, from made-up names (S61). */
+export function fillMessage(text: string, vars: Record<string, string>): string {
+  return text.replace(/\{\{([^{}]*)\}\}/g, (_m, name: string) => vars[name] ?? "");
+}
+
 /**
  * The step moved to another anchor: a baseline has no days or window, and every other anchor gets
  * them (a questionnaire keeps its window; information and a task never have one).
  */
 export function withAnchor(step: Step, anchor: Anchor): Step {
-  const { days, window, ...rest } = step;
+  const { days, window, flagIfMissed, ...rest } = step;
   if (anchor === "baseline") return { ...rest, anchor };
   const moved: Step = { ...rest, anchor, days: days ?? defaultDays(anchor) };
   if (step.kind === "form") moved.window = window ?? DEFAULT_WINDOW;
+  // Only a questionnaire before the operation can be flagged when it isn't answered (S61 answers 4),
+  // so moving one to discharge drops the flag rather than saving a step Go would refuse.
+  if (flagIfMissed && step.kind === "form" && beforeOperation(anchor, moved.days)) moved.flagIfMissed = true;
+  return moved;
+}
+
+/**
+ * The step at another offset: only a questionnaire before the operation can be flagged when it
+ * isn't answered (S61 answers 4), so moving one past the operation drops the flag, as moving its
+ * anchor does. Without this the editor hid the checkbox while the flag was still set, and only
+ * Go's refusal said so (verification 1).
+ */
+export function withDays(step: Step, days: number): Step {
+  const moved: Step = { ...step, days };
+  if (moved.flagIfMissed && !beforeOperation(moved.anchor, days)) delete moved.flagIfMissed;
   return moved;
 }
 
@@ -113,6 +178,8 @@ export function formTimeWords(step: Step): string {
  */
 export function stepWords(step: Step, nameOf: (step: Step) => string): string {
   if (step.kind === "task") return `${teamWords(step.team)}: ${step.title ?? ""}, ${timeWords(step.anchor, step.days)}`;
+  if (step.kind === "message") return `${step.subject ?? "A message"}, ${timeWords(step.anchor, step.days)}`;
+  if (step.kind === "hq") return `Send the HQ, ${timeWords(step.anchor, step.days)}`;
   if (step.kind === "information") return `${nameOf(step)}, ${timeWords(step.anchor, step.days)}`;
   return `${nameOf(step)}, ${formTimeWords(step)}`;
 }
@@ -121,7 +188,8 @@ export function stepWords(step: Step, nameOf: (step: Step) => string): string {
 export const teamWords = (team?: string) => `${(team ?? "").charAt(0).toUpperCase()}${(team ?? "").slice(1)} team`;
 
 /** What the step is, in words, for a heading: "Questionnaire", "Information", "Task". */
-export const kindWords = (kind: StepKind) => ({ form: "Questionnaire", information: "Information", task: "Task" })[kind];
+export const kindWords = (kind: StepKind) =>
+  ({ form: "Questionnaire", information: "Information", task: "Task", message: "Message", hq: "The HQ" })[kind];
 
 /** The steps in the order a pathway reads: anchor by anchor through time, earliest offset first. */
 export function inOrder<T extends Step>(steps: T[]): T[] {

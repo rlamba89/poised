@@ -31,6 +31,12 @@ describe("taskHistory", () => {
     expect(taskHistory(task({ createdByName: null, fromProms: true }))[0])
       .toBe(`Added automatically from the PROMs results on ${formatDateTime("2026-10-21T09:00:00Z")}`);
   });
+  // S61 test report 1, F3: a care pathway's task step names no person and no rule either, so the
+  // line read "Added by rule:" with nothing after it.
+  it("says a care pathway's task came from the pathway (S60, S61)", () => {
+    expect(taskHistory(task({ createdByName: null, fromStep: true }))[0])
+      .toBe(`Added automatically from the care pathway on ${formatDateTime("2026-10-21T09:00:00Z")}`);
+  });
 });
 
 describe("openFirst and teamLabel", () => {

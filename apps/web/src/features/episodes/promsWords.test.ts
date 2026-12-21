@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baselineNote, baselineText, canFillIn, stoppedBanner, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, notUsedText, stateText, stepWhen, waitingFollowUps, type PanelForm, type PanelStep } from "./promsWords";
+import { baselineNote, baselineText, canFillIn, stoppedBanner, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, messageText, notUsedText, panelStepWords, stateText, stepWhen, waitingFollowUps, type PanelForm, type PanelStep } from "./promsWords";
 
 const day = (iso: string) => iso.slice(0, 10);
 const date = (ymd: string) => ymd;
@@ -63,6 +63,70 @@ describe("the episode's PROMs panel (S57)", () => {
       .toBe("— shown from 2027-03-01");
     expect(stepWhen(step({ kind: "task", team: "nurse", title: "Ring", days: 2, day: "2027-03-01" }), date)).toBe("— 2027-03-01");
     expect(stepWhen(step({ kind: "task", team: "nurse", title: "Ring", days: 2, day: "2027-03-01", done: true }), date)).toBe("— added");
+  });
+
+  // S61: a message and the HQ's invite each happen once, and the panel says which have.
+  it("says whether a message and the HQ's invite have gone", () => {
+    const step = (s: Partial<PanelStep>): PanelStep =>
+      ({ kind: "message", anchor: "operation", days: -14, day: "2027-03-01", sms: "Hello {{firstName}}", ...s }) as PanelStep;
+    expect(stepWhen(step({}), date)).toBe("— 2027-03-01");
+    expect(stepWhen(step({ notSent: true }), date)).toBe("— 2027-03-01, not sent");
+    expect(stepWhen(step({ day: null }), date)).toBe("— Waits for the operation date");
+    expect(panelStepWords(step({ subject: "Getting ready" }))).toBe("Getting ready, 14 days before the operation");
+    expect(panelStepWords(step({ kind: "hq", sms: undefined }))).toBe("Send the HQ, 14 days before the operation");
+  });
+
+  // Test report 1, F1: the card said "sent <the step's own day>", which for an invite sent today
+  // by Send invite now was a date seven weeks in the future — and it moved again when the
+  // operation date was edited. It says the day the message really went.
+  it("says the day a message or the invite really went, not the day it was due", () => {
+    const step = (s: Partial<PanelStep>): PanelStep =>
+      ({ kind: "message", anchor: "operation", days: -14, day: "2027-03-01", sms: "Hello", ...s }) as PanelStep;
+    expect(stepWhen(step({ done: true, sentOn: "2026-12-21" }), date)).toBe("— sent 2026-12-21");
+    expect(stepWhen(step({ kind: "hq", sms: undefined, done: true, sentOn: "2026-12-21" }), date)).toBe("— sent 2026-12-21");
+    // Nothing to show the day by: it still says it has gone, never the day it was due.
+    expect(stepWhen(step({ done: true }), date)).toBe("— sent");
+    expect(stepWhen(step({ done: true, sentOn: null }), date)).toBe("— sent");
+  });
+
+  // Test report 1, "found while exploring" 1: the card showed the words with their placeholders,
+  // which is not what the patient was sent; the editor's own preview filled them in.
+  it("fills a message step's placeholders in, and names the link", () => {
+    const step = (s: Partial<PanelStep>): PanelStep =>
+      ({ kind: "message", anchor: "operation", days: -14, day: "2027-03-01", ...s }) as PanelStep;
+    const who = { firstName: "Pat61", hospital: "Hospital A1" };
+    expect(messageText(step({ sms: "Hello {{firstName}}, {{hospital}} has a video: {{link}}" }), who))
+      .toBe("Hello Pat61, Hospital A1 has a video: the sign-in link");
+    expect(messageText(step({ sms: "No placeholders here" }), who)).toBe("No placeholders here");
+    expect(messageText(step({ kind: "hq", sms: undefined }), who)).toBe("");
+  });
+
+  // Test report 2, failure 1: the grey line underneath was filled in, but the step's own title —
+  // which is the email's subject, and takes the same placeholders — still read
+  // "{{hospital}}: getting ready", so one raw placeholder was left on the card beside a filled one.
+  it("fills the placeholders in a message step's title too", () => {
+    const step = (s: Partial<PanelStep>): PanelStep =>
+      ({ kind: "message", anchor: "operation", days: -14, day: "2027-03-01", sms: "Hi", ...s }) as PanelStep;
+    const who = { firstName: "Pat62", hospital: "Hospital A1" };
+    expect(panelStepWords(step({ subject: "{{hospital}}: getting ready" }), who))
+      .toBe("Hospital A1: getting ready, 14 days before the operation");
+    expect(panelStepWords(step({ subject: "{{firstName}}, your sign-in: {{link}}" }), who))
+      .toBe("Pat62, your sign-in: the sign-in link, 14 days before the operation");
+    // Every other kind is untouched, and a message with no subject keeps its fallback.
+    expect(panelStepWords(step({ subject: undefined }), who)).toBe("A message, 14 days before the operation");
+    expect(panelStepWords(step({ kind: "hq", sms: undefined }), who)).toBe("Send the HQ, 14 days before the operation");
+  });
+
+  // S61 answers 5: with care pathways off the card holds the questionnaire steps only, so the "not
+  // used here" sentence is about questionnaires, never a message or a task.
+  it("names only questionnaires as not used at the hospital", () => {
+    const steps: PanelStep[] = [
+      { kind: "message", anchor: "operation", days: -14, day: null, notAllowed: true, subject: "Hi" } as PanelStep,
+      { kind: "form", instrument: "eq5d5l", anchor: "discharge", days: 180, window: 28, day: null, notAllowed: true },
+    ];
+    expect(notUsedText(steps, "Hospital A1")).toBe(
+      "Not used at Hospital A1, which hasn't opted in: EQ-5D-5L, 180 days after discharge (open for 28 days).",
+    );
   });
 });
 

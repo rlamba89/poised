@@ -2,7 +2,7 @@
 // state, a baseline not yet completed (S57 answers 5: it never holds the episode up), the steps the
 // hospital can't use (answers 3), and every step of the pathway with its own day or what it waits
 // for (S60 answers 3). Its data is GET …/episodes/<id>/proms.
-import { PROMS, stepWords, timeWords, waitsFor, type Anchor, type EpisodeStep, type PromsResult, type StepKind } from "@poised/clinical";
+import { PROMS, fillMessage, stepWords, timeWords, waitsFor, type Anchor, type EpisodeStep, type PromsResult, type StepKind } from "@poised/clinical";
 
 /**
  * A step of the episode's copy of its pathway, as the panel gets it: the step itself, plus what the
@@ -15,7 +15,17 @@ export type PanelStep = EpisodeStep & {
   day: string | null;
   name?: string;
   retired?: boolean;
+  /** A task step: its task has been made. A message step or the HQ step (S61): it has been sent. */
   done?: boolean;
+  /** A message or the HQ was tried and nothing went: the General notes say why, and it is never
+   * retried (S61 answers 2). */
+  notSent?: boolean;
+  /**
+   * The day the message really went, at the hospital (YYYY-MM-DD). It isn't `day`: the job may run
+   * late, staff may send the invite early, and `day` itself moves when the operation date is
+   * edited (S61 test report 1, F1).
+   */
+  sentOn?: string | null;
 };
 
 /** One PROMs form, as the panel gets it. */
@@ -58,6 +68,10 @@ export type PanelState = PanelForm["state"];
 export type PromsPanelData = {
   hospital: string;
   withHq: boolean;
+  /** S61 answers 5: which of the two switches is on at the hospital. With care pathways off the
+   * card holds the questionnaire steps only; with PROMs off they say they aren't used here. */
+  pathwayOn?: boolean;
+  promsOn?: boolean;
   /** Every step of the pathway the episode copied, in time order (S60). */
   steps: PanelStep[];
   forms: PanelForm[];
@@ -102,8 +116,36 @@ export const stepName = (s: PanelStep) => {
   return PROMS.find((p) => p.id === s.instrument)?.name ?? s.instrument ?? "";
 };
 
-/** The step in words for a list: what it is and when ("EQ-5D-5L, 180 days after discharge …"). */
-export const panelStepWords = (s: PanelStep) => stepWords(s, (x) => stepName(x as PanelStep));
+/** What the patient's own message reads in place of the link: the URL itself says nothing useful. */
+const linkWords = "the sign-in link";
+
+/**
+ * What a message step sent the patient, for the panel: the text message itself, so staff reading the
+ * episode can see what the patient has (S61 answers 2), filled in as the patient reads it. "" for
+ * any other kind.
+ *
+ * The placeholders are filled here (test report 1, "found while exploring" 1): the card showed
+ * "Hello {{firstName}}, {{hospital}} has …", which is not what anybody was sent, while the editor's
+ * own preview filled them in. The link is named rather than printed, because a sign-in URL on the
+ * episode page tells a clinician nothing.
+ */
+export const messageText = (s: PanelStep, who: { firstName: string; hospital: string }) =>
+  s.kind === "message" ? fillMessage(s.sms ?? "", { firstName: who.firstName, hospital: who.hospital, link: linkWords }) : "";
+
+/**
+ * The step in words for a list: what it is and when ("EQ-5D-5L, 180 days after discharge …").
+ *
+ * A message step's own words are its email subject, which takes the same placeholders as the text
+ * message, so with the episode's own names it is filled in like messageText (test report 2, failure
+ * 1: the grey line underneath read "Hospital A1 has …" while the title above it still read
+ * "{{hospital}}: getting ready"). who is left out where only questionnaire steps are listed
+ * (notUsedText, laterText), which never have a subject, and by the editor, where a trust is writing
+ * the words themselves and must see them as they are.
+ */
+export const panelStepWords = (s: PanelStep, who?: { firstName: string; hospital: string }) =>
+  stepWords(who && s.kind === "message" && s.subject
+    ? { ...s, subject: fillMessage(s.subject, { firstName: who.firstName, hospital: who.hospital, link: linkWords }) }
+    : s, (x) => stepName(x as PanelStep));
 
 /**
  * When the step falls, for the Pathway list: the day at the hospital, or what it waits for. A step
@@ -118,19 +160,30 @@ export function stepWhen(s: PanelStep, dayOf: (ymd: string) => string): string {
   if (!s.day) return `— ${waitsFor(s.anchor)}`;
   if (s.kind === "information") return `— shown from ${dayOf(s.day)}`;
   if (s.kind === "task" && s.done) return "— added";
+  // S61: a message and the HQ's invite each happen once. "Not sent" is the one that needs a person:
+  // the General notes say why, and nothing tries again. A step that has gone says the day it really
+  // went (sentOn), not the day it was due: the job may run late, staff may send the invite early
+  // with Send invite now, and the due day itself moves when the operation date is edited, so
+  // "sent <due day>" named a day that could be in the future and changed afterwards (test report
+  // 1, F1).
+  if (s.kind === "message" || s.kind === "hq") {
+    if (s.notSent) return `— ${dayOf(s.day)}, not sent`;
+    if (s.done) return s.sentOn ? `— sent ${dayOf(s.sentOn)}` : "— sent";
+    return `— ${dayOf(s.day)}`;
+  }
   return `— ${dayOf(s.day)}`;
 }
 
 /** The questionnaire steps the hospital couldn't use, in one sentence; "" for none. */
 export function notUsedText(steps: PanelStep[], hospital: string): string {
-  const not = steps.filter((s) => s.notAllowed);
-  return not.length ? `Not used at ${hospital}, which hasn't opted in: ${not.map(panelStepWords).join("; ")}.` : "";
+  const not = steps.filter((s) => s.notAllowed && s.kind === "form");
+  return not.length ? `Not used at ${hospital}, which hasn't opted in: ${not.map((x) => panelStepWords(x)).join("; ")}.` : "";
 }
 
 /** The questionnaire steps it can use that are asked after discharge, in one sentence; "" for none. */
 export function laterText(steps: PanelStep[]): string {
   const later = steps.filter((s) => !s.notAllowed && s.kind === "form" && s.anchor === "discharge");
-  return later.length ? `After discharge: ${later.map(panelStepWords).join("; ")}.` : "";
+  return later.length ? `After discharge: ${later.map((x) => panelStepWords(x)).join("; ")}.` : "";
 }
 
 /**

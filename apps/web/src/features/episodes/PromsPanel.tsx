@@ -13,6 +13,12 @@
 // the operation date" where that date isn't known yet (answers 3). An information step says the day
 // it appears on the patient's home from (answers 4), and a task step whether its task has been made.
 //
+// S61 (PB-741): the card is drawn while **either** switch is on (the episode GET's promsOn or
+// pathwayOn, answers 5). With care pathways off it holds the questionnaire steps only, as before;
+// with PROMs off the questionnaire steps say they aren't used here. A **message** step says its own
+// words and whether they have been sent, and **The HQ** step the day the pathway sends the invite
+// (Send invite now is on the Patient's invite card, where every other invite action is).
+//
 // The episode's PROMs card (S57, PRM-01, PRM-02): each baseline with its state and result (EQ-5D-5L:
 // the profile, index and health today; an Oxford score out of 48), a note while one isn't
 // completed (it never holds the episode up: S57 answers 5), the plan's lines the hospital can't use
@@ -29,7 +35,7 @@ import { eq5d5lValueSet } from "@/lib/config";
 import { formatDay, formatDayOf } from "@/lib/format";
 import { resultLines } from "@/features/proms/proms";
 import { changeCell, pointTime, promsSeries, scoreCell, thresholdNote } from "./promsResults";
-import { baselineNote, baselineText, canFillIn, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, notUsedText, panelStepWords, stateText, stepWhen, stoppedBanner, waitingFollowUps, type PanelForm, type PanelStep, type PromsPanelData } from "./promsWords";
+import { baselineNote, baselineText, canFillIn, followupColor, followupDatesText, followupStateText, formTimeWords, laterText, messageText, notUsedText, panelStepWords, stateText, stepWhen, stoppedBanner, waitingFollowUps, type PanelForm, type PanelStep, type PromsPanelData } from "./promsWords";
 import type { Episode } from "./types";
 
 export function usePromsPanel(path: string, on: boolean | undefined) {
@@ -97,7 +103,7 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
   return (
     <Card withBorder data-testid="proms-panel">
       <Title order={4}>Pathway</Title>
-      <Steps steps={v.steps} />
+      <Steps steps={v.steps} who={{ firstName: episode.firstName, hospital: v.hospital }} />
       {baselineText(v.forms, v.withHq) && (
         <Text size="sm" c="dimmed" mb="xs" data-testid="proms-baseline-how">{baselineText(v.forms, v.withHq)}</Text>
       )}
@@ -128,15 +134,27 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
  * at the hospital — or what it is waiting for, where the anchor date isn't known yet (answers 3).
  * An information step says "Shown from 3 Mar" (answers 4) and a task step whether it has been made.
  */
-function Steps({ steps }: { steps: PanelStep[] }) {
+const stepColour = (kind: PanelStep["kind"]) =>
+  ({ form: "blue", information: "teal", task: "grape", message: "orange", hq: "indigo" })[kind];
+
+function Steps({ steps, who }: { steps: PanelStep[]; who: { firstName: string; hospital: string } }) {
   if (steps.length === 0) return null;
   return (
     <Stack gap={4} mb="sm" data-testid="pathway-steps">
       {inOrder(steps).map((s, i) => (
         <Group key={s.id ?? i} gap="xs" wrap="nowrap" align="baseline" data-testid={`pathway-step-${i + 1}`}>
-          <Badge variant="light" color={s.kind === "task" ? "grape" : s.kind === "information" ? "teal" : "blue"}>{kindWords(s.kind)}</Badge>
-          <Text size="sm" style={{ overflowWrap: "anywhere" }}>{panelStepWords(s)}</Text>
-          {stepWhen(s, formatDayOf) && <Text size="sm" c="dimmed">{stepWhen(s, formatDayOf)}</Text>}
+          <Badge variant="light" color={stepColour(s.kind)}>{kindWords(s.kind)}</Badge>
+          <div style={{ minWidth: 0 }}>
+            <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+              {panelStepWords(s, who)}
+              {stepWhen(s, formatDayOf) && <Text span size="sm" c="dimmed"> {stepWhen(s, formatDayOf)}</Text>}
+            </Text>
+            {/* S61 answers 2: a message is in the pathway's own words, so staff can read what the
+                patient was sent. */}
+            {messageText(s, who) && (
+              <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }} data-testid="pathway-step-message">{messageText(s, who)}</Text>
+            )}
+          </div>
         </Group>
       ))}
     </Stack>
