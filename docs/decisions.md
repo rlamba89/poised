@@ -33,6 +33,71 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 21 Dec 2026: S61 passed manual testing (reports 1–4), and what the four rounds settled
+
+[Test report 4](sessions/S61-pathway-messages/test-report-4.md) passed every case (20 of 20, 0
+blocked) with nothing to fix and no hand checks, after
+[report 3](sessions/S61-pathway-messages/test-report-3.md) (17 of 17, nothing to fix) and reports
+[1](sessions/S61-pathway-messages/test-report-1.md) (13 passed, 4 failed, 2 blocked) and
+[2](sessions/S61-pathway-messages/test-report-2.md) (19 passed, 1 failed). The fixes settled four
+rules worth keeping:
+
+- **Wherever the episode page shows a trust's own words, every `{{placeholder}}` is filled** — the
+  email **subject** (which is the Pathway card's step title) as well as the text message, with
+  `{{link}}` written as "the sign-in link" rather than a URL. Only the **pathway editor** shows them
+  raw, because a trust writing the words must see its own placeholders; it has its own filled preview
+  beside the boxes. Report 1's exploring note 1 fixed the text and report 2's F1 the title, which is
+  why it is recorded as one rule.
+- **A step's card says the day its message really went**, at the hospital
+  (`episode_step_messages.tried_at`, or `episodes.invited_at` for the HQ step), never the step's own
+  due day; with nothing to go on it says "— sent". A row that exists with nothing sent is "tried and
+  nothing went", which is how the HQ step's "not sent" is told from "its day hasn't come".
+- **A flag or task made by a pathway step is the pathway's, not a rule's:** amber, captioned
+  "Added automatically from the care pathway" (following S59's "Added automatically from the PROMs
+  results"), with `ListTasks` sending `fromStep`. A rule's stay red.
+- **The episode page refetches the episode and the Pathway card together, through one `reloadAll`.**
+  Four of its five actions did both and `onSent` did not, which is why **Send invite now** needed an
+  F5; one callback is the only way another path can't be missed.
+
+The round-1 fix to the four automatic notes (stop, resume, cancel, archive) finished
+[S60's rule](#15-dec-2026-nothing-an-episodes-questionnaires-say-names-a-point-in-the-care-s60-test-report-2):
+nothing an episode's questionnaires say names a point in the care, so there is now one
+`pathway.AfterDischarge` and one `pathway.FormsNote`/`ClosedNote` for every such line.
+
+**Verification 1 added a fifth rule: every box that can move a step's time point drops a flag the new
+time point can't carry.** `withAnchor` dropped a questionnaire's `flagIfMissed` when its **anchor**
+moved past the operation, but the **Days** box kept it, so a step flagged at "the operation, −20"
+still held the flag at +20 — where the checkbox is no longer drawn and only Save's refusal said so,
+with nothing on screen to change. `packages/clinical`'s new `withDays` is `withAnchor`'s twin and the
+editor now calls it; the editor can again build nothing Go would refuse. Report 4 re-checked that
+box in full: at +20 the tick goes, back at −20 the checkbox returns **unticked** (dropped, not
+hidden), and saving is accepted.
+
+### 21 Dec 2026: S61 built, the rest of the care pathway (PB-741)
+
+The builder's decisions, where the brief left the shape to it. All of them are small, and all are
+recorded in [S61's build notes](sessions/S61-pathway-messages/build-notes.md).
+
+- **The two new step kinds are `message` and `hq`**, and a form step's flag is `flagIfMissed`.
+- **A message step holds all three of its words** — a text message, an email subject and an email
+  body — and all three are required. One channel only would need a rule for what happens when the
+  patient has just the other, and the editor fills them in from a sample when the step is added.
+- **"Before the operation"** is `listing`, `poa`, or the operation anchor with a **negative** offset
+  (`pathway.BeforeOperation`): the day of the operation is not before it. It is what the HQ step may
+  use and what may be flagged when it isn't answered.
+- **A step's message is claimed on its own row before it is sent** (`episode_step_messages`,
+  migration 00051), as S58's forms are, so it can never go twice; a failure is noted and never
+  retried, exactly as every other message to a patient is.
+- **No new column for a waiting invite.** Whether one is waiting is worked out from the episode's own
+  steps and `episodes.invited_at`, so there is nothing to keep in step when a date moves.
+- **A pathway step's flag holds nothing up.** The auto-triage guard reads the HQ's own red and amber
+  disclosures, not `episode_flags`, and no worklist or status move reads flags at all — so an amber
+  "Not answered" flag is a note for a clinician and nothing more (the brief asked for this to be
+  checked and recorded).
+- **Send invite now sits on the episode's "Patient's invite" card**, where every other invite action
+  is; the Pathway card shows the HQ step and the day it goes. Two send buttons on one page would
+  invite a double send.
+
 ### 21 Dec 2026: S61's questions, the rest of the care pathway (PB-741, Rahul)
 
 - **The HQ invite can be a pathway step** ("Send the HQ", once per pathway): it waits until its day, at 09:00 at the hospital; staff can send it now; S16's reminders count from the invite that went. No such step: the invite goes when the episode is made, as before.
@@ -2326,7 +2391,7 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
 
 ## 5. Open items (as of 8 Oct 2026)
 
-- ~~**Rahul to decide (19 Nov):** should C9's PROMs schedule be built as the general pathway timeline (PB-741)?~~ **Answered 5 Dec: PROMs now, timeline-ready** (§2, 5 Dec). Still to do: put that in PB-741's Decision field in Jira. The brief is written (S60, 14 Dec).
+- ~~**Rahul to decide (19 Nov):** should C9's PROMs schedule be built as the general pathway timeline (PB-741)?~~ **Answered 5 Dec: PROMs now, timeline-ready** (§2, 5 Dec). Still to do: put that in PB-741's Decision field in Jira. The brief is written (S60, 14 Dec). **S61 finishes PB-741** (tested 21 Dec): marking the story Done in Jira is Rahul's, as the builder can't reach it.
 - ~~**Jira stories may be stale (19 Nov):** PB-420 and PB-389 had stayed To Do after C7 built them, so other stories built since S18 may also still say To Do. Check them against the sessions.~~ **Done 5 Dec:** the built Build sub-tasks are marked Done (§2, 5 Dec).
 - ~~Rahul to decide (S47 verification 2): which HQ answers STOP-Bang's pre-fill uses mid-validation~~ **Answered 6 Nov (Rahul):** the clinician's copy once started. See 6 Nov "S47 verification 3: Rahul's answers" in §2.
 - ~~Rahul to decide (S47, 5 Nov): should a confirmed assessment say when a value it used has changed since~~ **Answered 6 Nov (Rahul):** yes, a line on the card. See the same entry in §2.
