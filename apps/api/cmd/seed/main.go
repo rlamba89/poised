@@ -38,11 +38,15 @@ var demoTrusts = []struct {
 	id, name, code string
 	contact        [3]string   // name, email, phone
 	hospitals      [][2]string // id, name
+	settings       string      // the trust's own settings, put back on every run
 }{
+	// S61 answers 5: care pathways are on for Trust A, which has the demo pathways, and off
+	// everywhere else (the platform default). PROMs stay off until a platform admin opts a hospital
+	// in, so Trust A shows what a pathway does without them.
 	{trustA, "Trust A", "TA", [3]string{"Ada Admin", "ada.admin@trust-a.example", ""},
-		[][2]string{{hospitalA1, "Hospital A1"}, {hospitalA2, "Hospital A2"}}},
+		[][2]string{{hospitalA1, "Hospital A1"}, {hospitalA2, "Hospital A2"}}, `{"feature.pathways": true}`},
 	{trustB, "Trust B", "TB", [3]string{"Max Multi", "max.multi@trust-b.example", ""},
-		[][2]string{{hospitalB1, "Hospital B1"}}},
+		[][2]string{{hospitalB1, "Hospital B1"}}, `{}`},
 }
 
 // Each demo user and their memberships: a hospital of "" is the whole trust.
@@ -422,8 +426,8 @@ func seedDemo(ctx context.Context, tx pgx.Tx) error {
 			return fmt.Errorf("trust %s: %w", tr.name, err)
 		}
 		orgs[tr.id] = id
-		if _, err := tx.Exec(ctx, `UPDATE orgs SET status = 'active', settings = '{}', contact_name = $2, contact_email = $3, contact_phone = $4
-			WHERE id = $1`, id, tr.contact[0], tr.contact[1], tr.contact[2]); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE orgs SET status = 'active', settings = $5::jsonb, contact_name = $2, contact_email = $3, contact_phone = $4
+			WHERE id = $1`, id, tr.contact[0], tr.contact[1], tr.contact[2], tr.settings); err != nil {
 			return fmt.Errorf("trust %s: %w", tr.name, err)
 		}
 		for _, h := range tr.hospitals {
