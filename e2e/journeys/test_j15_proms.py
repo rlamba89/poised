@@ -88,6 +88,56 @@ def test_the_pathway_editor_shows_gos_messages_for_numbers_out_of_range(page: Pa
         assert not saved.get("steps"), saved  # nothing saved
 
 
+def test_the_pathway_editor_writes_a_message_step(page: Page, as_user):
+    """S61 answers 2: a message step carries its own text and email, written in the editor with a
+    preview and the privacy warning, and Go refuses one whose words are missing."""
+    alex = as_user("Alex Author")
+    name = f"J15 message {unique()}"
+    pathway = alex.call("POST", alex.o("/pathways"), {"name": name})
+    base = sign_in(page.context, "Alex Author")
+    page.goto(f"{base}/pathways")
+    page.get_by_test_id(f"pathway-{name}").get_by_role("button", name="Edit").click()
+    form = page.get_by_test_id("pathway-form")
+    form.get_by_role("button", name="Add a message").click()
+    step = form.get_by_test_id("pathway-step-1")
+    expect(step.get_by_test_id("pathway-message-privacy")).to_be_visible()
+    # The preview fills the placeholders with made-up names, so the trust reads what the patient will.
+    expect(step.get_by_test_id("pathway-message-preview")).to_contain_text("Hello Pat, a message from Hospital A1")
+
+    step.get_by_role("textbox", name="Text message").fill("Hello {{firstName}}, {{hospital}} has a video: {{link}}")
+    step.get_by_role("textbox", name="Email subject").fill("A video from {{hospital}}")
+    step.get_by_role("textbox", name="Email", exact=True).fill("Hello {{firstName}},\n\nPlease watch: {{link}}")
+    form.get_by_role("button", name="Save changes").click()
+    expect(form).not_to_be_visible()
+    saved = next(w for w in alex.call("GET", alex.o("/pathways")) if w["id"] == pathway["id"])
+    assert len(saved["steps"]) == 1 and saved["steps"][0]["kind"] == "message", saved
+    assert saved["steps"][0]["subject"] == "A video from {{hospital}}", saved
+
+    # A message with no words is refused, naming the step.
+    page.get_by_test_id(f"pathway-{name}").get_by_role("button", name="Edit").click()
+    form = page.get_by_test_id("pathway-form")
+    form.get_by_test_id("pathway-step-1").get_by_role("textbox", name="Email subject").fill("")
+    form.get_by_role("button", name="Save changes").click()
+    expect(form.get_by_text("Pathway, step 1: write the text message, the subject and the email.")).to_be_visible()
+
+
+def test_the_pathway_editor_sends_the_hq_once(page: Page, as_user):
+    """S61 answers 1: a pathway holds one "Send the HQ" step, and it is never after the operation."""
+    alex = as_user("Alex Author")
+    name = f"J15 hq {unique()}"
+    alex.call("POST", alex.o("/pathways"), {"name": name})
+    base = sign_in(page.context, "Alex Author")
+    page.goto(f"{base}/pathways")
+    page.get_by_test_id(f"pathway-{name}").get_by_role("button", name="Edit").click()
+    form = page.get_by_test_id("pathway-form")
+    form.get_by_role("button", name="Add the HQ").click()
+    expect(form.get_by_test_id("pathway-step-1")).to_contain_text("42 days before the operation")
+    # A pathway sends the HQ once only, so the button is off once there is one.
+    expect(form.get_by_role("button", name="Add the HQ")).to_be_disabled()
+    form.get_by_role("button", name="Save changes").click()
+    expect(form).not_to_be_visible()
+
+
 def test_the_proms_card_follows_a_change_of_procedure(page: Page, as_user):
     with opted_in(as_user, {"feature.proms": True, "instrument.eq5d5l": True, "instrument.oxfordHip": True, "instrument.oxfordKnee": True}):
         cara = as_user("Cara Clinician")
