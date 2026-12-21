@@ -3,6 +3,7 @@ package pathway_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,7 +72,6 @@ func TestReadKeepsTheIdItIsGiven(t *testing.T) {
 func TestReadRefusesBadSteps(t *testing.T) {
 	cases := []struct{ name, body, want string }{
 		{"not a list", `{}`, "Pathway: the request could not be read."},
-		{"an unknown kind", `[{"kind":"message","anchor":"listing","days":1}]`, "Pathway, step 1: choose a questionnaire, information or a task."},
 		{"an unknown anchor", `[{"kind":"task","anchor":"admission","days":1,"team":"nurse","title":"x"}]`, "Pathway, step 1: choose when it happens."},
 		{"information with the HQ", `[{"kind":"information","anchor":"baseline"}]`,
 			"Pathway, step 1: only a questionnaire can be asked with the HQ; choose a date to count from."},
@@ -229,7 +229,8 @@ func TestOnlyAFormIsHeldBackByTheOptIn(t *testing.T) {
 		{ID: uuid.New(), Kind: pathway.Information, Anchor: pathway.Operation, Days: -7, Content: &video},
 		{ID: uuid.New(), Kind: pathway.Task, Anchor: pathway.Discharge, Days: 2, Team: "nurse", Title: "Ring the patient"},
 	}
-	off := pathway.ForEpisode(steps, settings.Values{})
+	// Care pathways are on here, so only the instruments' own opt-ins hold a step back (S61).
+	off := pathway.ForEpisode(steps, settings.Values{"feature.pathways": json.RawMessage("true")})
 	for i, s := range off {
 		if want := s.Kind == pathway.Form; s.NotAllowed != want {
 			t.Errorf("step %d (%s): notAllowed %v, want %v", i+1, s.Kind, s.NotAllowed, want)
@@ -296,6 +297,202 @@ func TestWaitsFor(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 	if got := pathway.WaitsFor(pathway.Discharge); got != "Waits for discharge" {
+		t.Errorf("%q", got)
+	}
+}
+
+// --- S61: the message and HQ kinds, "flag if not answered", and the pathway's own switch ---
+
+func TestReadStepsOfTheNewKinds(t *testing.T) {
+	steps, problem := read(t, `[
+		{"kind":"hq","anchor":"operation","days":-42},
+		{"kind":"message","anchor":"operation","days":-14,"sms":"Hello {{firstName}}, {{hospital}} has a video for you: {{link}}",
+		 "subject":"A video from {{hospital}}","email":"Hello {{firstName}},\n\nPlease watch this: {{link}}"},
+		{"kind":"form","anchor":"operation","days":-21,"window":14,"instrument":"eq5d5l","flagIfMissed":true}
+	]`)
+	if problem != "" {
+		t.Fatalf("problem: %s", problem)
+	}
+	if len(steps) != 3 {
+		t.Fatalf("got %d steps, want 3", len(steps))
+	}
+	if steps[0].Kind != pathway.HQ || steps[0].Days != -42 {
+		t.Errorf("the HQ step: %+v", steps[0])
+	}
+	if steps[1].Subject != "A video from {{hospital}}" || steps[1].SMS == "" || steps[1].Email == "" {
+		t.Errorf("the message step: %+v", steps[1])
+	}
+	if !steps[2].FlagIfMissed {
+		t.Error("flagIfMissed was dropped")
+	}
+}
+
+func TestReadRefusesTheNewKindsWrong(t *testing.T) {
+	msg := `"sms":"Hi {{firstName}}","subject":"Hi","email":"Hi {{firstName}}"`
+	cases := []struct{ name, body, want string }{
+		{"an unknown kind", `[{"kind":"reminder","anchor":"listing","days":1}]`,
+			"Pathway, step 1: choose a questionnaire, information, a task, a message or the HQ."},
+		{"two HQ steps", `[{"kind":"hq","anchor":"listing","days":1},{"kind":"hq","anchor":"poa","days":-7}]`,
+			"Pathway, step 2: a pathway can send the HQ once only."},
+		{"the HQ with the HQ", `[{"kind":"hq","anchor":"baseline"}]`,
+			"Pathway, step 1: only a questionnaire can be asked with the HQ; choose a date to count from."},
+		{"the HQ after the operation", `[{"kind":"hq","anchor":"operation","days":1}]`,
+			"Pathway, step 1: the HQ is sent before the operation, so choose the operation or earlier."},
+		{"the HQ after discharge", `[{"kind":"hq","anchor":"discharge","days":2}]`,
+			"Pathway, step 1: the HQ is sent before the operation, so choose the operation or earlier."},
+		{"the HQ with words", `[{"kind":"hq","anchor":"listing","days":1,"sms":"Hi"}]`,
+			"Pathway, step 1: the HQ step has a date only; its words are the hospital's invitation message."},
+		{"a message with the HQ", `[{"kind":"message","anchor":"baseline"}]`,
+			"Pathway, step 1: only a questionnaire can be asked with the HQ; choose a date to count from."},
+		{"a message with no words", `[{"kind":"message","anchor":"listing","days":1,"sms":" ","subject":"Hi","email":"Hi"}]`,
+			"Pathway, step 1: write the text message, the subject and the email."},
+		{"a message with no subject", `[{"kind":"message","anchor":"listing","days":1,"sms":"Hi","subject":"","email":"Hi"}]`,
+			"Pathway, step 1: write the text message, the subject and the email."},
+		{"an unknown placeholder", `[{"kind":"message","anchor":"listing","days":1,"sms":"Hi {{name}}","subject":"Hi","email":"Hi"}]`,
+			"Pathway, step 1: {{name}} isn't a placeholder. Use {{firstName}}, {{hospital}} and {{link}}."},
+		{"a message with a team", `[{"kind":"message","anchor":"listing","days":1,` + msg + `,"team":"nurse"}]`,
+			"Pathway, step 1: a message has its own text message and email only."},
+		{"a flag on information", `[{"kind":"information","anchor":"operation","days":-7,"content":"22222222-2222-2222-2222-222222222222","flagIfMissed":true}]`,
+			"Pathway, step 1: only a questionnaire before the operation can be flagged when it isn't answered."},
+		{"a flag after discharge", `[{"kind":"form","anchor":"discharge","days":180,"window":28,"instrument":"eq5d5l","flagIfMissed":true}]`,
+			"Pathway, step 1: only a questionnaire before the operation can be flagged when it isn't answered."},
+		{"a flag on the operation day", `[{"kind":"form","anchor":"operation","days":0,"window":7,"instrument":"eq5d5l","flagIfMissed":true}]`,
+			"Pathway, step 1: only a questionnaire before the operation can be flagged when it isn't answered."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if _, problem := read(t, c.body); problem != c.want {
+				t.Errorf("problem %q, want %q", problem, c.want)
+			}
+		})
+	}
+}
+
+func TestReadRefusesAMessageTooLong(t *testing.T) {
+	long := strings.Repeat("a", pathway.MaxSMS+1)
+	body := fmt.Sprintf(`[{"kind":"message","anchor":"listing","days":1,"sms":%q,"subject":"Hi","email":"Hi"}]`, long)
+	want := fmt.Sprintf("Pathway, step 1: the text message is too long (%d characters at most).", pathway.MaxSMS)
+	if _, problem := read(t, body); problem != want {
+		t.Errorf("problem %q, want %q", problem, want)
+	}
+}
+
+func TestTwoMessagesOnOneDayAreAllowedUnlessTheyAreTheSame(t *testing.T) {
+	two := `[{"kind":"message","anchor":"listing","days":1,"sms":"One {{firstName}}","subject":"One","email":"One"},
+		{"kind":"message","anchor":"listing","days":1,"sms":"Two {{firstName}}","subject":"Two","email":"Two"}]`
+	if _, problem := read(t, two); problem != "" {
+		t.Errorf("two different messages on one day: %s", problem)
+	}
+	same := `[{"kind":"message","anchor":"listing","days":1,"sms":"One","subject":"One","email":"One"},
+		{"kind":"message","anchor":"listing","days":1,"sms":"One","subject":"One","email":"One"}]`
+	if _, problem := read(t, same); problem != "Pathway, step 2: the same as step 1." {
+		t.Errorf("problem %q", problem)
+	}
+}
+
+func TestBeforeTheOperation(t *testing.T) {
+	cases := []struct {
+		anchor string
+		days   int
+		want   bool
+	}{
+		{pathway.Listing, 0, true},
+		{pathway.Listing, 30, true},
+		{pathway.Poa, -7, true},
+		{pathway.Operation, -14, true},
+		{pathway.Operation, 0, false},
+		{pathway.Operation, 1, false},
+		{pathway.Discharge, 180, false},
+		{pathway.Baseline, 0, false},
+	}
+	for _, c := range cases {
+		if got := pathway.BeforeOperation(c.anchor, c.days); got != c.want {
+			t.Errorf("BeforeOperation(%s, %d) = %v, want %v", c.anchor, c.days, got, c.want)
+		}
+	}
+}
+
+// The switch (S61 answers 5): with care pathways off at the hospital, nothing but the
+// questionnaires runs — no HQ step, no messages, no information and no tasks. The questionnaires
+// keep following PROMs and the instrument's own opt-in, exactly as before, because S60 moved every
+// PROMs plan onto a pathway.
+func TestThePathwaySwitchHoldsBackEverythingButTheQuestionnaires(t *testing.T) {
+	proms := settings.Values{"feature.proms": json.RawMessage("true"), "instrument.eq5d5l": json.RawMessage("true")}
+	withPathways := settings.Values{"feature.proms": json.RawMessage("true"), "instrument.eq5d5l": json.RawMessage("true"),
+		"feature.pathways": json.RawMessage("true")}
+	steps := []pathway.Step{
+		{ID: uuid.New(), Kind: pathway.Form, Anchor: pathway.Discharge, Days: 180, Window: 28, Instrument: "eq5d5l"},
+		{ID: uuid.New(), Kind: pathway.Information, Anchor: pathway.Operation, Days: -7, Content: &video},
+		{ID: uuid.New(), Kind: pathway.Task, Anchor: pathway.Discharge, Days: 2, Team: "nurse", Title: "Ring the patient"},
+		{ID: uuid.New(), Kind: pathway.Message, Anchor: pathway.Operation, Days: -14, SMS: "Hi", Subject: "Hi", Email: "Hi"},
+		{ID: uuid.New(), Kind: pathway.HQ, Anchor: pathway.Operation, Days: -42},
+	}
+	off := pathway.ForEpisode(steps, proms)
+	if n := len(pathway.FormSteps(off)); n != 1 {
+		t.Errorf("%d questionnaire steps with the pathway off, want 1", n)
+	}
+	for _, kind := range []string{pathway.Information, pathway.Task, pathway.Message, pathway.HQ} {
+		if n := len(pathway.Allowed(off, kind)); n != 0 {
+			t.Errorf("%d %s steps with the pathway off, want 0", n, kind)
+		}
+	}
+	if _, ok := pathway.HQStep(off); ok {
+		t.Error("an HQ step with the pathway off")
+	}
+	on := pathway.ForEpisode(steps, withPathways)
+	for _, kind := range []string{pathway.Information, pathway.Task, pathway.Message, pathway.HQ} {
+		if n := len(pathway.Allowed(on, kind)); n != 1 {
+			t.Errorf("%d %s steps with the pathway on, want 1", n, kind)
+		}
+	}
+	step, ok := pathway.HQStep(on)
+	if !ok || step.Days != -42 {
+		t.Errorf("the HQ step: %+v, %v", step, ok)
+	}
+	if !pathway.On(withPathways) || pathway.On(proms) {
+		t.Error("On read the switch wrongly")
+	}
+}
+
+// With care pathways on but PROMs off, the questionnaire steps are the only ones held back: the
+// card then shows them as "not used here" (S61 answers 5).
+func TestWithPathwaysOnAndPromsOffOnlyTheQuestionnairesAreHeldBack(t *testing.T) {
+	v := settings.Values{"feature.pathways": json.RawMessage("true")}
+	steps := []pathway.Step{
+		{ID: uuid.New(), Kind: pathway.Form, Anchor: pathway.Discharge, Days: 180, Window: 28, Instrument: "eq5d5l"},
+		{ID: uuid.New(), Kind: pathway.Message, Anchor: pathway.Operation, Days: -14, SMS: "Hi", Subject: "Hi", Email: "Hi"},
+	}
+	got := pathway.ForEpisode(steps, v)
+	if !got[0].NotAllowed {
+		t.Error("the questionnaire step should be held back with PROMs off")
+	}
+	if got[1].NotAllowed {
+		t.Error("the message step should run with care pathways on")
+	}
+}
+
+// The HQ step's day: at once when it has passed, waiting while the operation date isn't known.
+func TestTheHQStepsDay(t *testing.T) {
+	a := anchors()
+	step := pathway.Step{Kind: pathway.HQ, Anchor: pathway.Operation, Days: -42}
+	due, _, known := a.Dates(step, time.UTC)
+	if !known {
+		t.Fatal("the operation date is known")
+	}
+	if got := due.Format("2006-01-02 15:04"); got != "2027-01-18 09:00" {
+		t.Errorf("due %s, want 2027-01-18 09:00", got)
+	}
+	none := pathway.Anchors{Listing: day("2027-01-05")}
+	if _, _, known := none.Dates(step, time.UTC); known {
+		t.Error("the HQ step should wait while the operation date isn't known")
+	}
+}
+
+func TestStepWords(t *testing.T) {
+	if got := pathway.KindWords(pathway.Message); got != "Message" {
+		t.Errorf("%q", got)
+	}
+	if got := pathway.KindWords(pathway.HQ); got != "The HQ" {
 		t.Errorf("%q", got)
 	}
 }

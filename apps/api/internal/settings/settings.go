@@ -178,6 +178,12 @@ var Defs = []Def{
 	{Key: "feature.proms", Label: "PROMs", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false)},
 	{Key: "feature.files", Label: "Files", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(true)},
 	{Key: "feature.observations", Label: "Observations", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(true)},
+	// S61 answers 5: the care pathway's own switch. Off, a pathway's questionnaires still run (they
+	// follow PROMs and each instrument's opt-in), but nothing else does: the HQ goes out when the
+	// episode is made, as it always has, and no message, information, task or missed-form flag
+	// comes from the pathway.
+	{Key: "feature.pathways", Label: "Care pathways", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false),
+		Help: "The pathway's messages, the HQ sent on its day, information, tasks and missed-questionnaire flags. PROMs questionnaires follow the PROMs switch, not this one."},
 	{Key: "instrument.eq5d5l", Label: "EQ-5D-5L (licensed)", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false)},
 	{Key: "instrument.oxfordHip", Label: "Oxford Hip Score (licensed)", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false)},
 	{Key: "instrument.oxfordKnee", Label: "Oxford Knee Score (licensed)", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false)},
@@ -614,6 +620,27 @@ func Fill(v Values, key string, vars map[string]string) (string, error) {
 	return placeholder.ReplaceAllStringFunc(tmpl, func(m string) string {
 		return vars[placeholder.FindStringSubmatch(m)[1]]
 	}), nil
+}
+
+// FillText is Fill for a message that isn't a template setting: a care-pathway message step's own
+// words (S61 answers 2), which the trust writes in the pathway editor. The same one pass, so a
+// value that itself looks like a placeholder stays as typed.
+func FillText(tmpl string, vars map[string]string) string {
+	return placeholder.ReplaceAllStringFunc(tmpl, func(m string) string {
+		return vars[placeholder.FindStringSubmatch(m)[1]]
+	})
+}
+
+// BadPlaceholder is the name of the first {{placeholder}} in text that isn't one of Placeholders,
+// or "" when every one is known. internal/pathway checks a message step's words with it, as
+// Validate checks a template setting's.
+func BadPlaceholder(text string) string {
+	for _, m := range placeholder.FindAllStringSubmatch(text, -1) {
+		if !slices.Contains(Placeholders, m[1]) {
+			return m[1]
+		}
+	}
+	return ""
 }
 
 // Get decodes the setting key in v (the effective values) into dst, e.g. reminders.days into an

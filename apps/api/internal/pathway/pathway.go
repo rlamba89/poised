@@ -40,12 +40,17 @@ const (
 // Anchors in the order the editor and the panel list them: a pathway reads forwards in time.
 var AnchorOrder = []string{Baseline, Listing, Poa, Operation, Discharge}
 
-// The kinds of step (S60 answers 1: S61 adds a message to the patient).
+// The kinds of step (S60 answers 1, S61 answers 1 and 2).
 const (
 	Form        = "form"        // a PROMs instrument or one of the trust's check-ins (S56, S57)
 	Information = "information" // a video or leaflet from the content library (S33), shown on its day
 	Task        = "task"        // a task for one of the hospital's teams (S21)
+	Message     = "message"     // S61: a text and an email to the patient, in the pathway's own words
+	HQ          = "hq"          // S61: the HQ's invitation, sent on this step's day instead of at once
 )
+
+// Kinds in the order the editor offers them.
+var Kinds = []string{Form, Information, Task, Message, HQ}
 
 // The limits a step is checked against.
 const (
@@ -56,7 +61,14 @@ const (
 	MaxWindow     = 90
 	DefaultWindow = 28
 	MaxTaskTitle  = 200
+	// A message step's own words (S61 answers 2), the same limits as the hospital's templates.
+	MaxSMS     = 600
+	MaxSubject = 200
+	MaxEmail   = 5000
 )
+
+// PlaceholderHelp is what a message step's words may use, for the editor and the refusals.
+const PlaceholderHelp = "Use {{firstName}}, {{hospital}} and {{link}}."
 
 // Teams a task step may be for (tasks.team, S21).
 var Teams = []string{"nurse", "anaesthetist", "admin"}
@@ -81,6 +93,15 @@ type Step struct {
 	// A task step makes one task for a team, with its title (S21).
 	Team  string `json:"team,omitempty"`
 	Title string `json:"title,omitempty"`
+	// A message step's own words (S61 answers 2): the text message, and the email's subject and
+	// body, with {{firstName}}, {{hospital}} and an optional {{link}} (the sign-in page).
+	SMS     string `json:"sms,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Email   string `json:"email,omitempty"`
+	// FlagIfMissed: a questionnaire step before the operation raises one amber flag on the episode
+	// when its window closes unanswered (S61 answers 4). After discharge there is nothing new: the
+	// PROMs follow-up worklist and Missed already cover it.
+	FlagIfMissed bool `json:"flagIfMissed,omitempty"`
 }
 
 // Key names a form step's questionnaire: the instrument's id, or "checkin:<id>" (the same key
@@ -96,21 +117,74 @@ func (s Step) Key() string {
 // which is asked with the HQ instead (S57).
 func Scheduled(anchor string) bool { return anchor != "" && anchor != Baseline }
 
-// EpisodeStep is a step as copied onto an episode: NotAllowed when its hospital couldn't use the
-// form's questionnaire when the episode was made, or its procedure last changed (S57 answers 3).
-// Only a form can be NotAllowed: information and tasks have no opt-in of their own.
+// EpisodeStep is a step as copied onto an episode: NotAllowed when its hospital can't use it — a
+// questionnaire whose instrument it hasn't opted in to (S57 answers 3), or anything else while
+// care pathways are off there (S61 answers 5).
 type EpisodeStep struct {
 	Step
 	NotAllowed bool `json:"notAllowed,omitempty"`
+}
+
+// On says whether a hospital uses care pathways at all (feature.pathways, S61 answers 5). Off, the
+// questionnaires still run — S60 moved every PROMs plan onto a pathway — but nothing else does: no
+// HQ step (the invite goes at once, as before), no messages, no information, no tasks and no flags.
+func On(v settings.Values) bool {
+	var b bool
+	return settings.Get(v, "feature.pathways", &b) == nil && b
+}
+
+// UsableAt says whether a step runs at a hospital with these settings now: a questionnaire needs
+// PROMs and its instrument's opt-in (PRM-08), everything else needs care pathways on.
+func UsableAt(s Step, v settings.Values) bool {
+	if s.Kind == Form {
+		return proms.AllowedKey(v, s.Key())
+	}
+	return On(v)
 }
 
 // ForEpisode is a pathway's steps copied onto an episode at a hospital with these settings.
 func ForEpisode(steps []Step, v settings.Values) []EpisodeStep {
 	out := make([]EpisodeStep, 0, len(steps))
 	for _, s := range steps {
-		out = append(out, EpisodeStep{Step: s, NotAllowed: s.Kind == Form && !proms.AllowedKey(v, s.Key())})
+		out = append(out, EpisodeStep{Step: s, NotAllowed: !UsableAt(s, v)})
 	}
 	return out
+}
+
+// Remark is the episode's stored steps marked against a hospital's settings **now**: the opt-ins
+// and the switch may both have changed since the episode was made, and every caller reads them at
+// the moment the step falls due (S57 answers 3, S61 answers 5).
+func Remark(steps []EpisodeStep, v settings.Values) []EpisodeStep {
+	out := make([]EpisodeStep, 0, len(steps))
+	for _, s := range steps {
+		out = append(out, EpisodeStep{Step: s.Step, NotAllowed: !UsableAt(s.Step, v)})
+	}
+	return out
+}
+
+// HQStep is the episode's "Send the HQ" step, if it has one its hospital may use (S61 answers 1):
+// at most one per pathway, so there is never a choice to make.
+func HQStep(steps []EpisodeStep) (Step, bool) {
+	hq := Allowed(steps, HQ)
+	if len(hq) == 0 {
+		return Step{}, false
+	}
+	return hq[0], true
+}
+
+// BeforeOperation says whether a step's time point is before the operation, which is what may be
+// flagged when a questionnaire isn't answered (S61 answers 4) and how far the HQ step may go
+// (answers 1). Listing and the POA date always come before it; the operation anchor itself only
+// with a negative offset, because the day of the operation is not before it. A baseline has no
+// date at all, so it is never "before" anything.
+func BeforeOperation(anchor string, days int) bool {
+	switch anchor {
+	case Listing, Poa:
+		return true
+	case Operation:
+		return days < 0
+	}
+	return false
 }
 
 // Allowed are the episode's steps of one kind its hospital may use, in time order (earliest
@@ -181,6 +255,10 @@ func Read(raw json.RawMessage, checkIns, content map[uuid.UUID]bool) ([]Step, st
 				return nil, stepProblem(i, fmt.Sprintf("the same step as step %d.", j+1))
 			case earlier.same(s):
 				return nil, stepProblem(i, fmt.Sprintf("the same as step %d.", j+1))
+			// The HQ is sent once, so a pathway holds one HQ step (S61 answers 1): with two, which
+			// one sent the invite and which one did nothing would be unreadable.
+			case earlier.Kind == HQ && s.Kind == HQ:
+				return nil, stepProblem(i, "a pathway can send the HQ once only.")
 			}
 		}
 		steps = append(steps, s)
@@ -202,6 +280,10 @@ func (s Step) what() string {
 		return s.Key()
 	case Information:
 		return s.Content.String()
+	case Message:
+		return s.SMS + "\x00" + s.Subject + "\x00" + s.Email
+	case HQ:
+		return HQ // a pathway sends the HQ once only, whatever its timing
 	default:
 		return s.Team + ":" + s.Title
 	}
@@ -213,8 +295,8 @@ func stepProblem(i int, msg string) string {
 
 // problem is the step's own shape, in plain words, or "".
 func (s *Step) problem(checkIns, content map[uuid.UUID]bool) string {
-	if !slices.Contains([]string{Form, Information, Task}, s.Kind) {
-		return "choose a questionnaire, information or a task."
+	if !slices.Contains(Kinds, s.Kind) {
+		return "choose a questionnaire, information, a task, a message or the HQ."
 	}
 	if !slices.Contains(AnchorOrder, s.Anchor) {
 		return "choose when it happens."
@@ -238,9 +320,22 @@ func (s *Step) problem(checkIns, content map[uuid.UUID]bool) string {
 			return "only a questionnaire stays open for a window of days."
 		}
 	}
+	if s.FlagIfMissed && (s.Kind != Form || !BeforeOperation(s.Anchor, s.Days)) {
+		return "only a questionnaire before the operation can be flagged when it isn't answered."
+	}
 	switch s.Kind {
 	case Form:
 		return s.formProblem(checkIns)
+	case HQ:
+		switch {
+		case s.Content != nil || s.Instrument != "" || s.CheckIn != nil || s.Team != "" || s.Title != "" ||
+			s.SMS != "" || s.Subject != "" || s.Email != "":
+			return "the HQ step has a date only; its words are the hospital's invitation message."
+		case !BeforeOperation(s.Anchor, s.Days) && !(s.Anchor == Operation && s.Days == 0):
+			return "the HQ is sent before the operation, so choose the operation or earlier."
+		}
+	case Message:
+		return s.messageProblem()
 	case Information:
 		switch {
 		case s.Content == nil || s.Instrument != "" || s.CheckIn != nil || s.Team != "" || s.Title != "":
@@ -259,6 +354,31 @@ func (s *Step) problem(checkIns, content map[uuid.UUID]bool) string {
 			return "enter what the task says."
 		case len([]rune(s.Title)) > MaxTaskTitle:
 			return fmt.Sprintf("the task is too long (%d characters at most).", MaxTaskTitle)
+		}
+	}
+	return ""
+}
+
+// messageProblem checks a message step's own words (S61 answers 2): a text message, a subject and
+// an email, each within the hospital templates' limits, using the same placeholders. {{link}} is
+// optional (the sign-in page), because not every message asks the patient to do something.
+func (s *Step) messageProblem() string {
+	if s.Content != nil || s.Instrument != "" || s.CheckIn != nil || s.Team != "" || s.Title != "" {
+		return "a message has its own text message and email only."
+	}
+	s.SMS, s.Subject, s.Email = strings.TrimSpace(s.SMS), strings.TrimSpace(s.Subject), strings.TrimSpace(s.Email)
+	if s.SMS == "" || s.Subject == "" || s.Email == "" {
+		return "write the text message, the subject and the email."
+	}
+	for _, part := range []struct {
+		text, what string
+		max        int
+	}{{s.SMS, "text message", MaxSMS}, {s.Subject, "subject", MaxSubject}, {s.Email, "email", MaxEmail}} {
+		if len([]rune(part.text)) > part.max {
+			return fmt.Sprintf("the %s is too long (%d characters at most).", part.what, part.max)
+		}
+		if bad := settings.BadPlaceholder(part.text); bad != "" {
+			return fmt.Sprintf("{{%s}} isn't a placeholder. %s", bad, PlaceholderHelp)
 		}
 	}
 	return ""
@@ -347,6 +467,37 @@ func AnchorWords(anchor string) string {
 	return anchor
 }
 
+// KindWords is what a step is, in words: "Questionnaire", "Information", "Task", "Message",
+// "The HQ" (packages/clinical's kindWords says the same in the browser).
+func KindWords(kind string) string {
+	switch kind {
+	case Form:
+		return "Questionnaire"
+	case Information:
+		return "Information"
+	case Task:
+		return "Task"
+	case Message:
+		return "Message"
+	case HQ:
+		return "The HQ"
+	}
+	return kind
+}
+
+// MaxFlagName is what episode_flags.name holds (migration 00034).
+const MaxFlagName = 100
+
+// FlagName is the amber flag a questionnaire before the operation raises when it isn't answered
+// (S61 answers 4): "Not answered: Oxford Hip Score", cut to what a flag's name holds.
+func FlagName(questionnaire string) string {
+	name := "Not answered: " + questionnaire
+	if r := []rune(name); len(r) > MaxFlagName {
+		name = string(r[:MaxFlagName-1]) + "…"
+	}
+	return name
+}
+
 // WaitsFor is what the panel says about a step whose anchor date isn't known yet: "Waits for the
 // operation date" (S60 answers 3).
 func WaitsFor(anchor string) string {
@@ -395,4 +546,27 @@ func FormsNote(n int64, afterDischarge bool, what string) string {
 		return "Questionnaire " + what
 	}
 	return fmt.Sprintf("%d questionnaires %s", n, what)
+}
+
+// ClosedNote is the line for questionnaires ended without an answer because the episode was
+// cancelled or archived, or the account closed (S58 question 6), or "" for none. It is here, not
+// in the handlers, because the auto-archive job writes the same line as a clinician's Archive does
+// (S58 verification 3, finding 3), and because a pathway asks some of them before the operation,
+// where "PROMs follow-up" is wrong (S61 test report 1, F4).
+func ClosedNote(n int64, afterDischarge bool, reason string) string {
+	if n == 0 {
+		return ""
+	}
+	return FormsNote(n, afterDischarge, "closed: "+reason)
+}
+
+// AfterDischarge says whether every one of the forms is a PROMs follow-up after discharge, which is
+// the only case S58's own wording fits. anchors and offsets are read pairwise.
+func AfterDischarge(steps []Step) bool {
+	for _, step := range steps {
+		if step.Anchor != Discharge || step.Days <= 0 {
+			return false
+		}
+	}
+	return true
 }
