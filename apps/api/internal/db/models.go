@@ -177,11 +177,12 @@ type EpisodeFlag struct {
 	ID            uuid.UUID          `json:"id"`
 	EpisodeID     uuid.UUID          `json:"episodeId"`
 	Name          string             `json:"name"`
-	Rule          string             `json:"rule"`
+	Rule          *string            `json:"rule"`
 	CreatedAt     time.Time          `json:"createdAt"`
 	ClearedBy     uuid.NullUUID      `json:"clearedBy"`
 	ClearedAt     pgtype.Timestamptz `json:"clearedAt"`
 	ClearedReason *string            `json:"clearedReason"`
+	PathwayStep   uuid.NullUUID      `json:"pathwayStep"`
 }
 
 type EpisodeForm struct {
@@ -241,6 +242,13 @@ type EpisodeStatusEvent struct {
 	Rule       *string            `json:"rule"`
 	UndoneAt   pgtype.Timestamptz `json:"undoneAt"`
 	CreatedAt  time.Time          `json:"createdAt"`
+}
+
+type EpisodeStepMessage struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	Step      uuid.UUID `json:"step"`
+	TriedAt   time.Time `json:"triedAt"`
+	Sent      bool      `json:"sent"`
 }
 
 type File struct {

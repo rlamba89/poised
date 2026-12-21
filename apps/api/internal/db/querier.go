@@ -79,6 +79,10 @@ type Querier interface {
 	// auto-archive, S22), with no user. at: when, for a job run as of its own time (S22 test report 1,
 	// F-2); NULL is now.
 	AddStatusEvent(ctx context.Context, arg AddStatusEventParams) error
+	// The amber flag a questionnaire before the operation raises when its window closes unanswered
+	// (S61 answers 4). No row: that step has already raised it, cleared or not — it is never raised
+	// twice.
+	AddStepFlag(ctx context.Context, arg AddStepFlagParams) (int64, error)
 	// --- Task steps (S60) ---
 	// One task step's task, made by the pathway job on its day. No row if the episode already has that
 	// step's task: a step makes its task once.
@@ -115,6 +119,10 @@ type Querier interface {
 	// (several files shared within a few minutes send one message). One statement, so of two shares at
 	// once only one claims it (the second waits for the row, then finds it claimed). 0 rows: claimed recently.
 	ClaimFileMessage(ctx context.Context, arg ClaimFileMessageParams) (int64, error)
+	// --- Message steps and the HQ step (session S61) ---
+	// Takes a step's message before it's sent, so it goes once even if two runners decide together (as
+	// S58's forms are taken). No row: it has already been tried, and it is never retried.
+	ClaimStepMessage(ctx context.Context, arg ClaimStepMessageParams) (int64, error)
 	// No row: it's already cleared. The caller holds LockEpisodeStatus.
 	ClearEpisodeFlag(ctx context.Context, arg ClearEpisodeFlagParams) (int64, error)
 	// The items copied from the episode's procedure, before its new procedure's are copied.
@@ -125,11 +133,15 @@ type Querier interface {
 	// (PRM-08). No row: it was answered or ended meanwhile.
 	CloseFollowupForm(ctx context.Context, arg CloseFollowupFormParams) (int64, error)
 	// Every open follow-up of the episode ends without an answer: opted out (question 4), or closed
-	// because the episode was cancelled or archived, or the account closed (question 6).
-	CloseOpenFollowups(ctx context.Context, arg CloseOpenFollowupsParams) (int64, error)
+	// because the episode was cancelled or archived, or the account closed (question 6). It returns
+	// each one's time point, because the General notes line calls a questionnaire asked before the
+	// operation a questionnaire, not a "PROMs follow-up" (S61 test report 1, F4).
+	CloseOpenFollowups(ctx context.Context, arg CloseOpenFollowupsParams) ([]CloseOpenFollowupsRow, error)
 	// The account closed, so there's nobody to ask: every open PROMs follow-up of the records'
-	// episodes ends without an answer (S58 question 6). Returns each episode, for its General notes.
-	CloseRecordsFollowupForms(ctx context.Context, arg CloseRecordsFollowupFormsParams) ([]uuid.UUID, error)
+	// episodes ends without an answer (S58 question 6). Returns each episode with the form's time
+	// point, for its General notes line (S61 test report 1, F4: one asked before the operation isn't a
+	// "PROMs follow-up").
+	CloseRecordsFollowupForms(ctx context.Context, arg CloseRecordsFollowupFormsParams) ([]CloseRecordsFollowupFormsRow, error)
 	CompleteReview(ctx context.Context, arg CompleteReviewParams) (int64, error)
 	// No row: it's already done.
 	CompleteTask(ctx context.Context, arg CompleteTaskParams) (int64, error)
@@ -260,6 +272,8 @@ type Querier interface {
 	// The episode's steps with everything the timeline needs: its anchor dates, its hospital's name and
 	// time zone, and its PROMs opt-out (PRM-04).
 	EpisodePathway(ctx context.Context, id uuid.UUID) (EpisodePathwayRow, error)
+	// The episode's steps that have already sent their message, and how it went.
+	EpisodeStepMessages(ctx context.Context, episodeID uuid.UUID) ([]EpisodeStepMessagesRow, error)
 	// The steps of this episode that have already made their task.
 	EpisodeStepTasks(ctx context.Context, episodeID uuid.UUID) ([]uuid.NullUUID, error)
 	// AWS reported that a message wasn't delivered (S17). No row: it isn't an episode's message (a
@@ -789,7 +803,8 @@ type Querier interface {
 	RemoveFile(ctx context.Context, arg RemoveFileParams) (int64, error)
 	// Staff turn the follow-ups back on at the patient's request (question 4): the ones opted out
 	// whose window hasn't closed are open again, keeping what was already sent, so no message repeats.
-	ReopenFollowups(ctx context.Context, arg ReopenFollowupsParams) (int64, error)
+	// It returns each one's time point, for the General notes line's wording (S61 test report 1, F4).
+	ReopenFollowups(ctx context.Context, arg ReopenFollowupsParams) ([]ReopenFollowupsRow, error)
 	// No row: it's already open.
 	ReopenTask(ctx context.Context, arg ReopenTaskParams) (int64, error)
 	// A rule requires the anaesthetist's ASA grade before Ready for admission (S43). No row: a rule
@@ -926,6 +941,8 @@ type Querier interface {
 	// After the right date of birth: a session for the person's account (all their records), tied
 	// to the link it was opened with.
 	StartPatientSession(ctx context.Context, arg StartPatientSessionParams) (uuid.UUID, error)
+	// How the step's message went, for the Pathway panel.
+	StepMessageSent(ctx context.Context, arg StepMessageSentParams) error
 	// Submits the HQ form, freezing the patient's answers, and moves its episode to Ready for review.
 	// submitted_by: the staff member who sent it on the patient's behalf (PAT-09), NULL for the patient.
 	// No row: the form was already submitted.

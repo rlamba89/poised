@@ -938,3 +938,106 @@ INSERT INTO jobs (kind, episode_id, run_at) VALUES ('proms_followup', '00000000-
 		m.UpTo(t, 50)
 	})
 }
+
+// Migration 00051 (S61): the step messages table, the pathway kind on episode_messages, and the
+// amber flag a pathway step raises — one per step, whatever its name, and never twice.
+func TestPathwayMessagesMigration(t *testing.T) {
+	t.Parallel()
+	m := apitest.NewMigrations(t, 50)
+	const setup = `
+INSERT INTO orgs (id, name, code) VALUES ('00000000-0000-0000-0000-00000000005a', 'Trust', 'M51');
+INSERT INTO hospitals (id, org_id, name) VALUES ('00000000-0000-0000-0000-00000000005b', '00000000-0000-0000-0000-00000000005a', 'Hospital');
+INSERT INTO users (id, name, email) VALUES ('00000000-0000-0000-0000-00000000005c', 'Cara', 'cara51@example.test');
+INSERT INTO patients (id, org_id, first_name, last_name, date_of_birth, sex)
+VALUES ('00000000-0000-0000-0000-00000000005d', '00000000-0000-0000-0000-00000000005a', 'Sam', 'Smith', '1970-01-01', 'unknown');
+INSERT INTO episodes (id, org_id, hospital_id, patient_id, status, created_by)
+VALUES ('00000000-0000-0000-0000-00000000005e', '00000000-0000-0000-0000-00000000005a', '00000000-0000-0000-0000-00000000005b',
+        '00000000-0000-0000-0000-00000000005d', 'hq_not_complete', '00000000-0000-0000-0000-00000000005c');
+INSERT INTO episode_flags (episode_id, name, rule) VALUES ('00000000-0000-0000-0000-00000000005e', 'Anaesthetic review', 'r1');
+`
+	if _, err := m.DB.Exec(t.Context(), setup); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	m.UpTo(t, 51)
+	const episode = "'00000000-0000-0000-0000-00000000005e'"
+	const step = "'00000000-0000-0000-0000-00000000005f'"
+
+	t.Run("a step's message is claimed once", func(t *testing.T) {
+		if _, err := m.DB.Exec(t.Context(), `INSERT INTO episode_step_messages (episode_id, step) VALUES (`+episode+`, `+step+`)`); err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		tag, err := m.DB.Exec(t.Context(), `INSERT INTO episode_step_messages (episode_id, step) VALUES (`+episode+`, `+step+`)
+			ON CONFLICT DO NOTHING`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n = tag.RowsAffected(); n != 0 {
+			t.Errorf("the second claim wrote %d rows", n)
+		}
+	})
+
+	t.Run("a pathway message can be recorded", func(t *testing.T) {
+		if _, err := m.DB.Exec(t.Context(), `INSERT INTO episode_messages (episode_id, kind, channel, created_at)
+			VALUES (`+episode+`, 'pathway', 'sms', now())`); err != nil {
+			t.Fatalf("a pathway message: %v", err)
+		}
+		if _, err := m.DB.Exec(t.Context(), `INSERT INTO episode_messages (episode_id, kind, channel, created_at)
+			VALUES (`+episode+`, 'nonsense', 'sms', now())`); err == nil {
+			t.Error("an unknown kind was allowed")
+		}
+	})
+
+	t.Run("a step's flag is raised once, cleared or not", func(t *testing.T) {
+		if _, err := m.DB.Exec(t.Context(), `INSERT INTO episode_flags (episode_id, name, pathway_step)
+			VALUES (`+episode+`, 'Not answered: EQ-5D-5L', `+step+`)`); err != nil {
+			t.Fatal(err)
+		}
+		// Cleared, and the step still can't raise another.
+		if _, err := m.DB.Exec(t.Context(), `UPDATE episode_flags SET cleared_by = '00000000-0000-0000-0000-00000000005c',
+			cleared_at = now(), cleared_reason = 'rung' WHERE pathway_step = `+step); err != nil {
+			t.Fatal(err)
+		}
+		tag, err := m.DB.Exec(t.Context(), `INSERT INTO episode_flags (episode_id, name, pathway_step)
+			VALUES (`+episode+`, 'Not answered: EQ-5D-5L', `+step+`) ON CONFLICT DO NOTHING`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tag.RowsAffected() != 0 {
+			t.Error("the step raised a second flag")
+		}
+		// A flag is a rule's or a step's, never both and never neither.
+		for name, sql := range map[string]string{
+			"both":    `INSERT INTO episode_flags (episode_id, name, rule, pathway_step) VALUES (` + episode + `, 'x', 'r', gen_random_uuid())`,
+			"neither": `INSERT INTO episode_flags (episode_id, name) VALUES (` + episode + `, 'x')`,
+		} {
+			if _, err := m.DB.Exec(t.Context(), sql); err == nil {
+				t.Errorf("a flag with %s was allowed", name)
+			}
+		}
+	})
+
+	t.Run("down takes the step's flags and messages away, keeping the rules'", func(t *testing.T) {
+		m.DownTo(t, 50)
+		var names []string
+		rows, err := m.DB.Query(t.Context(), `SELECT name FROM episode_flags WHERE episode_id = `+episode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, s)
+		}
+		rows.Close()
+		if !slices.Equal(names, []string{"Anaesthetic review"}) {
+			t.Errorf("flags after down = %v, want the rule's only", names)
+		}
+		if _, err := m.DB.Exec(t.Context(), `SELECT 1 FROM episode_step_messages`); err == nil {
+			t.Error("down: the table is still there")
+		}
+		m.UpTo(t, 51)
+	})
+}

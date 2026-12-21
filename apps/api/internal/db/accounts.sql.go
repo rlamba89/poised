@@ -95,7 +95,7 @@ UPDATE episode_forms f SET status = 'closed', closed_reason = $1
 FROM episodes e
 WHERE e.id = f.episode_id AND e.patient_id = ANY($2::uuid[])
   AND f.kind = 'proms' AND f.proms_at <> 'baseline' AND f.status = 'open'
-RETURNING f.episode_id
+RETURNING f.episode_id, f.proms_at::text AS proms_at, coalesce(f.proms_days, 0)::int AS proms_days
 `
 
 type CloseRecordsFollowupFormsParams struct {
@@ -103,21 +103,29 @@ type CloseRecordsFollowupFormsParams struct {
 	PatientIds []uuid.UUID `json:"patientIds"`
 }
 
+type CloseRecordsFollowupFormsRow struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	PromsAt   string    `json:"promsAt"`
+	PromsDays int32     `json:"promsDays"`
+}
+
 // The account closed, so there's nobody to ask: every open PROMs follow-up of the records'
-// episodes ends without an answer (S58 question 6). Returns each episode, for its General notes.
-func (q *Queries) CloseRecordsFollowupForms(ctx context.Context, arg CloseRecordsFollowupFormsParams) ([]uuid.UUID, error) {
+// episodes ends without an answer (S58 question 6). Returns each episode with the form's time
+// point, for its General notes line (S61 test report 1, F4: one asked before the operation isn't a
+// "PROMs follow-up").
+func (q *Queries) CloseRecordsFollowupForms(ctx context.Context, arg CloseRecordsFollowupFormsParams) ([]CloseRecordsFollowupFormsRow, error) {
 	rows, err := q.db.Query(ctx, closeRecordsFollowupForms, arg.Reason, arg.PatientIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []uuid.UUID{}
+	items := []CloseRecordsFollowupFormsRow{}
 	for rows.Next() {
-		var episode_id uuid.UUID
-		if err := rows.Scan(&episode_id); err != nil {
+		var i CloseRecordsFollowupFormsRow
+		if err := rows.Scan(&i.EpisodeID, &i.PromsAt, &i.PromsDays); err != nil {
 			return nil, err
 		}
-		items = append(items, episode_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

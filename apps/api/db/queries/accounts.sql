@@ -204,12 +204,14 @@ WHERE kind IN ('followup', 'pathway') AND done_at IS NULL
 
 -- name: CloseRecordsFollowupForms :many
 -- The account closed, so there's nobody to ask: every open PROMs follow-up of the records'
--- episodes ends without an answer (S58 question 6). Returns each episode, for its General notes.
+-- episodes ends without an answer (S58 question 6). Returns each episode with the form's time
+-- point, for its General notes line (S61 test report 1, F4: one asked before the operation isn't a
+-- "PROMs follow-up").
 UPDATE episode_forms f SET status = 'closed', closed_reason = sqlc.arg(reason)
 FROM episodes e
 WHERE e.id = f.episode_id AND e.patient_id = ANY(sqlc.arg(patient_ids)::uuid[])
   AND f.kind = 'proms' AND f.proms_at <> 'baseline' AND f.status = 'open'
-RETURNING f.episode_id;
+RETURNING f.episode_id, f.proms_at::text AS proms_at, coalesce(f.proms_days, 0)::int AS proms_days;
 
 -- name: RevokeAccountSigninLinks :exec
 -- Unused sign-in links to the account's mobile or email stop working, unless another account

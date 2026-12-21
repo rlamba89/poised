@@ -50,6 +50,29 @@ func (q *Queries) AddPathwayInfo(ctx context.Context, arg AddPathwayInfoParams) 
 	return err
 }
 
+const addStepFlag = `-- name: AddStepFlag :execrows
+INSERT INTO episode_flags (episode_id, name, pathway_step)
+VALUES ($1, $2, $3)
+ON CONFLICT (episode_id, pathway_step) WHERE pathway_step IS NOT NULL DO NOTHING
+`
+
+type AddStepFlagParams struct {
+	EpisodeID uuid.UUID     `json:"episodeId"`
+	Name      string        `json:"name"`
+	Step      uuid.NullUUID `json:"step"`
+}
+
+// The amber flag a questionnaire before the operation raises when its window closes unanswered
+// (S61 answers 4). No row: that step has already raised it, cleared or not — it is never raised
+// twice.
+func (q *Queries) AddStepFlag(ctx context.Context, arg AddStepFlagParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addStepFlag, arg.EpisodeID, arg.Name, arg.Step)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addStepTask = `-- name: AddStepTask :execrows
 
 INSERT INTO tasks (episode_id, title, team, created_by_step)
@@ -74,6 +97,30 @@ func (q *Queries) AddStepTask(ctx context.Context, arg AddStepTaskParams) (int64
 		arg.Team,
 		arg.Step,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const claimStepMessage = `-- name: ClaimStepMessage :execrows
+
+INSERT INTO episode_step_messages (episode_id, step, tried_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (episode_id, step) DO NOTHING
+`
+
+type ClaimStepMessageParams struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	Step      uuid.UUID `json:"step"`
+	Now       time.Time `json:"now"`
+}
+
+// --- Message steps and the HQ step (session S61) ---
+// Takes a step's message before it's sent, so it goes once even if two runners decide together (as
+// S58's forms are taken). No row: it has already been tried, and it is never retried.
+func (q *Queries) ClaimStepMessage(ctx context.Context, arg ClaimStepMessageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimStepMessage, arg.EpisodeID, arg.Step, arg.Now)
 	if err != nil {
 		return 0, err
 	}
@@ -152,15 +199,21 @@ func (q *Queries) DropPathwayInfoSteps(ctx context.Context, arg DropPathwayInfoS
 }
 
 const episodePathway = `-- name: EpisodePathway :one
-SELECT e.pathway, e.proms_with_hq, e.created_at, e.poa_date, e.planned_date, e.discharged_at, e.status,
+SELECT e.org_id, e.hospital_id, e.pathway, e.proms_with_hq, e.created_at, e.poa_date, e.planned_date, e.discharged_at, e.status,
        h.name AS hospital_name, h.timezone,
+       -- S61: the HQ step sends the invite on its day, so everything that schedules the steps needs
+       -- to know whether one has already reached the patient, or the HQ has been sent anyway.
+       e.invited_at, f.submitted_at AS hq_submitted_at,
        e.proms_opted_out_at, e.proms_opted_out_by, e.proms_opted_out_reason, u.name AS proms_opted_out_by_name
 FROM episodes e JOIN hospitals h ON h.id = e.hospital_id
+JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'hq'
 LEFT JOIN users u ON u.id = e.proms_opted_out_by
 WHERE e.id = $1
 `
 
 type EpisodePathwayRow struct {
+	OrgID               uuid.UUID          `json:"orgId"`
+	HospitalID          uuid.UUID          `json:"hospitalId"`
 	Pathway             json.RawMessage    `json:"pathway"`
 	PromsWithHq         bool               `json:"promsWithHq"`
 	CreatedAt           time.Time          `json:"createdAt"`
@@ -170,6 +223,8 @@ type EpisodePathwayRow struct {
 	Status              string             `json:"status"`
 	HospitalName        string             `json:"hospitalName"`
 	Timezone            *string            `json:"timezone"`
+	InvitedAt           pgtype.Timestamptz `json:"invitedAt"`
+	HqSubmittedAt       pgtype.Timestamptz `json:"hqSubmittedAt"`
 	PromsOptedOutAt     pgtype.Timestamptz `json:"promsOptedOutAt"`
 	PromsOptedOutBy     uuid.NullUUID      `json:"promsOptedOutBy"`
 	PromsOptedOutReason string             `json:"promsOptedOutReason"`
@@ -182,6 +237,8 @@ func (q *Queries) EpisodePathway(ctx context.Context, id uuid.UUID) (EpisodePath
 	row := q.db.QueryRow(ctx, episodePathway, id)
 	var i EpisodePathwayRow
 	err := row.Scan(
+		&i.OrgID,
+		&i.HospitalID,
 		&i.Pathway,
 		&i.PromsWithHq,
 		&i.CreatedAt,
@@ -191,12 +248,45 @@ func (q *Queries) EpisodePathway(ctx context.Context, id uuid.UUID) (EpisodePath
 		&i.Status,
 		&i.HospitalName,
 		&i.Timezone,
+		&i.InvitedAt,
+		&i.HqSubmittedAt,
 		&i.PromsOptedOutAt,
 		&i.PromsOptedOutBy,
 		&i.PromsOptedOutReason,
 		&i.PromsOptedOutByName,
 	)
 	return i, err
+}
+
+const episodeStepMessages = `-- name: EpisodeStepMessages :many
+SELECT step, tried_at, sent FROM episode_step_messages WHERE episode_id = $1
+`
+
+type EpisodeStepMessagesRow struct {
+	Step    uuid.UUID `json:"step"`
+	TriedAt time.Time `json:"triedAt"`
+	Sent    bool      `json:"sent"`
+}
+
+// The episode's steps that have already sent their message, and how it went.
+func (q *Queries) EpisodeStepMessages(ctx context.Context, episodeID uuid.UUID) ([]EpisodeStepMessagesRow, error) {
+	rows, err := q.db.Query(ctx, episodeStepMessages, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EpisodeStepMessagesRow{}
+	for rows.Next() {
+		var i EpisodeStepMessagesRow
+		if err := rows.Scan(&i.Step, &i.TriedAt, &i.Sent); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const episodeStepTasks = `-- name: EpisodeStepTasks :many
@@ -403,6 +493,23 @@ type SetEpisodePathwayParams struct {
 // use its questionnaire (S57 answers 3).
 func (q *Queries) SetEpisodePathway(ctx context.Context, arg SetEpisodePathwayParams) error {
 	_, err := q.db.Exec(ctx, setEpisodePathway, arg.Steps, arg.WithHq, arg.ID)
+	return err
+}
+
+const stepMessageSent = `-- name: StepMessageSent :exec
+UPDATE episode_step_messages SET sent = $1
+WHERE episode_id = $2 AND step = $3
+`
+
+type StepMessageSentParams struct {
+	Sent      bool      `json:"sent"`
+	EpisodeID uuid.UUID `json:"episodeId"`
+	Step      uuid.UUID `json:"step"`
+}
+
+// How the step's message went, for the Pathway panel.
+func (q *Queries) StepMessageSent(ctx context.Context, arg StepMessageSentParams) error {
+	_, err := q.db.Exec(ctx, stepMessageSent, arg.Sent, arg.EpisodeID, arg.Step)
 	return err
 }
 

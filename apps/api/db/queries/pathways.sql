@@ -57,10 +57,14 @@ UPDATE episodes SET pathway = sqlc.arg(steps), proms_with_hq = sqlc.arg(with_hq)
 -- name: EpisodePathway :one
 -- The episode's steps with everything the timeline needs: its anchor dates, its hospital's name and
 -- time zone, and its PROMs opt-out (PRM-04).
-SELECT e.pathway, e.proms_with_hq, e.created_at, e.poa_date, e.planned_date, e.discharged_at, e.status,
+SELECT e.org_id, e.hospital_id, e.pathway, e.proms_with_hq, e.created_at, e.poa_date, e.planned_date, e.discharged_at, e.status,
        h.name AS hospital_name, h.timezone,
+       -- S61: the HQ step sends the invite on its day, so everything that schedules the steps needs
+       -- to know whether one has already reached the patient, or the HQ has been sent anyway.
+       e.invited_at, f.submitted_at AS hq_submitted_at,
        e.proms_opted_out_at, e.proms_opted_out_by, e.proms_opted_out_reason, u.name AS proms_opted_out_by_name
 FROM episodes e JOIN hospitals h ON h.id = e.hospital_id
+JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'hq'
 LEFT JOIN users u ON u.id = e.proms_opted_out_by
 WHERE e.id = $1;
 
@@ -111,3 +115,29 @@ UPDATE episodes SET pathway = (
     FROM jsonb_array_elements(pathway) WITH ORDINALITY AS s(value, ord)
     WHERE NOT (s.value->>'kind' = 'information' AND s.value->>'content' = sqlc.arg(content_item_id)::text))
 WHERE id = sqlc.arg(episode_id);
+
+-- --- Message steps and the HQ step (session S61) ---
+
+-- name: ClaimStepMessage :execrows
+-- Takes a step's message before it's sent, so it goes once even if two runners decide together (as
+-- S58's forms are taken). No row: it has already been tried, and it is never retried.
+INSERT INTO episode_step_messages (episode_id, step, tried_at)
+VALUES (sqlc.arg(episode_id), sqlc.arg(step), sqlc.arg(now))
+ON CONFLICT (episode_id, step) DO NOTHING;
+
+-- name: StepMessageSent :exec
+-- How the step's message went, for the Pathway panel.
+UPDATE episode_step_messages SET sent = sqlc.arg(sent)
+WHERE episode_id = sqlc.arg(episode_id) AND step = sqlc.arg(step);
+
+-- name: EpisodeStepMessages :many
+-- The episode's steps that have already sent their message, and how it went.
+SELECT step, tried_at, sent FROM episode_step_messages WHERE episode_id = $1;
+
+-- name: AddStepFlag :execrows
+-- The amber flag a questionnaire before the operation raises when its window closes unanswered
+-- (S61 answers 4). No row: that step has already raised it, cleared or not — it is never raised
+-- twice.
+INSERT INTO episode_flags (episode_id, name, pathway_step)
+VALUES (sqlc.arg(episode_id), sqlc.arg(name), sqlc.arg(step))
+ON CONFLICT (episode_id, pathway_step) WHERE pathway_step IS NOT NULL DO NOTHING;

@@ -258,11 +258,16 @@ func (q *Queries) GetFollowup(ctx context.Context, id uuid.UUID) (GetFollowupRow
 const getPathwayEpisode = `-- name: GetPathwayEpisode :one
 SELECT e.id, e.org_id, e.hospital_id, e.proms_opted_out_at, e.pathway,
        e.created_at, e.poa_date, e.planned_date, e.discharged_at,
+       -- S61: the HQ step sends the invite on its day, so the job needs to know whether one has
+       -- already reached the patient (invited_at) and whether the HQ has been sent anyway (staff
+       -- can fill it in for them without an invite).
+       e.invited_at, f.submitted_at AS hq_submitted_at,
        (o.status = 'active' AND h.status = 'active')::boolean AS open,
        h.timezone, h.settings AS hospital_settings, o.settings AS org_settings
 FROM episodes e
 JOIN hospitals h ON h.id = e.hospital_id
 JOIN orgs o ON o.id = e.org_id
+JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'hq'
 WHERE e.id = $1 AND e.status NOT IN ('cancelled', 'archived')
 `
 
@@ -276,6 +281,8 @@ type GetPathwayEpisodeRow struct {
 	PoaDate          pgtype.Date        `json:"poaDate"`
 	PlannedDate      pgtype.Date        `json:"plannedDate"`
 	DischargedAt     pgtype.Date        `json:"dischargedAt"`
+	InvitedAt        pgtype.Timestamptz `json:"invitedAt"`
+	HqSubmittedAt    pgtype.Timestamptz `json:"hqSubmittedAt"`
 	Open             bool               `json:"open"`
 	Timezone         *string            `json:"timezone"`
 	HospitalSettings json.RawMessage    `json:"hospitalSettings"`
@@ -299,6 +306,8 @@ func (q *Queries) GetPathwayEpisode(ctx context.Context, id uuid.UUID) (GetPathw
 		&i.PoaDate,
 		&i.PlannedDate,
 		&i.DischargedAt,
+		&i.InvitedAt,
+		&i.HqSubmittedAt,
 		&i.Open,
 		&i.Timezone,
 		&i.HospitalSettings,

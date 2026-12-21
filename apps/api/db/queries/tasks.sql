@@ -6,6 +6,7 @@
 -- re-opened one.
 SELECT t.id, t.title, t.team, t.created_at, creator.name AS created_by_name, t.created_by_rule,
        (t.created_by_proms IS NOT NULL)::boolean AS from_proms, -- S59: added from the PROMs results, not by a rule
+       (t.created_by_step IS NOT NULL)::boolean AS from_step,   -- S61: the care pathway's own task step (S60)
        t.done_at, doer.name AS done_by_name, t.reopened_at, reopener.name AS reopened_by_name
 FROM tasks t
 LEFT JOIN users creator ON creator.id = t.created_by

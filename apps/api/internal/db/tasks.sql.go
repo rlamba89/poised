@@ -156,6 +156,7 @@ const listTasks = `-- name: ListTasks :many
 
 SELECT t.id, t.title, t.team, t.created_at, creator.name AS created_by_name, t.created_by_rule,
        (t.created_by_proms IS NOT NULL)::boolean AS from_proms, -- S59: added from the PROMs results, not by a rule
+       (t.created_by_step IS NOT NULL)::boolean AS from_step,   -- S61: the care pathway's own task step (S60)
        t.done_at, doer.name AS done_by_name, t.reopened_at, reopener.name AS reopened_by_name
 FROM tasks t
 LEFT JOIN users creator ON creator.id = t.created_by
@@ -173,6 +174,7 @@ type ListTasksRow struct {
 	CreatedByName  *string            `json:"createdByName"`
 	CreatedByRule  *string            `json:"createdByRule"`
 	FromProms      bool               `json:"fromProms"`
+	FromStep       bool               `json:"fromStep"`
 	DoneAt         pgtype.Timestamptz `json:"doneAt"`
 	DoneByName     *string            `json:"doneByName"`
 	ReopenedAt     pgtype.Timestamptz `json:"reopenedAt"`
@@ -200,6 +202,7 @@ func (q *Queries) ListTasks(ctx context.Context, episodeID uuid.UUID) ([]ListTas
 			&i.CreatedByName,
 			&i.CreatedByRule,
 			&i.FromProms,
+			&i.FromStep,
 			&i.DoneAt,
 			&i.DoneByName,
 			&i.ReopenedAt,

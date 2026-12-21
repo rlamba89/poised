@@ -135,9 +135,10 @@ func (q *Queries) CloseFollowupForm(ctx context.Context, arg CloseFollowupFormPa
 	return result.RowsAffected(), nil
 }
 
-const closeOpenFollowups = `-- name: CloseOpenFollowups :execrows
+const closeOpenFollowups = `-- name: CloseOpenFollowups :many
 UPDATE episode_forms SET status = $1, closed_reason = $2
 WHERE episode_id = $3 AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open'
+RETURNING proms_at::text AS proms_at, coalesce(proms_days, 0)::int AS proms_days
 `
 
 type CloseOpenFollowupsParams struct {
@@ -146,14 +147,33 @@ type CloseOpenFollowupsParams struct {
 	EpisodeID uuid.UUID `json:"episodeId"`
 }
 
+type CloseOpenFollowupsRow struct {
+	PromsAt   string `json:"promsAt"`
+	PromsDays int32  `json:"promsDays"`
+}
+
 // Every open follow-up of the episode ends without an answer: opted out (question 4), or closed
-// because the episode was cancelled or archived, or the account closed (question 6).
-func (q *Queries) CloseOpenFollowups(ctx context.Context, arg CloseOpenFollowupsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, closeOpenFollowups, arg.Status, arg.Reason, arg.EpisodeID)
+// because the episode was cancelled or archived, or the account closed (question 6). It returns
+// each one's time point, because the General notes line calls a questionnaire asked before the
+// operation a questionnaire, not a "PROMs follow-up" (S61 test report 1, F4).
+func (q *Queries) CloseOpenFollowups(ctx context.Context, arg CloseOpenFollowupsParams) ([]CloseOpenFollowupsRow, error) {
+	rows, err := q.db.Query(ctx, closeOpenFollowups, arg.Status, arg.Reason, arg.EpisodeID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []CloseOpenFollowupsRow{}
+	for rows.Next() {
+		var i CloseOpenFollowupsRow
+		if err := rows.Scan(&i.PromsAt, &i.PromsDays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteUnstartedBaselineForms = `-- name: DeleteUnstartedBaselineForms :exec
@@ -638,10 +658,11 @@ func (q *Queries) RefillPromsAnswers(ctx context.Context, arg RefillPromsAnswers
 	return err
 }
 
-const reopenFollowups = `-- name: ReopenFollowups :execrows
+const reopenFollowups = `-- name: ReopenFollowups :many
 UPDATE episode_forms SET status = 'open', closed_reason = NULL
 WHERE episode_id = $1 AND kind = 'proms' AND proms_at <> 'baseline'
   AND status = 'opted_out' AND closes_at > $2::timestamptz
+RETURNING proms_at::text AS proms_at, coalesce(proms_days, 0)::int AS proms_days
 `
 
 type ReopenFollowupsParams struct {
@@ -649,14 +670,32 @@ type ReopenFollowupsParams struct {
 	Now       time.Time `json:"now"`
 }
 
+type ReopenFollowupsRow struct {
+	PromsAt   string `json:"promsAt"`
+	PromsDays int32  `json:"promsDays"`
+}
+
 // Staff turn the follow-ups back on at the patient's request (question 4): the ones opted out
 // whose window hasn't closed are open again, keeping what was already sent, so no message repeats.
-func (q *Queries) ReopenFollowups(ctx context.Context, arg ReopenFollowupsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, reopenFollowups, arg.EpisodeID, arg.Now)
+// It returns each one's time point, for the General notes line's wording (S61 test report 1, F4).
+func (q *Queries) ReopenFollowups(ctx context.Context, arg ReopenFollowupsParams) ([]ReopenFollowupsRow, error) {
+	rows, err := q.db.Query(ctx, reopenFollowups, arg.EpisodeID, arg.Now)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []ReopenFollowupsRow{}
+	for rows.Next() {
+		var i ReopenFollowupsRow
+		if err := rows.Scan(&i.PromsAt, &i.PromsDays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const resumeEpisodeProms = `-- name: ResumeEpisodeProms :execrows

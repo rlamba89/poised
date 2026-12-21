@@ -180,11 +180,14 @@ WHERE f.episode_id = $1 AND f.kind = 'proms' AND f.proms_at <> 'baseline'
   AND NOT EXISTS (SELECT 1 FROM episode_answers a WHERE a.episode_form_id = f.id AND a.actor = 'patient' AND a.started)
 RETURNING f.proms_at::text AS proms_at, coalesce(f.proms_days, 0)::int AS proms_days;
 
--- name: CloseOpenFollowups :execrows
+-- name: CloseOpenFollowups :many
 -- Every open follow-up of the episode ends without an answer: opted out (question 4), or closed
--- because the episode was cancelled or archived, or the account closed (question 6).
+-- because the episode was cancelled or archived, or the account closed (question 6). It returns
+-- each one's time point, because the General notes line calls a questionnaire asked before the
+-- operation a questionnaire, not a "PROMs follow-up" (S61 test report 1, F4).
 UPDATE episode_forms SET status = sqlc.arg(status), closed_reason = sqlc.arg(reason)
-WHERE episode_id = sqlc.arg(episode_id) AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open';
+WHERE episode_id = sqlc.arg(episode_id) AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open'
+RETURNING proms_at::text AS proms_at, coalesce(proms_days, 0)::int AS proms_days;
 
 -- name: CloseFollowupForm :execrows
 -- One follow-up ends without an answer: its window closed while the hospital couldn't ask for it
@@ -192,12 +195,14 @@ WHERE episode_id = sqlc.arg(episode_id) AND kind = 'proms' AND proms_at <> 'base
 UPDATE episode_forms SET status = 'closed', closed_reason = sqlc.arg(reason)
 WHERE id = sqlc.arg(id) AND kind = 'proms' AND proms_at <> 'baseline' AND status = 'open';
 
--- name: ReopenFollowups :execrows
+-- name: ReopenFollowups :many
 -- Staff turn the follow-ups back on at the patient's request (question 4): the ones opted out
 -- whose window hasn't closed are open again, keeping what was already sent, so no message repeats.
+-- It returns each one's time point, for the General notes line's wording (S61 test report 1, F4).
 UPDATE episode_forms SET status = 'open', closed_reason = NULL
 WHERE episode_id = sqlc.arg(episode_id) AND kind = 'proms' AND proms_at <> 'baseline'
-  AND status = 'opted_out' AND closes_at > sqlc.arg(now)::timestamptz;
+  AND status = 'opted_out' AND closes_at > sqlc.arg(now)::timestamptz
+RETURNING proms_at::text AS proms_at, coalesce(proms_days, 0)::int AS proms_days;
 
 -- name: OptOutEpisodeProms :execrows
 -- The patient stops this episode's follow-ups (by NULL), or staff do for them with a reason.

@@ -47,7 +47,13 @@ SELECT e.id, e.hospital_id, h.name AS hospital_name, e.status, coalesce(pr.name,
        (SELECT count(*) FROM tasks t WHERE t.episode_id = e.id AND t.done_at IS NULL)::int AS open_tasks,
        -- each name once, though two rules may add the same one (verification 1, finding 4)
        ARRAY(SELECT fl.name FROM episode_flags fl WHERE fl.episode_id = e.id AND fl.cleared_at IS NULL
-             GROUP BY fl.name ORDER BY min(fl.created_at), fl.name)::text[] AS flags
+             AND fl.pathway_step IS NULL
+             GROUP BY fl.name ORDER BY min(fl.created_at), fl.name)::text[] AS flags,
+       -- S61 answers 4: a pathway step's flag is amber, not red — a questionnaire nobody answered
+       -- isn't the clinical risk a rule's flag is.
+       ARRAY(SELECT fl.name FROM episode_flags fl WHERE fl.episode_id = e.id AND fl.cleared_at IS NULL
+             AND fl.pathway_step IS NOT NULL
+             GROUP BY fl.name ORDER BY min(fl.created_at), fl.name)::text[] AS amber_flags
 FROM episodes e
 JOIN hospitals h ON h.id = e.hospital_id
 JOIN orgs o ON o.id = e.org_id

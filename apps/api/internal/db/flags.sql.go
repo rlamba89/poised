@@ -16,7 +16,7 @@ import (
 
 const addRuleFlag = `-- name: AddRuleFlag :execrows
 
-INSERT INTO episode_flags (episode_id, name, rule) VALUES ($1, $2, $3)
+INSERT INTO episode_flags (episode_id, name, rule) VALUES ($1, $2, $3::text)
 ON CONFLICT (episode_id, rule, name) WHERE cleared_at IS NULL DO NOTHING
 `
 
@@ -86,7 +86,7 @@ func (q *Queries) GetEpisodeFlag(ctx context.Context, arg GetEpisodeFlagParams) 
 }
 
 const listEpisodeFlags = `-- name: ListEpisodeFlags :many
-SELECT f.id, f.name, f.rule, f.created_at, f.cleared_at, u.name AS cleared_by_name, f.cleared_reason
+SELECT f.id, f.name, f.rule, f.pathway_step, f.created_at, f.cleared_at, u.name AS cleared_by_name, f.cleared_reason
 FROM episode_flags f
 LEFT JOIN users u ON u.id = f.cleared_by
 WHERE f.episode_id = $1
@@ -96,7 +96,8 @@ ORDER BY f.created_at, f.id
 type ListEpisodeFlagsRow struct {
 	ID            uuid.UUID          `json:"id"`
 	Name          string             `json:"name"`
-	Rule          string             `json:"rule"`
+	Rule          *string            `json:"rule"`
+	PathwayStep   uuid.NullUUID      `json:"pathwayStep"`
 	CreatedAt     time.Time          `json:"createdAt"`
 	ClearedAt     pgtype.Timestamptz `json:"clearedAt"`
 	ClearedByName *string            `json:"clearedByName"`
@@ -117,6 +118,7 @@ func (q *Queries) ListEpisodeFlags(ctx context.Context, episodeID uuid.UUID) ([]
 			&i.ID,
 			&i.Name,
 			&i.Rule,
+			&i.PathwayStep,
 			&i.CreatedAt,
 			&i.ClearedAt,
 			&i.ClearedByName,

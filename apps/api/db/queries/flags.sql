@@ -3,12 +3,12 @@
 
 -- name: AddRuleFlag :execrows
 -- A flag a rule adds on a send. No row: the same rule's flag is still standing (not cleared).
-INSERT INTO episode_flags (episode_id, name, rule) VALUES ($1, $2, $3)
+INSERT INTO episode_flags (episode_id, name, rule) VALUES (sqlc.arg(episode_id), sqlc.arg(name), sqlc.arg(rule)::text)
 ON CONFLICT (episode_id, rule, name) WHERE cleared_at IS NULL DO NOTHING;
 
 -- name: ListEpisodeFlags :many
 -- Every flag, standing or cleared, oldest first, with who cleared it.
-SELECT f.id, f.name, f.rule, f.created_at, f.cleared_at, u.name AS cleared_by_name, f.cleared_reason
+SELECT f.id, f.name, f.rule, f.pathway_step, f.created_at, f.cleared_at, u.name AS cleared_by_name, f.cleared_reason
 FROM episode_flags f
 LEFT JOIN users u ON u.id = f.cleared_by
 WHERE f.episode_id = $1
