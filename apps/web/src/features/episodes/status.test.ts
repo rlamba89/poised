@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  asaRequirement, awaitingCheck, flagAddedBy, historyText, inviteWhenText, isAmberFlag, pathwayCardOn, pickLabel, standingFlagNames, suggestionLines, historyWho, notResponding, pickOptions, statusRequest, triageStamp, type StatusEvent, type StatusOption,
+  asaRequirement, awaitingCheck, datesEditable, editButton, flagAddedBy, historyText, inviteWhenText, isAmberFlag, lockedText, pathwayCardOn, pickLabel, standingFlagNames, suggestionLines, historyWho, notResponding, pickOptions, statusRequest, triageStamp, type StatusEvent, type StatusOption,
 } from "./status";
 import { STATUS_LABELS, type EpisodeStatus } from "./types";
 
@@ -221,5 +221,27 @@ describe("pathwayCardOn", () => {
     expect(pathwayCardOn({ promsOn: false, pathwayOn: false })).toBe(false);
     expect(pathwayCardOn({})).toBe(false);
     expect(pathwayCardOn(null)).toBe(false);
+  });
+});
+
+describe("what can still be changed (S62)", () => {
+  it("lets the dates change until admission", () => {
+    expect((["hq_not_complete", "ready_for_review", "ready_for_poa", "on_hold", "ready_for_admission"] as const).every(datesEditable)).toBe(true);
+    expect((["admitted", "discharged", "cancelled", "archived"] as const).some(datesEditable)).toBe(false);
+  });
+  it("offers what can be changed, and nothing when neither can", () => {
+    const at = "2026-12-01T09:00:00Z";
+    expect(editButton({ status: "ready_for_review", reviewCompletedAt: null })).toBe("Edit procedure and dates");
+    expect(editButton({ status: "ready_for_admission", reviewCompletedAt: at })).toBe("Edit dates");
+    expect(editButton({ status: "discharged", reviewCompletedAt: null })).toBe("Edit procedure"); // auto-triaged
+    expect(editButton({ status: "discharged", reviewCompletedAt: at })).toBe("");
+    expect(editButton({ status: "cancelled", reviewCompletedAt: null })).toBe("");
+  });
+  it("never says an auto-triaged HQ was reviewed, and says who can re-open it", () => {
+    expect(lockedText({ status: "ready_for_admission", reviewCompletedAt: null })).toBe(
+      "This HQ was auto-triaged and no clinician has reviewed it. These answers can't be changed as it stands. A super clinician can re-open the review.");
+    expect(lockedText({ status: "ready_for_poa", reviewCompletedAt: "2026-12-01T09:00:00Z" })).toBe(
+      "The HQ review is complete, so these answers can't be changed. A super clinician can re-open the review.");
+    expect(lockedText({ status: "discharged", reviewCompletedAt: "2026-12-01T09:00:00Z" })).toBe("The HQ review is complete, so these answers can't be changed.");
   });
 });

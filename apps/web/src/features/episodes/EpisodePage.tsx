@@ -18,7 +18,7 @@ import { EditProcedure } from "./EditProcedure";
 import { FlagBadge, StatusBadge } from "./EpisodeList";
 import { GeneralNotes } from "./GeneralNotes";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
-import { awaitingCheck, flagAddedBy, historyWho, inviteWhenText, isAmberFlag, notResponding, pathwayCardOn, standingFlagNames, triageStamp, type StatusEvent, type StatusOption, type UndoOption } from "./status";
+import { awaitingCheck, editButton, flagAddedBy, historyWho, inviteWhenText, isAmberFlag, notResponding, pathwayCardOn, standingFlagNames, triageStamp, type StatusEvent, type StatusOption, type UndoOption } from "./status";
 import { StatusControl, StatusHistory } from "./StatusControl";
 import { isStale, SaveError } from "./StatusControl";
 import { SuggestedAsaLine } from "./SuggestedAsa";
@@ -189,10 +189,10 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
           {e.admittedAt && <Detail label="Admission date" value={formatOptionalDate(e.admittedAt)} />}
           {e.dischargedAt && <Detail label="Discharge date" value={formatOptionalDate(e.dischargedAt)} />}
         </SimpleGrid>
-        {/* The procedure and its dates can be changed until the HQ review is complete (S19), unless it's cancelled (S20). */}
-        {!e.reviewCompletedAt && !cancelled && !archived && !editing && (
+        {/* The procedure can be changed until the HQ review is complete (S19), its dates until admission (S62). */}
+        {editButton(e) && !editing && (
           <Group justify="flex-end" mt="xs">
-            <Button size="xs" variant="default" onClick={() => setEditing(true)}>Edit procedure and dates</Button>
+            <Button size="xs" variant="default" onClick={() => setEditing(true)}>{editButton(e)}</Button>
           </Group>
         )}
       </Card>

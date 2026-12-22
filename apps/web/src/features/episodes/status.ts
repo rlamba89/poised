@@ -211,3 +211,35 @@ export function inviteWhenText(step: { day: string | null; when: string; waits: 
   if (!step.day) return `The care pathway sends the invite${when}. ${step.waits || "Waits"}.`;
   return `The care pathway sends the invite on ${day(step.day)}${when}.`;
 }
+
+/** Whether the episode's dates can be changed: until admission (S62). */
+export const datesEditable = (status: EpisodeStatus): boolean => !["admitted", "discharged", "cancelled", "archived"].includes(status);
+
+/** Whether its procedure can: until the HQ review is complete (S19), so an auto-triaged episode's still can after discharge (S58). */
+export const procedureEditable = (e: { status: EpisodeStatus; reviewCompletedAt: string | null }): boolean =>
+  !e.reviewCompletedAt && e.status !== "cancelled" && e.status !== "archived";
+
+/** The edit button's words, or "" when neither can be changed. */
+export function editButton(e: { status: EpisodeStatus; reviewCompletedAt: string | null }): string {
+  const what = [procedureEditable(e) && "procedure", datesEditable(e.status) && "dates"].filter(Boolean).join(" and ");
+  return what && `Edit ${what}`;
+}
+
+/**
+ * Why a Question Set can't be changed now, on its Validate page. An auto-triaged HQ was never
+ * reviewed, so it doesn't say it was (S62), and both say who can re-open it while someone still can.
+ */
+export function lockedText(e: { status: EpisodeStatus; reviewCompletedAt: string | null }): string {
+  switch (e.status) {
+    case "hq_not_complete":
+      return "The patient hasn't sent their answers yet.";
+    case "archived":
+      return "This episode is archived, so these answers can't be changed.";
+    case "cancelled":
+      return "This episode is cancelled, so these answers can't be changed.";
+  }
+  const reopen = datesEditable(e.status) ? " A super clinician can re-open the review." : "";
+  return e.reviewCompletedAt
+    ? `The HQ review is complete, so these answers can't be changed.${reopen}`
+    : `This HQ was auto-triaged and no clinician has reviewed it. These answers can't be changed as it stands.${reopen}`;
+}

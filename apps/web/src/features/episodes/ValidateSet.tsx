@@ -33,6 +33,8 @@ import { allCurrentAnswers, currentAnswers, hqPatient, useEpisodeHQ, type Episod
 import { patientName, type Episode } from "./types";
 import { setFileHandler } from "@/features/fileQuestion/handlers";
 import { fileLink } from "./files";
+import { unopened, unopenedText } from "./pagesSeen";
+import { lockedText } from "./status";
 
 registerClinicalProperties();
 
@@ -114,6 +116,17 @@ function Validate({ base, episode, hq, set, onReload }: ValidateProps) {
   // The set's pre-filled answers shown when it opened (S26), for the line above it.
   const prefilled = useMemo(() => (patient ? prefillMarks(model, prefilledAnswers(prefill), patient) : []), [model, patient, prefill]);
 
+  // The pages opened so far (S62): Validate vouches for all of them. A set validated before is known.
+  const opened = useRef(new Set<string>());
+  useEffect(() => {
+    const seen = () => {
+      if (model.currentPage) opened.current.add(model.currentPage.name);
+    };
+    seen();
+    model.onCurrentPageChanged.add(seen);
+    return () => model.onCurrentPageChanged.remove(seen);
+  }, [model]);
+
   // The question the POA Summary's link named, shown and highlighted once the survey is drawn.
   useEffect(() => (jumpTo ? highlightQuestion(model, jumpTo) : undefined), [model, jumpTo]);
 
@@ -170,6 +183,13 @@ function Validate({ base, episode, hq, set, onReload }: ValidateProps) {
       setError("Some required questions have no answer yet.");
       return;
     }
+    const pages = model.visiblePages.map((p) => ({ name: p.name, title: p.title }));
+    const unread = row?.validatedAt ? [] : unopened(pages, opened.current);
+    if (unread.length) {
+      setError(unopenedText(unread));
+      model.currentPage = model.getPageByName(unread[0].name);
+      return;
+    }
     if (await save(true)) navigate(back);
   };
 
@@ -202,10 +222,7 @@ function Validate({ base, episode, hq, set, onReload }: ValidateProps) {
       </Group>
       {!editable && (
         <Alert color="gray">
-          {episode.status === "hq_not_complete" ? "The patient hasn't sent their answers yet."
-            : episode.status === "archived" ? "This episode is archived, so these answers can't be changed."
-              : episode.status === "cancelled" ? "This episode is cancelled, so these answers can't be changed."
-                : "The HQ review is complete, so these answers can't be changed."}
+          {lockedText(episode)}
         </Alert>
       )}
       {editable && set.audience === "patient" && !patient && <Alert color="orange">The patient didn&apos;t answer this Question Set.</Alert>}

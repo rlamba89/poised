@@ -102,8 +102,11 @@ export function followupNote(p: HomeProm, date: (ymd: string) => string): string
 export function baselineTitle(proms: HomeProm[]): string {
   const before = proms.filter((p) => !isFollowUp(p));
   if (before.length === 0) return "";
-  const waiting = before.filter((p) => p.state !== "sent").length;
-  if (waiting === 0) return "Questions you answered before your operation";
+  const waiting = before.filter((p) => p.state === "to_do" || p.state === "in_progress").length;
+  if (waiting === 0) {
+    // Some may have been missed or stopped (S60), so they weren't all answered (S62).
+    return before.every((p) => p.state === "sent") ? "Questions you answered before your operation" : "Questionnaires before your operation";
+  }
   return waiting === 1 ? "One more short questionnaire" : `${waiting} more short questionnaires`;
 }
 

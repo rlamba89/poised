@@ -1,7 +1,7 @@
 // The PROMs report's types and small rules (S59, PRM-06, answers 4). The numbers are Go's
 // (internal/httpapi/proms_report.go): a group of fewer than five patients is suppressed there, so
 // the browser never has the figures to show and the CSV can't carry them either.
-import { promsMeasure } from "@poised/clinical";
+import { promsMeasure, timeWords, type Anchor } from "@poised/clinical";
 
 /** One hospital's one time point. Every number is missing from a suppressed row. */
 export type ReportRow = {
@@ -10,6 +10,8 @@ export type ReportRow = {
   /** The stored key: an instrument's id, or a trust's check-in as "checkin:<id>". */
   instrument: string;
   name: string;
+  /** What the days count from: "discharge", or "operation" (S62). */
+  at: Anchor;
   days: number;
   /** Fewer than the report's minimum patients: nothing but "fewer than 5". */
   suppressed: boolean;
@@ -39,8 +41,8 @@ export type ReportData = {
   rows: ReportRow[];
 };
 
-/** A row's time point in words: "180 days after discharge". */
-export const timePoint = (row: ReportRow): string => `${row.days} ${row.days === 1 ? "day" : "days"} after discharge`;
+/** A row's time point in words: "180 days after discharge", "180 days after the operation". */
+export const timePoint = (row: ReportRow): string => timeWords(row.at, row.days);
 
 /** How many decimal places a row's averages are written to. */
 export const places = (row: ReportRow): number => Math.max(promsMeasure(row.instrument)?.places ?? 1, 1);

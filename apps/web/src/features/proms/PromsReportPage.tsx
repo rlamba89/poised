@@ -131,7 +131,7 @@ function Report({ data }: { data: ReportData }) {
           </Table.Thead>
           <Table.Tbody>
             {data.rows.map((row) => (
-              <Table.Tr key={`${row.hospitalId}-${row.instrument}-${row.days}`} data-testid={row.suppressed ? "proms-report-suppressed" : "proms-report-row"}>
+              <Table.Tr key={`${row.hospitalId}-${row.instrument}-${row.at}-${row.days}`} data-testid={row.suppressed ? "proms-report-suppressed" : "proms-report-row"}>
                 <Table.Td>{row.hospital}</Table.Td>
                 <Table.Td>{row.name}</Table.Td>
                 <Table.Td>{timePoint(row)}</Table.Td>

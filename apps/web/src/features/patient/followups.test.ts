@@ -95,6 +95,9 @@ describe("the patient's PROMs follow-ups (S58)", () => {
       .toBe("2 more short questionnaires");
     expect(baselineTitle([before({ state: "sent" }), before({ id: "g", state: "sent" })]))
       .toBe("Questions you answered before your operation");
+    // S62: one not answered in time isn't "one more" to do.
+    expect(baselineTitle([before({ state: "sent" }), before({ id: "g", state: "missed" })])).toBe("Questionnaires before your operation");
+    expect(baselineTitle([before({ state: "to_do" }), before({ id: "g", state: "missed" })])).toBe("One more short questionnaire");
     expect(baselineTitle([])).toBe("");
     expect(baselineTitle([prom({})])).toBe(""); // a follow-up heads itself
   });

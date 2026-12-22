@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {
-  Alert, Anchor, Badge, Button, Group, Image, Modal, Paper, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Textarea, Title,
+  Affix, Alert, Anchor, Badge, Button, Group, Image, Modal, Paper, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { api } from "@/lib/api";
@@ -83,6 +83,9 @@ export function TrustPage({ orgId }: { orgId: string }) {
     notice?.at === at && (
       <Alert color="green" withCloseButton onClose={() => setNotice(null)} role="status">{notice.text}</Alert>
     );
+
+  /** Over the page's foot, so the switches just used don't move under the pointer (S62). */
+  const floatingNoticeAt = (at: Place) => notice?.at === at && <Affix position={{ bottom: 20, left: 20 }} maw={420}>{noticeAt(at)}</Affix>;
 
   if (!trust) return error ? <Alert color="red">{error}</Alert> : null;
   const hospitalPath = (h: AdminHospital) => `${path}/hospitals/${h.id}`;
@@ -207,8 +210,8 @@ export function TrustPage({ orgId }: { orgId: string }) {
         </Table.ScrollContainer>
       )}
 
-      <OptInTable trust={trust} change={change} notice={noticeAt("optIns")} />
-      <LicenceTable trust={trust} change={change} notice={noticeAt("licences")} />
+      <OptInTable trust={trust} change={change} notice={floatingNoticeAt("optIns")} />
+      <LicenceTable trust={trust} change={change} notice={floatingNoticeAt("licences")} />
 
       <Modal opened={!!dialog} onClose={close} title={shown && titleOf(shown, trust)} size={shown?.kind === "addHospital" || shown?.kind === "editHospital" || shown?.kind === "editTrust" ? "lg" : "md"}>
         {shown?.kind === "suspendTrust" && (

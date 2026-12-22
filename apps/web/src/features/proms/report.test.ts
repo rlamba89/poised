@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cell, changeText, places, rateText, timePoint, type ReportRow } from "./report";
 
 const row = (over: Partial<ReportRow> = {}): ReportRow => ({
-  hospitalId: "h1", hospital: "Hospital A1", instrument: "oxfordhip", name: "Oxford Hip Score", days: 180,
+  hospitalId: "h1", hospital: "Hospital A1", instrument: "oxfordhip", name: "Oxford Hip Score", at: "discharge", days: 180,
   suppressed: false, patients: 10, sent: 10, completed: 8, missed: 2, optedOut: 0, notSent: 0, rate: 80,
   scored: 8, avgBaseline: 21.5, avgFollowUp: 38.2, avgChange: 16.7, ...over,
 });
@@ -10,6 +10,7 @@ const row = (over: Partial<ReportRow> = {}): ReportRow => ({
 describe("the PROMs report's words (S59, PRM-06)", () => {
   it("names each time point", () => {
     expect(timePoint(row())).toBe("180 days after discharge");
+    expect(timePoint(row({ at: "operation" }))).toBe("180 days after the operation"); // S62
     expect(timePoint(row({ days: 1 }))).toBe("1 day after discharge");
   });
   it("writes a number, and the averages to the instrument's own precision", () => {

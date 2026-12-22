@@ -1,5 +1,6 @@
-// The episode's procedure and its dates (S19, EPI-01), edited on the episode page until the HQ
-// review is complete; the API refuses a change after that (409). The procedure is one the trust's
+// The episode's procedure and its dates (S19, EPI-01), edited on the episode page: the procedure
+// until the HQ review is complete, the dates until the patient is admitted (S62: operations are
+// postponed after the review too). The API refuses a change after that (409). The procedure is one the trust's
 // list offers at this hospital, or the one the episode already has, even if it's since retired.
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Group, Select, SimpleGrid, TextInput, Title } from "@mantine/core";
@@ -7,6 +8,7 @@ import { api } from "@/lib/api";
 import { useHospital } from "@/lib/auth";
 import { procedureChoices, type OfferedProcedure } from "@/features/procedures/procedures";
 import { partlyTypedDate } from "./dates";
+import { datesEditable, procedureEditable } from "./status";
 import type { Episode } from "./types";
 
 export function EditProcedure({ path, episode, onSaved, onCancel }: {
@@ -62,10 +64,13 @@ export function EditProcedure({ path, episode, onSaved, onCancel }: {
           onChange={(v) => setForm({ ...form, procedureId: v ?? "" })}
           searchable
           clearable
+          disabled={!procedureEditable(episode)}
+          description={!procedureEditable(episode) ? "Can't change once the HQ review is complete" : undefined}
+          inputWrapperOrder={["label", "input", "description", "error"]}
         />
-        <TextInput label="Planned procedure date" type="date" ref={plannedRef} value={form.plannedDate}
+        <TextInput label="Planned procedure date" type="date" disabled={!datesEditable(episode.status)} ref={plannedRef} value={form.plannedDate}
           onChange={(e) => setForm({ ...form, plannedDate: e.currentTarget.value })} />
-        <TextInput label="POA appointment date" type="date" ref={poaRef} value={form.poaDate}
+        <TextInput label="POA appointment date" type="date" disabled={!datesEditable(episode.status)} ref={poaRef} value={form.poaDate}
           onChange={(e) => setForm({ ...form, poaDate: e.currentTarget.value })} />
       </SimpleGrid>
       {error && <Alert color="red" mt="sm">{error}</Alert>}

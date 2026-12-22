@@ -37,6 +37,7 @@ import {
   newInfoStep,
   newMessageStep,
   newTaskStep,
+  pastOperation,
   teamWords,
   timeWords,
   withAnchor,
@@ -184,7 +185,7 @@ function PathwayForm({ path, pathway, library, proms, promsOff, onSaved, onCance
   onSaved: (notice: string) => void;
   onCancel: () => void;
 }) {
-  const [form, setForm] = useState<Form>(pathway ? { name: pathway.name, steps: pathway.steps ?? [], withHQ: pathway.promsWithHq } : EMPTY);
+  const [form, setForm] = useState<Form>(pathway ? { name: pathway.name, steps: inOrder(pathway.steps ?? []), withHQ: pathway.promsWithHq } : EMPTY);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   // Edit on a row further down opens the form at the top: bring it into view (S19 test report 1).
@@ -199,9 +200,9 @@ function PathwayForm({ path, pathway, library, proms, promsOff, onSaved, onCance
     setError("");
     setSaving(true);
     try {
-      // The steps are sent in the order the cards are drawn (inOrder), so a problem naming "step 2"
-      // names the second card a clinician is looking at (test report 1, F10).
-      const body = { name: form.name, steps: inOrder(form.steps), promsWithHq: form.withHQ };
+      // The steps are sent in the order the cards are drawn, so a problem naming "step 2" names the
+      // second card a clinician is looking at (S60 test report 1, F10).
+      const body = { name: form.name, steps: form.steps, promsWithHq: form.withHQ };
       if (pathway) {
         await api(`${path}/${pathway.id}`, { method: "PATCH", body: JSON.stringify({ ...body, revision: pathway.revision }) });
         onSaved(`${form.name.trim()} is saved.`);
@@ -232,7 +233,8 @@ function PathwayForm({ path, pathway, library, proms, promsOff, onSaved, onCance
 }
 
 /**
- * The pathway's steps, in time order: each with its kind, what it does, the date it counts from and
+ * The pathway's steps, in time order when the form opens; they keep their places while being edited
+ * and a new one goes last, so a card never moves while its days are typed (S62). Each with its kind, what it does, the date it counts from and
  * how many days before or after, and Remove. A questionnaire step also has its window and the
  * hospitals that won't use it (S57 answers 3); how a baseline is asked is one choice for the whole
  * pathway (answers 4).
@@ -269,11 +271,10 @@ function Steps({ form, library, proms, promsOff, onChange }: {
         </Radio.Group>
       )}
       {steps.length === 0 && <Text size="sm" c="dimmed">No steps yet.</Text>}
-      {inOrder(steps).map((s, position) => {
-        const i = steps.indexOf(s);
-        return <StepCard key={s.id ?? i} step={s} index={position} library={library} proms={proms} promsOff={promsOff}
-          onChange={(next) => set(i, next)} onRemove={() => onChange({ ...form, steps: steps.filter((_, j) => j !== i) })} />;
-      })}
+      {steps.map((s, i) => (
+        <StepCard key={s.id ?? `new-${i}`} step={s} index={i} library={library} proms={proms} promsOff={promsOff}
+          onChange={(next) => set(i, next)} onRemove={() => onChange({ ...form, steps: steps.filter((_, j) => j !== i) })} />
+      ))}
       <Group gap="xs">
         <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} disabled={!proms}
           title={proms ? undefined : promsOff || "Loading…"}
@@ -371,6 +372,12 @@ function StepCard({ step, index, library, proms, promsOff, onChange, onRemove }:
       {step.kind === "message" && <MessageWords step={step} onChange={onChange} />}
       {/* S61 answers 4: only a questionnaire before the operation can be flagged when it isn't
           answered — after discharge the PROMs follow-up worklist and Missed already cover it. */}
+      {pastOperation(step) > 0 && (
+        <Text size="xs" c="orange.8" mt={4} data-testid="pathway-step-past-operation">
+          Stays open until {pastOperation(step)} {pastOperation(step) === 1 ? "day" : "days"} after the operation, so an answer, or the flag
+          for no answer, may come too late.
+        </Text>
+      )}
       {step.kind === "form" && beforeOperation(step.anchor, step.days) && (
         <Checkbox mt="xs" size="sm" label="Flag if not answered" checked={step.flagIfMissed ?? false}
           description="When the window closes with no answer, the episode gets an amber flag for a clinician to clear."
@@ -406,10 +413,12 @@ function MessageWords({ step, onChange }: { step: Step; onChange: (step: Step) =
     <Stack gap="xs" mt="xs" data-testid="pathway-message-words">
       <Alert color="yellow" p="xs" data-testid="pathway-message-privacy">{MESSAGE_PRIVACY}</Alert>
       <Textarea label="Text message" autosize minRows={2} maxLength={MAX_SMS} description={PLACEHOLDER_HELP}
+        placeholder="For example: Hello {{firstName}}, we have some information to help you get ready. Sign in to read it: {{link}} {{hospital}}"
         value={step.sms ?? ""} onChange={(e) => onChange({ ...step, sms: e.currentTarget.value })} />
       <TextInput label="Email subject" maxLength={MAX_SUBJECT} value={step.subject ?? ""}
         onChange={(e) => onChange({ ...step, subject: e.currentTarget.value })} />
       <Textarea label="Email" autosize minRows={3} maxLength={MAX_EMAIL} description={PLACEHOLDER_HELP}
+        placeholder="Write what the patient needs to know. A link on its own looks like a scam."
         value={step.email ?? ""} onChange={(e) => onChange({ ...step, email: e.currentTarget.value })} />
       <div data-testid="pathway-message-preview">
         <Text size="xs" fw={500}>What the patient reads</Text>
