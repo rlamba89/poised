@@ -1,7 +1,7 @@
 """The safety gaps the hands-on walkthrough found (S62). A patient on the library's questions with a
 past difficult intubation and a penicillin allergy isn't auto-triaged: they go to Ready for review,
 their form refuses an impossible height, Validate asks for every page to be opened, and both answers
-reach the POA Summary and the Anaesthetist summary. A fit patient on the same HQ is still auto-triaged."""
+reach the POA Summary and the hospital's own document. A fit patient on the same HQ is still auto-triaged."""
 
 from pathlib import Path
 
@@ -14,6 +14,17 @@ WELL = {"q_diabetes": "o_no", "snoring": "no", "pregnant": "no", "ponv_history":
         "family_anaesthetic_problems": "no"}
 RISKY = {**WELL, "anaesthetic_problems": "yes", "anaesthetic_problems_details": "They struggled to get the tube in",
          "allergies": [{"allergies_what": "Penicillin", "allergies_reaction": "My face swelled up"}]}
+
+
+def summary_document(api) -> str:
+    """The link to click under Documents: a document this hospital really offers that summarises every
+    Question Set. Preopsis's "Anaesthetist summary" can't be named: a trust with templates of its own is
+    offered only those and the default (S54), as Trust A is here and QA will be once anyone builds one."""
+    offered = api.call("GET", api.h("/document-templates"))
+    whole = [t for t in offered if any(b["kind"] == "questionSet" and not b.get("set") for b in t["blocks"])]
+    assert whole, f"no document here summarises the Question Sets: {[t['name'] for t in offered]}"
+    t = next((t for t in whole if t["default"]), whole[0])
+    return f"{t['name']} (default)" if t["default"] else t["name"]
 
 
 def demo_hq(as_user) -> dict:
@@ -72,6 +83,6 @@ def test_a_risky_patient_is_reviewed_and_their_answers_reach_the_anaesthetist(ph
     for words in ("Anaesthetic problem: They struggled to get the tube in", "Allergies: Penicillin (My face swelled up)"):
         expect(page.get_by_text(words)).to_be_visible()
     page.get_by_role("button", name="Documents").click()
-    page.get_by_role("link", name="Anaesthetist summary").click()
+    page.get_by_role("link", name=summary_document(cara)).click()
     for words in ("Anaesthetic problem: They struggled to get the tube in", "Allergies: Penicillin (My face swelled up)"):
         expect(page.get_by_text(words)).to_be_visible()
