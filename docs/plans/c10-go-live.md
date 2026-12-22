@@ -42,6 +42,24 @@
 - A restore drill.
 - A short load check of the patient journey at the contract's expected peak.
 
+## Rahul's list: outside the code, and slow, so start these early
+
+None of this needs a session, and most of it takes weeks. S68 drafts what can be drafted.
+
+| What | Why it's slow | Needed for |
+| --- | --- | --- |
+| A clinical safety officer | A named, registered clinician with safety training must sign | The safety file (S68) |
+| A clinician to go through the made-up content | About ten lists | Real patients |
+| Licences: STOP-Bang (UHN), DASI (Greenlight Health), PRISMA-7 (CESS), MUST (BAPEN; its form lists £20,000 + VAT), Clinical Frailty Scale (Dalhousie), Morse, EQ-5D-5L (EuroQol, about €7,000), Oxford scores (OUI). Details in [pending.md](../pending.md) | Each owner answers in its own time. **Any one not held is simply switched off or left out at go-live** | The hospitals that use them |
+| NHS DSPT and Cyber Essentials Plus | Audited | A trust's contract |
+| A lawyer for the data processing agreement and the DPIA template | | A trust's contract |
+| A domain; SES production access; the SMS sender ID | Approvals | S70 |
+| A pen tester booked | Weeks of notice | S72 |
+
+## Not in C10, for Rahul to decide
+
+- **Nobody has to approve an HQ before it's published.** The authoring requirements call for a second person's sign-off, by someone who didn't edit it (SGN-01/02, "Must"; [pending.md](../pending.md) §4), and it isn't built. Today one super clinician can write an HQ that auto-triages and publish it alone. *Recommended:* a small session before S68, because the hazard log would name it as a protection.
+
 ## Status
 
-Not started.
+**Split 22 Dec 2026** into S63–S72 ([sessions](../sessions/README.md)); not started. S63–S67 are local and need no customer. S68 is documents. S69–S72 are the AWS phase and **wait until a first customer is close** (A-11), because Training and Production cost money every month once they exist.

@@ -33,6 +33,12 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 22 Dec 2026: plan C10 split into S63–S72; why QA had stopped updating
+
+- **C10 is ten sessions** ([sessions](sessions/README.md)): S63–S67 local, S68 documents in a chat, S69–S72 on AWS. *Proposed by Claude with the split Rahul asked for; each brief's questions are still his.* **The AWS ones wait until a first customer is close** (A-11): Training and Production cost about $50 to $65 a month each once they exist (AWS list prices for London, 22 Dec).
+- **Found while splitting: nobody has to approve an HQ before it's published** (SGN-01/02, a "Must", not built). For Rahul to decide ([the plan](plans/c10-go-live.md)).
+- **Gotcha: the pipeline had been failing since 28 Nov, unnoticed.** Five PDF tests passed on the Mac (Node 23.7) and failed on the pipeline (Node 22.23.5), whose `DecompressionStream` refuses anything after the end of a compressed stream: the tests' own PDF reader handed it the line break too, hid the error in a `catch`, and found no pages. The PDFs were right. Now the reader takes exactly the stream's length, and reading a different number of pages than the PDF has is a failure. **Test with the pipeline's Node when a push fails only there** (`npm i node@<version>` in a scratch folder, then put its `bin` first in `PATH`), and **look at the pipeline after every push**.
+
 ### 22 Dec 2026: S62, the fixes from the hands-on walkthrough
 
 Rahul asked for one patient's whole journey by hand before C10 ("better and more trustworthy"), then for every
