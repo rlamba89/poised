@@ -58,6 +58,56 @@ issue it raised to be fixed. The list is [S62's brief](sessions/S62-walkthrough-
   the procedure's rule is unchanged): operations are postponed after the review too, and the pathway counts from them.
 - **A message step starts with no words,** because a default that says nothing gets sent as it is.
 
+**S62 passed manual testing on 22 Dec** ([test report 1](sessions/S62-walkthrough-fixes/test-report-1.md):
+18 of 18, 0 blocked, **nothing to fix**), with **no code changed because of it**. What the round settled:
+
+- **Test an HQ change on a new HQ built from the library.** A published version never changes and the
+  seed's chapter insert is `ON CONFLICT DO NOTHING`, so an existing local demo HQ keeps its pre-S62
+  questions; the **library questions themselves are upserted**, so a fresh HQ carries the disclosures and
+  the 30–250 cm / 1–400 kg limits. The brief says the same ("Existing data"); it cost the test plan a
+  setup step, and will cost QA one too.
+- **Preopsis's own document templates are hidden once a trust has its own** (S54's rule, met for the first
+  time by a tester): Hospital A1's **Documents** menu offers only Trust A's templates, so a test plan may
+  not name "Anaesthetist summary". Corrected in [the test plan](sessions/S62-walkthrough-fixes/test-plan.md).
+- **Another hospital's episode URL is refused with "You don't have access to this hospital"** and a
+  **Choose a hospital** link, not a not-found page: `requireHospital` answers 404 and the web app draws
+  that page from it. Right behaviour, so test plans should say it this way.
+- Four small things found while exploring are in [pending.md](pending.md), for S67 or a session of their
+  own: the **"No ASA grade" radio is drawn only once a disclosure has a code**, so an author following
+  S62's own new warning has to add a SNOMED or ICD-10 code first; an out-of-range number is reported in the
+  banner as a missing answer; and the episode page fetches four things twice in dev.
+
+**S62's verification (22 Dec) found two things**
+([verify.md](sessions/S62-walkthrough-fixes/verify.md)), both fixed in the same session:
+
+- **An e2e journey may not name one of Preopsis's document templates either.** The test plan learned this
+  in test report 1; the session's own journey still clicked "Anaesthetist summary", which Trust A isn't
+  offered, so `make e2e` was red. A journey now reads `GET …/document-templates` and opens whichever
+  document the hospital really offers (the default, or the first that summarises the Question Sets) — a
+  test that only passes on a trust that has never built a template breaks on QA as soon as anyone does.
+- **A guard belongs in the shared function, not at one caller.** "No BMI from a height or weight nobody
+  could have" was put into the POA Summary's `reportedBody` alone, so the HQ's own `bmi()` still turned
+  17 cm into a BMI of 2837 in a banded score. It is now in `bmiOf` itself (`plausibleBody`, shared with
+  `poa.ts`), which is the only guard a direct save of the answers passes through: **Go never runs
+  SurveyJS's validators**, so a browser-side `min`/`max` is not a limit.
+
+**Both fixes were re-tested in the browser** ([test report 2](sessions/S62-walkthrough-fixes/test-report-2.md):
+18 of 18, 0 failed, 0 blocked, every case in the plan re-run, nothing to fix). Two things it is worth knowing
+about this local database: a trust's **opt-ins are not sticky across a reseed** (PROMs, EQ-5D-5L and the Oxford
+Hip Score were off again at the start of the round, so a test plan has to turn them on as a setup step), and
+**STOP-Bang's own BMI box refuses 5–150**, which guards the neighbour of the `bmiOf` fix.
+**And a gotcha for every session after this one:** a local database nobody clears makes `make e2e`
+brittle — Trust A's `audit_log` reached **296,651 rows**, so `test_audit.py`'s two whole-trust CSV
+streams timed out under the full suite while passing on their own. The read now allows 600 s
+(`e2e/support.py`), which only buys time; the lasting answers are a reset of the e2e database or a
+filtered export in that journey ([pending.md](pending.md)).
+
+**S62 is verified (23 Dec, [verification 2](sessions/S62-walkthrough-fixes/verify.md)):** no findings.
+The same local backlog bites `make e2e` twice over — besides the audit export above, `test_j8_reminders.py`
+fails because this database has **803 jobs due** against `jobs.maxPerRun`'s **500**, so a new episode's
+reminder never runs. It is the failure S60's and S61's verifications recorded; worth proving rather than
+assuming each time, since a real reminder fault would look identical.
+
 ### 21 Dec 2026: S61 passed manual testing (reports 1–4), and what the four rounds settled
 
 [Test report 4](sessions/S61-pathway-messages/test-report-4.md) passed every case (20 of 20, 0

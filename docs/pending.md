@@ -1307,6 +1307,46 @@ docker compose up -d --force-recreate db
 - Admitting a patient months before the planned date gives no warning.
 - The PDF title's rule touches the tail of a "y".
 
+### From S62's test report 1 (22 Dec; all 18 cases passed, these came from exploring)
+
+- **"No ASA grade" can't be chosen on a disclosure that has no code.** S62's new warning tells the author
+  to "choose No ASA grade if the answer doesn't matter", but `OutputEditor` draws that radio inside the
+  ASA-guide box, which is hidden while the disclosure has no SNOMED or ICD-10 code — so an author who
+  follows the warning literally has to add a code first. The editor behaved this way before S62; S62's
+  wording is what points at it. A small fix: draw the radio whether or not there is a code.
+- **An out-of-range number is reported as a missing answer** (cosmetic). On the clinician's Validate, a
+  height of 29 shows "Please enter a number at least 30 and at most 250." on the question while the banner
+  above reads "Some required questions have no answer yet." SurveyJS reports both as `hasErrors`, so
+  telling them apart means reading each question's error kind.
+- **The episode page fetches four things twice** on one load (`/episodes/{id}`, `…/hq`, `…/tasks`,
+  `…/information`; all 200, no errors). Almost certainly React 18's StrictMode double-effect in dev —
+  confirm against the production build before changing anything.
+
+### From S62's test report 2 (22 Dec; the retest passed every case, these came from exploring)
+
+- **The Rules page can name a question by its title from a moment ago** (cosmetic). Renaming a Yes/No
+  question and opening **Rules** straight away showed the unweighed-question warning naming "Yes / No
+  question"; the Publish window and a later visit both named the new title. It settles on its own, so it
+  is a stale read of the draft, not a wrong warning.
+- **The editor's Add content row greys the BMI block with no reason.** On a page with neither a height
+  nor a weight question the **BMI** button is disabled and nothing says why, so an author can't tell it
+  from a block that is broken. Not S62's (the block predates it); a tooltip would do.
+- **The patient's old invite link is a dead end once the HQ is sent.** Opening `/i/<token>` after the
+  answers have gone shows "Thank you … Your answers have been sent to the hospital" with no way on to
+  `/home`, so a patient who kept the first text can't reach their episode from it. The PROMs messages
+  point at `/signin`, so this may be intended; worth a link either way.
+
+### From S62's verification (22 Dec; the two findings themselves were fixed in S62)
+
+- **`make e2e` is slow and brittle on a local database nobody ever clears.** Trust A's `audit_log` was
+  **296,651 rows** on 22 Dec, so `test_audit.py`'s honest "Trust B's log never names Trust A's episode"
+  check streams two whole trust exports and takes over two minutes; it timed out under the full suite
+  while passing on its own. S62 raised `stream_find`'s read timeout to 600 s, which is a plaster: the
+  real answers are either a `make db-reset` for the e2e database or a filtered export in that journey.
+
+- **Edit procedure greys the two date boxes with no reason beside them** once the patient is admitted,
+  while the procedure box, under its own rule, says why it is greyed. Cosmetic; S67's pile.
+
 ### From S61's test report 2 (21 Dec; minor, not S61's)
 
 - **`episodes.invited_at` is stamped with the real clock, not the injected one.** `invite.First`
