@@ -2,7 +2,7 @@
 
 **Asked by Rahul, 22 Dec 2026** ("start the fixes for all the raised issues"). After S61, Claude followed one made-up patient, Walter, by hand in Chrome from booking to six months after a hip replacement. The timing, scores and privacy were right; these weren't. Built in chat, not by the conductor.
 
-**For an automatic run (22 Dec): this session is already built and committed** (`git log --grep S62`). It still needs a separate tester and verifier. The builder doesn't build it again: check each fix below against the code, write `build-notes.md` and `test-plan.md`, and finish as built. Use a **new** HQ with library questions for the tests: an HQ published before S62 keeps its old questions. **Ask Rahul first:** nothing.
+**For an automatic run (22 Dec): this session is already built and committed** (`git log --grep S62`). It still needs a separate tester and verifier. The builder doesn't build it again: check each fix below against the code, write `build-notes.md` and `test-plan.md`, and finish as built. Use a **new** HQ with library questions for the tests: an HQ published before S62 keeps its old questions. There are no questions for Rahul.
 
 ## What was found, and the fix
 
