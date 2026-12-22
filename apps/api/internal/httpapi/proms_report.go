@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
+	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 )
 
@@ -52,7 +53,8 @@ type promsReportRow struct {
 	Hospital   string    `json:"hospital"`
 	Instrument string    `json:"instrument"` // the stored key: an instrument's id, or "checkin:<id>"
 	Name       string    `json:"name"`
-	Days       int32     `json:"days"` // days after discharge
+	At         string    `json:"at"`   // what the days count from: discharge, or the operation (S62)
+	Days       int32     `json:"days"` // days after it
 	// Suppressed: fewer than MinReportGroup patients, so the row says "fewer than 5" and no more.
 	Suppressed bool `json:"suppressed"`
 	Patients   *int `json:"patients"`
@@ -143,17 +145,18 @@ func (s *server) getPromsReport(w http.ResponseWriter, r *http.Request) {
 func promsReport(rows []db.PromsReportFormsRow) []promsReportRow {
 	type key struct {
 		hospital   uuid.UUID
+		at         string
 		days       int32
 		instrument string
 	}
 	groups := map[key]*reportGroup{}
 	var order []key
 	for _, f := range rows {
-		k := key{f.HospitalID, f.Days, f.Proms}
+		k := key{f.HospitalID, f.PromsAt, f.Days, f.Proms}
 		g := groups[k]
 		if g == nil {
 			g = &reportGroup{row: promsReportRow{HospitalID: f.HospitalID, Hospital: f.HospitalName,
-				Instrument: f.Proms, Name: f.Name, Days: f.Days}, patients: map[uuid.UUID]bool{}}
+				Instrument: f.Proms, Name: f.Name, At: f.PromsAt, Days: f.Days}, patients: map[uuid.UUID]bool{}}
 			groups[k] = g
 			order = append(order, k)
 		}
@@ -232,7 +235,7 @@ func round(n float64, places int) float64 {
 func (s *server) writePromsReportCSV(w http.ResponseWriter, r *http.Request, procedure string, from, to time.Time, rows []promsReportRow) {
 	var buf bytes.Buffer
 	cw := csv.NewWriter(&buf)
-	cw.Write([]string{"Procedure", "Discharged from", "Discharged to", "Hospital", "Questionnaire", "Days after discharge",
+	cw.Write([]string{"Procedure", "Discharged from", "Discharged to", "Hospital", "Questionnaire", "Time point",
 		"Patients", "Sent to the patient", "Completed", "Missed", "Opted out", "Not sent", "Completion rate %",
 		"Patients with both scores", "Average baseline", "Average follow-up", "Average change"})
 	small := fmt.Sprintf("fewer than %d", MinReportGroup)
@@ -260,7 +263,7 @@ func (s *server) writePromsReportCSV(w http.ResponseWriter, r *http.Request, pro
 			places = max(m.Places, 1)
 		}
 		cw.Write(csvSafe(
-			procedure, from.Format(time.DateOnly), to.Format(time.DateOnly), row.Hospital, row.Name, strconv.Itoa(int(row.Days)),
+			procedure, from.Format(time.DateOnly), to.Format(time.DateOnly), row.Hospital, row.Name, pathway.TimeWords(row.At, int(row.Days)),
 			cell(row.Patients), cell(row.Sent), cell(row.Completed), cell(row.Missed), cell(row.OptedOut), cell(row.NotSent),
 			number(row.Rate, 1), cell(row.Scored), number(row.AvgBaseline, places), number(row.AvgFollowUp, places), number(row.AvgChange, places),
 		))

@@ -753,7 +753,8 @@ type Querier interface {
 	// the counts and averages, so the measure (which number is compared, and how it's rounded) stays in
 	// one place (internal/proms) instead of being written again in SQL.
 	//
-	// Only follow-ups: the baseline is a comparison, not a time point of its own. An episode of the
+	// Only follow-ups: what is asked after discharge or after the operation (S62: a pathway asks some
+	// before it too, S60). The baseline is a comparison, not a time point of its own. An episode of the
 	// trust is always at one of its hospitals, so the grouping is by hospital.
 	PromsReportForms(ctx context.Context, arg PromsReportFormsParams) ([]PromsReportFormsRow, error)
 	// A new published version of the assessment, with its content as one clinician Question Set.

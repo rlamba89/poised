@@ -289,6 +289,7 @@ func formStatus(t *testing.T, w *resultsWorld, form uuid.UUID) string {
 type reportRow struct {
 	HospitalID                                  uuid.UUID
 	Hospital, Instrument, Name                  string
+	At                                          string
 	Days                                        int
 	Suppressed                                  bool
 	Patients, Sent, Completed, Missed, OptedOut *int
@@ -411,6 +412,34 @@ func TestPromsReport(t *testing.T) {
 		}
 	})
 
+	// S62: S60's pathways ask questionnaires before the operation too, and the report listed them as
+	// "-21 days after discharge".
+	t.Run("only what is asked after the operation, each named by the date it counts from", func(t *testing.T) {
+		at := func(anchor string, days int) {
+			t.Helper()
+			if _, err := w.db.Exec(t.Context(), `UPDATE episode_forms SET proms_at = $1, proms_days = $2
+				WHERE kind = 'proms' AND proms = 'eq5d5l' AND proms_at <> 'baseline'`, anchor, days); err != nil {
+				t.Fatal(err)
+			}
+		}
+		defer at("discharge", 7)
+		for _, before := range []struct {
+			anchor string
+			days   int
+		}{{"operation", -21}, {"operation", 0}, {"poa", 3}, {"listing", 3}} {
+			at(before.anchor, before.days)
+			for _, row := range w.report(t, w.admin, w.procedure).Rows {
+				if row.Instrument == "eq5d5l" {
+					t.Errorf("%s %d is in the report: %+v", before.anchor, before.days, row)
+				}
+			}
+		}
+		at("operation", 180)
+		if row := w.report(t, w.admin, w.procedure).row(t, w.a.ID, "eq5d5l", 180); row.At != "operation" {
+			t.Errorf("at = %q, want operation", row.At)
+		}
+	})
+
 	t.Run("no sign-in: 401", func(t *testing.T) {
 		day := w.dischargeDay.Format(time.DateOnly)
 		w.anon.Do("GET", reportPath(w.a.Org, w.procedure, day, day), nil).Want(t, http.StatusUnauthorized)
@@ -505,6 +534,9 @@ func TestPromsReportCSV(t *testing.T) {
 	}
 	if rows[0][0] != "Procedure" || rows[0][3] != "Hospital" || rows[0][len(rows[0])-1] != "Average change" {
 		t.Errorf("header = %+v", rows[0])
+	}
+	if rows[0][5] != "Time point" || rows[1][5] != "7 days after discharge" {
+		t.Errorf("time point = %q: %q", rows[0][5], rows[1][5])
 	}
 	small := fmt.Sprintf("fewer than %d", httpapi.MinReportGroup)
 	var found, suppressed bool

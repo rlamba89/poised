@@ -392,7 +392,8 @@ func (in *episodeChange) validate() string {
 // updateEpisode changes the procedure details and the nurse's ASA grade; the status has its own
 // routes (statuses.go, S20), and so has the anaesthetist's grade (asa_grades.go, S44b). Fields left
 // out keep their value; a nurse's grade of 0 clears it. The
-// procedure and its dates can be changed until the HQ review is complete (S19); a new procedure
+// procedure can be changed until the HQ review is complete (S19), and its dates until the patient is
+// admitted (S62: an operation is postponed after the review too, and the pathway counts from it); a new procedure
 // must be one the trust's list offers here, while the one the episode has stays even if retired.
 // The revision sent must be the episode's current one (409 otherwise), so of two tabs, the second
 // to save is told, not silently overwriting the first (pending.md §1a).
@@ -427,8 +428,12 @@ func (s *server) updateEpisode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, msg)
 		return
 	}
-	if next != was && e.ReviewCompletedAt.Valid {
-		writeError(w, http.StatusConflict, "The procedure and its dates can't be changed once the HQ review is complete.")
+	if next.procedure != was.procedure && e.ReviewCompletedAt.Valid {
+		writeError(w, http.StatusConflict, "The procedure can't be changed once the HQ review is complete.")
+		return
+	}
+	if (next.planned != was.planned || next.poa != was.poa) && (e.Status == episode.Admitted || e.Status == episode.Discharged) {
+		writeError(w, http.StatusConflict, "The dates can't be changed once the patient is admitted.")
 		return
 	}
 	procedureName := e.Procedure

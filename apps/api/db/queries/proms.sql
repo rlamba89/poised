@@ -236,15 +236,17 @@ LIMIT 1;
 -- the counts and averages, so the measure (which number is compared, and how it's rounded) stays in
 -- one place (internal/proms) instead of being written again in SQL.
 --
--- Only follow-ups: the baseline is a comparison, not a time point of its own. An episode of the
+-- Only follow-ups: what is asked after discharge or after the operation (S62: a pathway asks some
+-- before it too, S60). The baseline is a comparison, not a time point of its own. An episode of the
 -- trust is always at one of its hospitals, so the grouping is by hospital.
 SELECT e.id AS episode_id, e.hospital_id, h.name AS hospital_name,
-       f.proms::text AS proms, coalesce(f.proms_days, 0)::int AS days, qn.name,
+       f.proms::text AS proms, f.proms_at::text AS proms_at, coalesce(f.proms_days, 0)::int AS days, qn.name,
        f.status, (f.opened_at IS NOT NULL)::boolean AS asked,
        o.result, b.result AS baseline_result
 FROM episodes e
 JOIN hospitals h ON h.id = e.hospital_id
-JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'proms' AND f.proms_at <> 'baseline'
+JOIN episode_forms f ON f.episode_id = e.id AND f.kind = 'proms'
+     AND (f.proms_at = 'discharge' OR (f.proms_at = 'operation' AND f.proms_days > 0))
 JOIN questionnaire_versions v ON v.id = f.version_id
 JOIN questionnaires qn ON qn.id = v.questionnaire_id
 LEFT JOIN LATERAL (SELECT x.result FROM form_outputs x WHERE x.episode_form_id = f.id ORDER BY x.id DESC LIMIT 1) o ON true
@@ -257,4 +259,4 @@ LEFT JOIN LATERAL (
     LIMIT 1) b ON true
 WHERE e.org_id = sqlc.arg(org_id) AND e.procedure_id = sqlc.arg(procedure_id)
   AND e.discharged_at >= sqlc.arg(from_day)::date AND e.discharged_at <= sqlc.arg(to_day)::date
-ORDER BY lower(h.name), h.id, days, f.proms, e.id;
+ORDER BY lower(h.name), h.id, f.proms_at, days, f.proms, e.id;

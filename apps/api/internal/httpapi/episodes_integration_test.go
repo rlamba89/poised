@@ -643,19 +643,38 @@ func TestUpdateEpisode(t *testing.T) {
 			t.Errorf("episode = %+v, want no procedure", got)
 		}
 	})
-	t.Run("once the review is complete, the procedure and its dates can't change (409); the rest can", func(t *testing.T) {
-		for _, change := range []map[string]any{{"procedureId": w.hip}, {"plannedDate": "2026-12-01"}, {"poaDate": "2026-12-01"}} {
-			r := patch(w.clinician, w.a, reviewed, change)
-			refused(t, r, http.StatusConflict)
-			if !strings.Contains(r.Message(), "review is complete") {
-				t.Errorf("message = %q", r.Message())
-			}
+	t.Run("once the review is complete, the procedure can't change (409); the rest can", func(t *testing.T) {
+		r := patch(w.clinician, w.a, reviewed, map[string]any{"procedureId": w.hip, "plannedDate": "2026-12-01"})
+		refused(t, r, http.StatusConflict)
+		if !strings.Contains(r.Message(), "review is complete") {
+			t.Errorf("message = %q", r.Message())
 		}
 		if e := readEpisode(t, w, reviewed.ID); e.Procedure != "" || e.Planned != "" || e.Poa != "" {
 			t.Errorf("episode = %+v, want no procedure or dates", e)
 		}
 		// Sending them unchanged is no change.
 		patch(w.clinician, w.a, reviewed, map[string]any{"procedureId": "", "plannedDate": "", "anaesthetic": "Spinal"}).Want(t, http.StatusNoContent)
+	})
+	// S62: an operation is postponed after the review as often as before it, and the pathway counts from it.
+	t.Run("the dates can change until the patient is admitted, whatever the review", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		for _, status := range []string{"ready_for_poa", "poa_complete", "on_hold", "not_ready", "ready_for_admission"} {
+			setStatus(t, w, e, status)
+			patch(w.clinician, w.a, e, map[string]any{"plannedDate": "2026-12-01", "poaDate": "2026-11-20"}).Want(t, http.StatusNoContent)
+			if got := readEpisode(t, w, e.ID); got.Status != status || got.Planned != "2026-12-01" || got.Poa != "2026-11-20" {
+				t.Errorf("%s: episode = %+v, want the dates set and the status kept", status, got)
+			}
+			patch(w.clinician, w.a, e, map[string]any{"plannedDate": "", "poaDate": ""}).Want(t, http.StatusNoContent)
+		}
+		for _, status := range []string{"admitted", "discharged"} {
+			setStatus(t, w, e, status)
+			r := patch(w.clinician, w.a, e, map[string]any{"plannedDate": "2026-12-01"})
+			refused(t, r, http.StatusConflict)
+			if !strings.Contains(r.Message(), "admitted") {
+				t.Errorf("%s: message = %q", status, r.Message())
+			}
+			refused(t, patch(w.clinician, w.a, e, map[string]any{"poaDate": "2026-12-01"}), http.StatusConflict)
+		}
 	})
 	t.Run("happy path: no change, no event; 0 clears the nurse's grade", func(t *testing.T) {
 		patch(w.clinician, w.a, reviewed, map[string]any{"nurseAsa": 0, "anaesthetic": "Spinal"}).Want(t, http.StatusNoContent)
