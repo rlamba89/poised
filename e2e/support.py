@@ -159,7 +159,9 @@ def stream_find(request: APIRequestContext, path: str, needles: list[str]) -> tu
     cookies = "; ".join(f"{c['name']}={c['value']}" for c in request.storage_state()["cookies"])
     req = urllib.request.Request(f"{_Run.base_url}{path}", headers={"Cookie": cookies})
     found: set[str] = set()
-    with urllib.request.urlopen(req, timeout=120) as res:
+    # 10 minutes, not 2: a trust's log grows for ever on a long-lived local database (Trust A was
+    # 296,000 rows on 22 Dec), and the read timed out under the whole suite while passing on its own.
+    with urllib.request.urlopen(req, timeout=600) as res:
         first = res.readline().decode("utf-8")
         for raw in [first.encode("utf-8"), *res]:
             line = raw.decode("utf-8", errors="replace")
