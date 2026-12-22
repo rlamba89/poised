@@ -7,7 +7,7 @@
 import type { Question } from "survey-core";
 import { allElements, findElement, pagesOf, pageTitle, type ChapterJson } from "./doc";
 import { computeOutputs, isClinicianOnlyInTree } from "./outputs";
-import { bmiOf } from "./observations";
+import { bmiOf, PLAUSIBLE } from "./observations";
 import { fileItems } from "./files";
 import { registerClinicalProperties } from "./properties";
 import { prefilledAnswers, prefillMarks, type PrefillMark, type SetPrefill } from "./prefill";
@@ -139,11 +139,18 @@ export function poaSummary(
 const HEIGHT = "height";
 const WEIGHT = "weight";
 
+/** The number answered, if it's a height or weight someone could have. */
+function plausible(v: unknown, measure: keyof typeof PLAUSIBLE): number | undefined {
+  const n = v === undefined || v === null || v === "" ? NaN : Number(v);
+  return n >= PLAUSIBLE[measure].min && n <= PLAUSIBLE[measure].max ? n : undefined;
+}
+
 /**
  * The patient reported BMI and the weight it was worked out from (S49: MUST's weight): the first
  * height and weight the patient gave, in a BMI question or the separate height and weight questions,
  * in a set and question shown. Without a height anywhere, the first weight alone (no BMI; S49
- * verification 1, finding 3). Undefined without a weight.
+ * verification 1, finding 3). Undefined without a weight. A number nobody could have (17 cm) counts as
+ * no answer (S62).
  */
 export function reportedBody(sets: SetInput[], answersOf: (setId: string) => Answers | undefined, patient: SamplePatient): { bmi?: number; weight: number } | undefined {
   registerClinicalProperties();
@@ -162,11 +169,11 @@ export function reportedBody(sets: SetInput[], answersOf: (setId: string) => Ans
     }
     pairs.push([shown.has(HEIGHT) ? data[HEIGHT] : undefined, shown.has(WEIGHT) ? data[WEIGHT] : undefined]);
     for (const [h, w] of pairs) {
-      const cm = Number(h);
-      const kg = Number(w);
-      const bmi = h !== undefined && h !== "" && w !== undefined && w !== "" ? bmiOf(cm, kg) : undefined;
-      if (bmi !== undefined) return { bmi, weight: kg };
-      if (weightOnly === undefined && w !== undefined && w !== "" && Number.isFinite(kg) && kg > 0) weightOnly = kg;
+      const cm = plausible(h, "height");
+      const kg = plausible(w, "weight");
+      const bmi = bmiOf(cm, kg);
+      if (bmi !== undefined && kg !== undefined) return { bmi, weight: kg };
+      weightOnly ??= kg;
     }
   }
   return weightOnly === undefined ? undefined : { weight: weightOnly };

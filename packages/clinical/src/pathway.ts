@@ -85,14 +85,17 @@ export const newFormStep = (instrument: string): Step => ({ kind: "form", anchor
 export const newInfoStep = (content: string): Step => ({ kind: "information", anchor: "operation", days: -7, content });
 export const newTaskStep = (): Step => ({ kind: "task", anchor: "discharge", days: 2, team: "nurse", title: "" });
 
-/** A new message step, two weeks before the operation, and the HQ six weeks before it (S61). */
+/**
+ * A new message step, two weeks before the operation, and the HQ six weeks before it (S61). The text
+ * and the email start empty (S62): Go refuses them empty, so nobody saves a message that says nothing.
+ */
 export const newMessageStep = (): Step => ({
   kind: "message",
   anchor: "operation",
   days: -14,
-  sms: "Hello {{firstName}}, a message from {{hospital}}: {{link}}",
+  sms: "",
   subject: "A message from {{hospital}}",
-  email: "Hello {{firstName}},\n\nA message from {{hospital}}:\n\n{{link}}",
+  email: "",
 });
 export const newHqStep = (): Step => ({ kind: "hq", anchor: "operation", days: -42 });
 
@@ -120,7 +123,10 @@ export function withAnchor(step: Step, anchor: Anchor): Step {
   const { days, window, flagIfMissed, ...rest } = step;
   if (anchor === "baseline") return { ...rest, anchor };
   const moved: Step = { ...rest, anchor, days: days ?? defaultDays(anchor) };
-  if (step.kind === "form") moved.window = window ?? DEFAULT_WINDOW;
+  if (step.kind === "form") {
+    moved.window = window ?? DEFAULT_WINDOW;
+    moved.window -= pastOperation(moved); // asked before the operation, answered before it (S62)
+  }
   // Only a questionnaire before the operation can be flagged when it isn't answered (S61 answers 4),
   // so moving one to discharge drops the flag rather than saving a step Go would refuse.
   if (flagIfMissed && step.kind === "form" && beforeOperation(anchor, moved.days)) moved.flagIfMissed = true;
@@ -137,6 +143,15 @@ export function withDays(step: Step, days: number): Step {
   const moved: Step = { ...step, days };
   if (moved.flagIfMissed && !beforeOperation(moved.anchor, days)) delete moved.flagIfMissed;
   return moved;
+}
+
+/**
+ * How many days a questionnaire asked before the operation stays open after it (S62); 0 for none.
+ * Its answers are then no longer "before the operation", and its "not answered" flag comes too late.
+ */
+export function pastOperation(step: Step): number {
+  if (step.kind !== "form" || step.anchor !== "operation" || (step.days ?? 0) >= 0) return 0;
+  return Math.max(0, (step.window ?? DEFAULT_WINDOW) + (step.days ?? 0));
 }
 
 /** The offset a step gets when it is first put on an anchor: before the operation, after discharge. */

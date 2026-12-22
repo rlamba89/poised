@@ -27,11 +27,37 @@
                   },
                   {
                     "value": "ex",
-                    "text": "I used to smoke"
+                    "text": "I used to smoke",
+                    "clinicalOutputs": [
+                      {
+                        "id": "out_ex_smoker",
+                        "codes": [],
+                        "note": {
+                          "text": "Ex-smoker",
+                          "category": "Lifestyle"
+                        },
+                        "asaNone": true
+                      }
+                    ]
                   },
                   {
                     "value": "current",
-                    "text": "Yes, I smoke now"
+                    "text": "Yes, I smoke now",
+                    "clinicalOutputs": [
+                      {
+                        "id": "out_smoker",
+                        "codes": [],
+                        "note": {
+                          "text": "Current smoker",
+                          "category": "Lifestyle"
+                        },
+                        "asa": {
+                          "grade": "II",
+                          "emergency": false,
+                          "reason": "Current smoker"
+                        }
+                      }
+                    ]
                   }
                 ]
               },
@@ -49,6 +75,16 @@
                     "minValue": 0,
                     "text": "Please enter a number at least 0."
                   }
+                ],
+                "clinicalOutputs": [
+                  {
+                    "id": "out_alcohol",
+                    "codes": [],
+                    "note": {
+                      "text": "Alcohol: {answer} units a week",
+                      "category": "Lifestyle"
+                    }
+                  }
                 ]
               }
             ]
@@ -62,7 +98,15 @@
                 "name": "height",
                 "unit": "cm",
                 "isRequired": true,
-                "title": "How tall are you?"
+                "title": "How tall are you?",
+                "validators": [
+                  {
+                    "type": "numeric",
+                    "minValue": 30,
+                    "maxValue": 250,
+                    "text": "Please enter a number at least 30 and at most 250."
+                  }
+                ]
               },
               {
                 "type": "text",
@@ -71,7 +115,15 @@
                 "unit": "kg",
                 "isRequired": true,
                 "alwaysFresh": true,
-                "title": "What do you weigh now?"
+                "title": "What do you weigh now?",
+                "validators": [
+                  {
+                    "type": "numeric",
+                    "minValue": 1,
+                    "maxValue": 400,
+                    "text": "Please enter a number at least 1 and at most 400."
+                  }
+                ]
               },
               {
                 "type": "radiogroup",
@@ -127,7 +179,18 @@
                 "choices": [
                   {
                     "value": "yes",
-                    "text": "Yes"
+                    "text": "Yes",
+                    "clinicalOutputs": [
+                      {
+                        "id": "out_snoring",
+                        "codes": [],
+                        "note": {
+                          "text": "Snores loudly",
+                          "category": "Respiratory"
+                        },
+                        "asaNone": true
+                      }
+                    ]
                   },
                   {
                     "value": "no",
@@ -144,7 +207,18 @@
                 "choices": [
                   {
                     "value": "yes",
-                    "text": "Yes"
+                    "text": "Yes",
+                    "clinicalOutputs": [
+                      {
+                        "id": "out_pregnant",
+                        "codes": [],
+                        "note": {
+                          "text": "Could be pregnant",
+                          "category": "Unassigned"
+                        },
+                        "flag": "amber"
+                      }
+                    ]
                   },
                   {
                     "value": "no",
@@ -152,7 +226,18 @@
                   },
                   {
                     "value": "not_sure",
-                    "text": "I'm not sure"
+                    "text": "I'm not sure",
+                    "clinicalOutputs": [
+                      {
+                        "id": "out_pregnant_unsure",
+                        "codes": [],
+                        "note": {
+                          "text": "Not sure if pregnant",
+                          "category": "Unassigned"
+                        },
+                        "flag": "amber"
+                      }
+                    ]
                   }
                 ]
               },
@@ -166,7 +251,18 @@
                 "choices": [
                   {
                     "value": "yes",
-                    "text": "Yes"
+                    "text": "Yes",
+                    "clinicalOutputs": [
+                      {
+                        "id": "out_ponv",
+                        "codes": [],
+                        "note": {
+                          "text": "Sickness after a previous anaesthetic",
+                          "category": "Anaesthetic"
+                        },
+                        "asaNone": true
+                      }
+                    ]
                   },
                   {
                     "value": "no",
@@ -189,7 +285,18 @@
                     "choices": [
                       {
                         "value": "yes",
-                        "text": "Yes"
+                        "text": "Yes",
+                        "clinicalOutputs": [
+                          {
+                            "id": "out_anaesthetic_problem",
+                            "codes": [],
+                            "note": {
+                              "text": "Previous problem with an anaesthetic",
+                              "category": "Anaesthetic"
+                            },
+                            "flag": "amber"
+                          }
+                        ]
                       },
                       {
                         "value": "no",
@@ -202,7 +309,17 @@
                     "name": "anaesthetic_problems_details",
                     "isRequired": true,
                     "title": "What happened with your anaesthetic?",
-                    "visibleIf": "{anaesthetic_problems} = 'yes'"
+                    "visibleIf": "{anaesthetic_problems} = 'yes'",
+                    "clinicalOutputs": [
+                      {
+                        "id": "out_anaesthetic_details",
+                        "codes": [],
+                        "note": {
+                          "text": "Anaesthetic problem: {answer}",
+                          "category": "Anaesthetic"
+                        }
+                      }
+                    ]
                   }
                 ]
               }
@@ -232,6 +349,17 @@
                     "name": "allergies_reaction",
                     "title": "What happens when you have it?"
                   }
+                ],
+                "clinicalOutputs": [
+                  {
+                    "id": "out_allergies",
+                    "codes": [],
+                    "note": {
+                      "text": "Allergies: {answer}",
+                      "category": "Allergies"
+                    },
+                    "flag": "amber"
+                  }
                 ]
               },
               {
@@ -259,6 +387,17 @@
                     "type": "text",
                     "name": "regular_medicines_how_often",
                     "title": "How often you take it"
+                  }
+                ],
+                "clinicalOutputs": [
+                  {
+                    "id": "out_medicines",
+                    "codes": [],
+                    "note": {
+                      "text": "Regular medicines: {answer}",
+                      "category": "Medication"
+                    },
+                    "flag": "amber"
                   }
                 ]
               }

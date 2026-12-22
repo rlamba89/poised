@@ -100,6 +100,16 @@ describe("poaSummary", () => {
 // S28 (Rahul, 24 Oct): the Patient reported BMI uses the patient's own answers until the set is
 // validated, then the validated ones; from a BMI question, or the library's height and weight.
 describe("reportedBmi", () => {
+  // S62: 17 cm gave a BMI of 3598.6 on the POA Summary.
+  it("ignores a height or weight nobody could have", () => {
+    const own: ChapterJson = { pages: [{ name: "p", elements: [{ type: "text", inputType: "number", name: "height" }, { type: "text", inputType: "number", name: "weight" }] }] };
+    const bmi = (height: number, weight: number) => reportedBmi([{ id: "s", name: "S", content: own }], () => ({ height, weight }), jo);
+    expect(bmi(17, 104)).toBeUndefined();
+    expect(bmi(1700, 104)).toBeUndefined();
+    expect(bmi(170, 1040)).toBeUndefined();
+    expect(bmi(170, 104)).toBe(36);
+  });
+
   const sized: ChapterJson = {
     pages: [{ name: "p_size", title: "Height and weight", elements: [
       { type: "text", inputType: "number", name: "height", title: "How tall are you?" },

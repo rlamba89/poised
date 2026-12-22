@@ -28,6 +28,12 @@ export type Reading = {
 export type ObservationRange = { softMin: number; softMax: number; hardMin: number; hardMax: number };
 export type ObservationRanges = Record<string, ObservationRange>;
 
+/**
+ * The heights (cm) and weights (kg) a person can have: the hard limits of internal/observation, and
+ * the starter library's own questions' (S62). A patient's number outside them is a typing mistake.
+ */
+export const PLAUSIBLE = { height: { min: 30, max: 250 }, weight: { min: 1, max: 400 } };
+
 /** The body mass index from a height in cm and a weight in kg, to one decimal place (the HQ's bmi() too). */
 export function bmiOf(heightCm: number | undefined, weightKg: number | undefined): number | undefined {
   if (heightCm === undefined || weightKg === undefined || !(heightCm > 0) || !(weightKg > 0)) return undefined;

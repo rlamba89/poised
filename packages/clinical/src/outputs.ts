@@ -50,6 +50,16 @@ export function formatAnswer(q: Question, value: unknown): string {
   if (q.getPropertyValue("dateList") && Array.isArray(value)) {
     return value.map((row: { date?: unknown }) => (row?.date ? formatDate(String(row.date)) : "")).filter(Boolean).join(", ");
   }
+  // A repeating group (S62): each entry's first answer, the rest in brackets: "Penicillin (rash); Latex".
+  if (q.getType() === "paneldynamic") {
+    return (q as unknown as { panels: { questions: Question[] }[] }).panels
+      .map((p) => {
+        const [first, ...rest] = p.questions.filter((c) => c.isVisible && !c.isEmpty()).map((c) => formatAnswer(c, c.value));
+        return first ? `${first}${rest.length ? ` (${rest.join(", ")})` : ""}` : "";
+      })
+      .filter(Boolean)
+      .join("; ");
+  }
   if (isChoiceQuestion(q)) {
     const values = Array.isArray(value) ? value : [value];
     return values
@@ -113,6 +123,7 @@ export function computeOutputs(model: SurveyModel): ComputedOutputs {
     if (score) scores.push(score);
     if (q.isEmpty()) continue;
     const answer = formatAnswer(q, q.value);
+    if (q.getType() === "paneldynamic" && !answer) continue; // entries added but left empty (S62)
     const base = { questionId: q.name, questionTitle: q.title };
     if (q.getType() === "matrix") {
       const cells = (q.getPropertyValue("cellOutputs") ?? {}) as Record<string, Record<string, ClinicalOutput[]>>;

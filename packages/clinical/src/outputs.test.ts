@@ -196,4 +196,19 @@ describe("formatAnswer", () => {
     expect(formatAnswer(m.getQuestionByName("q_smoke"), "o_yes")).toBe("Yes");
     expect(formatAnswer(m.getQuestionByName("q_smoke"), undefined)).toBe("");
   });
+
+  // S62: a repeating group's answer read "[object Object]", so a note could never list allergies.
+  it("lists a repeating group's entries: the first answer, then the rest in brackets", () => {
+    const m = new Model({ elements: [{
+      type: "paneldynamic", name: "allergies", title: "Your allergies",
+      templateElements: [{ type: "text", name: "what", title: "What?" }, { type: "text", name: "reaction", title: "Reaction?" }, { type: "text", name: "when", title: "When?" }],
+      clinicalOutputs: [out("out_allergies", { note: { text: "Allergies: {answer}", category: "Allergies" }, flag: "amber" })],
+    }] });
+    m.data = { allergies: [{ what: "Penicillin", reaction: "Face swelled", when: "2019" }, { what: "Latex" }, {}] };
+    expect(computeOutputs(m).outputs.map((o) => o.noteText)).toEqual(["Allergies: Penicillin (Face swelled, 2019); Latex"]);
+    m.data = { allergies: [{}] }; // added, then left empty
+    expect(computeOutputs(m).outputs).toEqual([]);
+    m.data = { allergies: [] };
+    expect(computeOutputs(m).outputs).toEqual([]);
+  });
 });

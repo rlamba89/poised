@@ -90,7 +90,51 @@ export function ungradedAsaWarnings(sets: Sets, guide: AsaGuide): string[] {
   return out;
 }
 
+/** The kinds of question whose answers a rule could need to know about: a choice, or a list the patient adds to. */
+const WEIGHABLE = new Set(["radiogroup", "dropdown", "checkbox", "tagbox", "boolean", "imagepicker", "matrix", "matrixdynamic", "medication", "admissions", "paneldynamic"]);
+/** The most questions one warning names. */
+const MOST_NAMED = 5;
+
+/**
+ * The patient's questions whose answers auto-triage can't see (S62): no disclosure on them has an ASA
+ * grade, a review flag, a deliberate "No ASA grade" or a code a rule tests, and no score uses them.
+ * With "no ASA grade counts as ASA I" (S40), a patient who answers Yes to a past difficult intubation
+ * would be Low risk. A note alone doesn't count: it's shown to the clinician but holds nothing back.
+ * One line; none when no rule auto-triages. Free text and numbers aren't named: they mostly explain
+ * the choice before them.
+ */
+export function unweighedWarnings(sets: Sets, rules: RuleSet | null | undefined): string[] {
+  if (!rules?.rules.some((r) => r.then.some((a) => a.kind === "autoTriage"))) return [];
+  const tested = rules.rules.flatMap((r) => (r.when.code ? [r.when.code] : []));
+  const scored = sets.flatMap((s) => allElements(s.doc)).filter(({ el }) => el.type === "expression").map(({ el }) => String(el.expression ?? ""));
+  const inScore = (name: string) => scored.some((x) => x.includes(`'${name}'`) || x.includes(`{${name}}`));
+  const weighed = (el: ElementJson): boolean =>
+    inScore(el.name)
+    || disclosuresOf(el).some(({ output: o }) => o.asa || o.asaNone || o.flag || o.codes.some((c) => tested.some((t) => t.set === c.set && t.code === c.code)))
+    || (el.type === "paneldynamic" && (el.templateElements ?? []).some(weighed));
+  const missing: string[] = [];
+  const walk = (els: ElementJson[], hidden: Map<string, ElementJson>) => {
+    for (const el of els) {
+      if (hidden.has(el.name)) continue;
+      if (el.type === "panel") walk(el.elements ?? [], hidden);
+      else if (WEIGHABLE.has(el.type) && !weighed(el)) missing.push(`“${elementLabel(el)}”`);
+    }
+  };
+  for (const s of sets) {
+    if ((s.audience ?? "patient") !== "patient") continue;
+    for (const p of s.doc.pages ?? []) walk(p.elements ?? [], clinicianOnlyIn(s.doc, "patient"));
+  }
+  if (!missing.length) return [];
+  const more = missing.length - MOST_NAMED;
+  const named = `${missing.slice(0, MOST_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return [
+    missing.length === 1
+      ? `Auto-triage ignores what patients answer to ${named}: it has no ASA grade, review flag or score, so every answer counts as low risk. Add one to a disclosure on it, or choose No ASA grade if the answer doesn't matter.`
+      : `Auto-triage ignores what patients answer to ${named}: none has an ASA grade, a review flag or a score, so every answer counts as low risk. Add one to a disclosure on each, or choose No ASA grade if the answer doesn't matter.`,
+  ];
+}
+
 /** Everything the Publish window warns about without blocking (S44a). `guide` is the ASA guide, once fetched. */
 export function publishWarnings(sets: Sets, rules: RuleSet | null | undefined, guide?: AsaGuide): string[] {
-  return [...autoTriageWarnings(sets, rules), ...(guide ? ungradedAsaWarnings(sets, guide) : [])];
+  return [...autoTriageWarnings(sets, rules), ...unweighedWarnings(sets, rules), ...(guide ? ungradedAsaWarnings(sets, guide) : [])];
 }

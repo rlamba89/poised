@@ -68,6 +68,16 @@ describe("pre-filling STOP-Bang", () => {
     expect(item(items, K.neck).value).toBeUndefined();
   });
 
+  // S62: the starter library's "Do you snore loudly?" is the same question under its own key.
+  it("fills Snoring from the library's own question, STOP-Bang's own first", () => {
+    const library: ChapterJson = { pages: [{ name: "p", elements: [{ type: "radiogroup", name: "snoring", title: "Do you snore loudly?", choices: [{ value: "yes", text: "Yes" }, { value: "no", text: "No" }] }] }] };
+    const snoring = (o: Parameters<typeof from>[0]) => { const i = item(assessmentItems(content, from(o)), K.snoring); return [i.value, i.source]; };
+    expect(snoring({ set: library, answers: { snoring: "yes" } })).toEqual(["o_yes", "hq"]);
+    expect(snoring({ set: library, answers: { snoring: "no" } })).toEqual(["o_no", "hq"]);
+    expect(snoring({ set: library, answers: {} })).toEqual([undefined, undefined]);
+    expect(snoring({ answers: { snoring: "no" } })).toEqual(["o_yes", "hq"]);
+  });
+
   it("an HQ question not answered is missing", () => {
     const items = assessmentItems(content, from({ answers: { [K.tired]: undefined } }));
     expect([item(items, K.tired).value, item(items, K.tired).source]).toEqual([undefined, undefined]);

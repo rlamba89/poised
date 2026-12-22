@@ -17,7 +17,15 @@
                 "name": "height",
                 "unit": "cm",
                 "isRequired": true,
-                "title": "How tall are you?"
+                "title": "How tall are you?",
+                "validators": [
+                  {
+                    "type": "numeric",
+                    "minValue": 30,
+                    "maxValue": 250,
+                    "text": "Please enter a number at least 30 and at most 250."
+                  }
+                ]
               },
               {
                 "type": "text",
@@ -26,7 +34,15 @@
                 "unit": "kg",
                 "isRequired": true,
                 "alwaysFresh": true,
-                "title": "What do you weigh now?"
+                "title": "What do you weigh now?",
+                "validators": [
+                  {
+                    "type": "numeric",
+                    "minValue": 1,
+                    "maxValue": 400,
+                    "text": "Please enter a number at least 1 and at most 400."
+                  }
+                ]
               },
               {
                 "type": "panel",

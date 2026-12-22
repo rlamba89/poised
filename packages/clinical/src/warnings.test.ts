@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ChapterJson } from "./doc";
 import type { RuleSet } from "./rules";
 import { formatScore } from "./scores";
-import { autoTriageWarnings, publishWarnings, ungradedAsaWarnings, type AsaGuide } from "./warnings";
+import { autoTriageWarnings, publishWarnings, ungradedAsaWarnings, unweighedWarnings, type AsaGuide } from "./warnings";
 
 const yesNo = (name: string, title: string, extra: object = {}) => ({
   type: "radiogroup", name, title, ...extra, choices: [{ value: "o_y", text: "Yes", score: 1 }, { value: "o_n", text: "No", score: 0 }],
@@ -78,5 +78,48 @@ describe("ungradedAsaWarnings (S44a)", () => {
     const sets = [{ name: "H", doc: withOutput({ codes: [diabetes] }) }];
     expect(publishWarnings(sets, null)).toEqual([]);
     expect(publishWarnings(sets, null, guide)).toHaveLength(1);
+  });
+});
+
+// S62: a patient with a past difficult intubation and an allergy was auto-triaged as Low risk,
+// because no question said what its answers mean.
+describe("unweighedWarnings (S62)", () => {
+  const q = (name: string, title: string, output?: object, extra: object = {}) => ({
+    type: "radiogroup", name, title, ...extra,
+    choices: [{ value: "yes", text: "Yes", ...(output ? { clinicalOutputs: [{ id: `o_${name}`, codes: [], ...output }] } : {}) }, { value: "no", text: "No" }],
+  });
+  const of = (...elements: object[]) => [{ name: "Health", doc: { pages: [{ name: "p", elements }] } as ChapterJson, audience: "patient" }];
+
+  it("names the patient's choice and list questions whose answers nothing weighs", () => {
+    const w = unweighedWarnings(of(
+      q("a", "Problem with an anaesthetic?"),
+      q("b", "Diabetes?", { note: { text: "Diabetic", category: "Endocrine" } }), // a note alone holds nothing back
+      { type: "paneldynamic", name: "c", title: "Your allergies", templateElements: [{ type: "text", name: "c_what", title: "What?" }] },
+    ), triage);
+    expect(w).toEqual([
+      "Auto-triage ignores what patients answer to “Problem with an anaesthetic?”, “Diabetes?”, “Your allergies”: none has an ASA grade, a review flag or a score, so every answer counts as low risk. Add one to a disclosure on each, or choose No ASA grade if the answer doesn't matter.",
+    ]);
+  });
+
+  it("is quiet once an answer has a grade, a flag, a deliberate No ASA grade or a score", () => {
+    expect(unweighedWarnings(of(
+      q("a", "A?", { asa: { grade: "II", emergency: false } }), q("b", "B?", { flag: "amber" }), q("c", "C?", { asaNone: true }),
+      yesNo("d", "D?"), score("d_pts", "D points", ["d"]),
+      { type: "paneldynamic", name: "e", title: "E", templateElements: [q("e_1", "E1?", { flag: "red" })] },
+      { type: "text", name: "f", title: "Tell us more" }, { type: "html", name: "g", html: "Hello" }, q("h", "Nurse?", undefined, { clinicianOnly: true }),
+    ), triage)).toEqual([]);
+  });
+
+  it("only speaks when a rule auto-triages, and only about the patient's sets", () => {
+    const sets = of(q("a", "A?"));
+    expect(unweighedWarnings(sets, null)).toEqual([]);
+    expect(unweighedWarnings([{ ...sets[0], audience: "clinician" }], triage)).toEqual([]);
+    expect(publishWarnings(sets, triage)).toHaveLength(1);
+  });
+
+  it("names five and counts the rest", () => {
+    const w = unweighedWarnings(of(...[1, 2, 3, 4, 5, 6, 7].map((n) => q(`q${n}`, `Q${n}?`))), triage);
+    expect(w[0]).toContain("“Q5?” and 2 more");
+    expect(w[0]).not.toContain("Q6");
   });
 });

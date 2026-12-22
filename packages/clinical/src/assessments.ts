@@ -114,7 +114,8 @@ const DEFS: AssessmentDef[] = [
     ],
     // In the acronym's order. The same limits as the ready-made score's lines (ready.ts); assessments.test.ts checks they agree.
     items: [
-      yesNo(K.snoring, "S", "Snoring"),
+      // The starter library's "Do you snore loudly?" (`snoring`, yes/no) is the same question (S62).
+      { ...yesNo(K.snoring, "S", "Snoring"), fromHq: { keys: [K.snoring, "snoring"], value: (a) => a[K.snoring] ?? ({ yes: "o_yes", no: "o_no" } as Record<string, string>)[String(a.snoring)] } },
       yesNo(K.tired, "T", "Tired"),
       yesNo(K.observed, "O", "Observed stopping breathing"),
       yesNo(K.pressure, "P", "High blood pressure"),

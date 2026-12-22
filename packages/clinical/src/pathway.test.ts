@@ -8,6 +8,7 @@ import {
   hqAnchors,
   newHqStep,
   newMessageStep,
+  pastOperation,
   anchorWords,
   formTimeWords,
   inOrder,
@@ -44,7 +45,7 @@ describe("withAnchor", () => {
   });
   it("puts a step before an anchor that comes before the operation", () => {
     expect(withAnchor(newFormStep("eq5d5l"), "operation")).toEqual({
-      kind: "form", anchor: "operation", instrument: "eq5d5l", days: -7, window: DEFAULT_WINDOW,
+      kind: "form", anchor: "operation", instrument: "eq5d5l", days: -7, window: 7,
     });
   });
   it("never gives information or a task a window", () => {
@@ -132,12 +133,12 @@ describe("the new kinds (S61)", () => {
     expect(stepWords(newHqStep(), () => "")).toBe("Send the HQ, 42 days before the operation");
   });
 
-  it("gives a new message step words with the placeholders in them", () => {
+  // S62: the old default ("A message from Hospital A1:" and a link) saved as it was and told the
+  // patient nothing. Go refuses an empty text or email, so the author has to write them.
+  it("leaves a new message's text and email for the author to write", () => {
     const step = newMessageStep();
-    for (const text of [step.sms, step.subject, step.email]) {
-      expect(text).toContain("{{hospital}}");
-    }
-    expect(step.sms).toContain("{{link}}");
+    expect(step.subject).toContain("{{hospital}}");
+    expect([step.sms, step.email]).toEqual(["", ""]);
   });
 
   it("fills a preview's placeholders from made-up names", () => {
@@ -184,5 +185,23 @@ describe("beforeOperation", () => {
     expect(withDays(info, 3)).toEqual({ kind: "information", anchor: "operation", days: 3, content: "c1" });
     const task: Step = { kind: "task", anchor: "listing", days: 2, team: "nurse", title: "Ring the patient" };
     expect(withDays(task, 40)).toEqual({ ...task, days: 40 });
+  });
+});
+
+// S62: a questionnaire 7 days before the operation stayed open for 28, so its "not answered" flag
+// came three weeks after the operation.
+describe("a questionnaire's window before the operation (S62)", () => {
+  const step: Step = { kind: "form", anchor: "discharge", days: 180, window: 28, instrument: "eq5d5l" };
+  it("ends by the operation when a step is moved there, and is left alone when it already does", () => {
+    expect(withAnchor({ ...step, days: -10 }, "operation").window).toBe(10);
+    expect(withAnchor({ ...step, days: -60 }, "operation").window).toBe(28);
+    expect(withAnchor({ ...step, days: 14 }, "operation").window).toBe(28); // after it: nothing to end by
+  });
+  it("says when it runs past the operation", () => {
+    expect(pastOperation({ ...step, anchor: "operation", days: -7, window: 28 })).toBe(21);
+    expect(pastOperation({ ...step, anchor: "operation", days: -7, window: 7 })).toBe(0);
+    expect(pastOperation({ ...step, anchor: "operation", days: 7 })).toBe(0);
+    expect(pastOperation(step)).toBe(0);
+    expect(pastOperation({ kind: "task", anchor: "operation", days: -7 })).toBe(0);
   });
 });
