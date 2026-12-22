@@ -178,7 +178,7 @@ func TestTheHQStepSendsTheInviteOnItsDay(t *testing.T) {
 		t.Fatalf("the invite went before its day: %v", at)
 	}
 	// On its day the invite goes, by text and email, and the follow-up starts from then.
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 8).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(8))
 	invited := w.invitedAt(t, e.ID)
 	if invited == nil {
 		t.Fatal("the invite didn't go on its day")
@@ -198,7 +198,7 @@ func TestTheHQStepSendsTheInviteOnItsDay(t *testing.T) {
 		t.Errorf("%d follow-up jobs after the invite, want 1", followups)
 	}
 	// It is never sent twice, however often the job runs.
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 9).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(9))
 	if got := w.sent(t, e.ID); got["invite/sms"] != 1 {
 		t.Errorf("messages after another run = %v, want one invite by text", got)
 	}
@@ -236,7 +236,7 @@ func TestTheHQStepWaitsForTheOperationDate(t *testing.T) {
 	}
 	// The operation date is set: the step is dated, and the job sends it on its day.
 	w.setDates(t, e, day(50), "")
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 8).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(8))
 	if w.invitedAt(t, e.ID) == nil {
 		t.Error("the invite didn't go once the date was set")
 	}
@@ -317,7 +317,7 @@ func TestCancellingStopsAWaitingInvite(t *testing.T) {
 	w.cara.Do("POST", at(w.a, "/episodes/"+e.ID.String()+"/cancel"),
 		map[string]any{"reason": "patient_withdrew", "revision": w.revisionOf(t, e.ID)}).Want(t, http.StatusNoContent)
 
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 8).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(8))
 	if at := w.invitedAt(t, e.ID); at != nil {
 		t.Errorf("the invite went for a cancelled episode: %v", at)
 	}
@@ -343,7 +343,7 @@ func TestSendInviteNowCases(t *testing.T) {
 		// Once it has gone, it is Resend invite's job: this route refuses a second one.
 		w.cara.Do("POST", path, nil).Want(t, http.StatusConflict)
 		// And the job never sends another.
-		runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 8).Add(12*time.Hour))
+		runJobs(t, w.anon, midday(8))
 		if got := w.sent(t, e.ID); got["invite/sms"] != 1 {
 			t.Errorf("messages after the job ran = %v, want one invite by text", got)
 		}
@@ -386,7 +386,7 @@ func TestThePanelSaysTheDayTheStepsMessageWent(t *testing.T) {
 	}
 
 	// The job runs two days after the message's own day: the card says the day it really went.
-	late := time.Now().UTC().AddDate(0, 0, 38).Add(12 * time.Hour)
+	late := midday(38)
 	runJobs(t, w.anon, late)
 	msg := w.panelOf(t, w.cara, w.a, e.ID).Steps[1]
 	if msg.Kind != "message" || !msg.Done {
@@ -415,7 +415,7 @@ func TestAnInviteThePathwayCouldNotSendSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 2).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(2))
 	if at := w.invitedAt(t, e.ID); at != nil {
 		t.Errorf("invited_at = %v, want none: nothing reached the patient", at)
 	}
@@ -424,7 +424,7 @@ func TestAnInviteThePathwayCouldNotSendSaysSo(t *testing.T) {
 		t.Errorf("the HQ step = %+v, want not sent", step)
 	}
 	// And the job never tries again.
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 3).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(3))
 	if got := w.sent(t, e.ID); got["invite/sms"] != 0 {
 		t.Errorf("messages after another run = %v, want none", got)
 	}
@@ -443,7 +443,7 @@ func TestAMessageStepGoesOnceOnItsDay(t *testing.T) {
 	if got := w.sent(t, e.ID); got["pathway/sms"] != 0 {
 		t.Fatalf("messages before its day = %v, want no pathway message", got)
 	}
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 6).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(6))
 	if got := w.sent(t, e.ID); got["pathway/sms"] != 1 || got["pathway/email"] != 1 {
 		t.Fatalf("messages = %v, want the pathway's message by text and email", got)
 	}
@@ -461,7 +461,7 @@ func TestAMessageStepGoesOnceOnItsDay(t *testing.T) {
 		t.Errorf("notes = %s", notes)
 	}
 	// Never twice, however often the job runs.
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 7).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(7))
 	if got := w.sent(t, e.ID); got["pathway/sms"] != 1 {
 		t.Errorf("messages after another run = %v, want one pathway text", got)
 	}
@@ -481,7 +481,7 @@ func TestTwoMessagesOnOneDayBothGo(t *testing.T) {
 	proc := w.procedureOn(t, "["+messageStep(-14)+","+second+"]")
 	e := w.episodeOn(t, proc, day(20), "")
 
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 6).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(6))
 	if got := w.sent(t, e.ID); got["pathway/sms"] != 2 {
 		t.Fatalf("messages = %v, want two pathway texts", got)
 	}
@@ -506,7 +506,7 @@ func TestTheOptOutDoesNotStopTheMessages(t *testing.T) {
 	w.cara.Do("POST", at(w.a, "/episodes/"+e.ID.String()+"/proms/opt-out"),
 		map[string]any{"reason": "the patient asked us to stop"}).Want(t, http.StatusNoContent)
 
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 6).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(6))
 	if got := w.sent(t, e.ID); got["pathway/sms"] != 1 {
 		t.Errorf("messages = %v, want the pathway's own message", got)
 	}
@@ -556,11 +556,11 @@ func TestAMissedQuestionnaireBeforeTheOperationRaisesAFlag(t *testing.T) {
 	proc := w.procedureOn(t, `[{"kind":"form","anchor":"operation","days":-20,"window":2,"instrument":"eq5d5l","flagIfMissed":true}]`)
 	e := w.episodeOn(t, proc, day(22), "") // due in 2 days, closed 2 days later
 
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 2).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(2))
 	if got := w.standingFlags(t, e.ID); len(got) != 0 {
 		t.Fatalf("a flag while it is still open: %v", got)
 	}
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 5).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(5))
 	flags := w.standingFlags(t, e.ID)
 	if len(flags) != 1 {
 		t.Fatalf("flags = %v, want one", flags)
@@ -604,7 +604,7 @@ func TestAMissedQuestionnaireBeforeTheOperationRaisesAFlag(t *testing.T) {
 	}
 	w.cara.Do("POST", at(w.a, "/episodes/"+e.ID.String()+"/flags/"+page.Flags[0].ID.String()+"/clear"),
 		map[string]any{"reason": "the patient was rung", "revision": w.revisionOf(t, e.ID)}).Want(t, http.StatusNoContent)
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 9).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(9))
 	if got := w.standingFlags(t, e.ID); len(got) != 0 {
 		t.Errorf("the flag came back: %v", got)
 	}
@@ -617,7 +617,7 @@ func TestAMissedQuestionnaireWithoutTheFlagRaisesNone(t *testing.T) {
 	w := newTimelineWorld(t)
 	proc := w.procedureOn(t, `[{"kind":"form","anchor":"operation","days":-20,"window":2,"instrument":"eq5d5l"}]`)
 	e := w.episodeOn(t, proc, day(22), "")
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 5).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(5))
 	if got := w.scheduled(t, e.ID); len(got) != 1 || got[0].Status != "missed" {
 		t.Fatalf("the questionnaire = %+v, want missed", got)
 	}
@@ -652,7 +652,7 @@ func TestWithCarePathwaysOffOnlyTheQuestionnairesRun(t *testing.T) {
 	if got := w.scheduled(t, e.ID); len(got) != 1 {
 		t.Fatalf("scheduled = %+v, want the questionnaire", got)
 	}
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 6).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(6))
 	if got := w.sent(t, e.ID); got["invite/sms"] != 1 || got["proms/sms"] != 1 || got["pathway/sms"] != 0 {
 		t.Errorf("messages = %v, want the invite and the questionnaire's own message only", got)
 	}
@@ -663,7 +663,7 @@ func TestWithCarePathwaysOffOnlyTheQuestionnairesRun(t *testing.T) {
 		t.Errorf("step messages = %v, want none", got)
 	}
 	// Its window closes with no answer: no flag either.
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 14).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(14))
 	if got := w.standingFlags(t, e.ID); len(got) != 0 {
 		t.Errorf("flags = %v, want none", got)
 	}
@@ -725,7 +725,7 @@ func TestWithPromsOffTheCardStillShowsThePathway(t *testing.T) {
 	if w.invitedAt(t, e.ID) != nil {
 		t.Fatal("the invite went at once, though the pathway sends it")
 	}
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 6).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(6))
 	if got := w.stepTasks(t, e.ID); len(got) != 1 {
 		t.Errorf("tasks = %v, want one", got)
 	}

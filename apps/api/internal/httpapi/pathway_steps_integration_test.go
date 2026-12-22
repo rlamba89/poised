@@ -140,6 +140,13 @@ func (w *timelineWorld) stepTasks(t *testing.T, e uuid.UUID) []string {
 // day is n days from today, as the hospital's own date.
 func day(n int) string { return time.Now().UTC().AddDate(0, 0, n).Format(time.DateOnly) }
 
+// midday is noon on that same day, whatever the time now: "now + n days + 12 hours" is the day
+// after once it's past noon, so these tests passed only in the morning (22 Dec, the pipeline).
+func midday(n int) time.Time {
+	y, m, d := time.Now().UTC().AddDate(0, 0, n).Date()
+	return time.Date(y, m, d, 12, 0, 0, 0, time.UTC)
+}
+
 // A questionnaire counted from the planned operation date is made when the episode is, and the
 // job opens it on its own day — not months after discharge (S60 answers 3).
 func TestStepBeforeTheOperation(t *testing.T) {
@@ -172,7 +179,7 @@ func TestStepBeforeTheOperation(t *testing.T) {
 		t.Errorf("opened %v before its day", opened)
 	}
 	// On its day it opens and the patient is asked.
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 6).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(6))
 	w.db.QueryRow(t.Context(), `SELECT opened_at FROM episode_forms WHERE episode_id = $1 AND proms_at = 'operation'`, e.ID).Scan(&opened)
 	if opened == nil {
 		t.Fatal("it didn't open on its day")
@@ -252,7 +259,7 @@ func TestMovingTheOperationDateMovesTheSteps(t *testing.T) {
 		t.Fatalf("after the date came back: %+v", got)
 	}
 	// A step the patient has already been asked for stays where it is.
-	runJobs(t, w.anon, time.Now().UTC().AddDate(0, 0, 16).Add(12*time.Hour))
+	runJobs(t, w.anon, midday(16))
 	asked := w.scheduled(t, e.ID)[0].DueAt
 	w.setDates(t, e, day(60), "")
 	if after := w.scheduled(t, e.ID); len(after) != 1 || !after[0].DueAt.Equal(asked) {
