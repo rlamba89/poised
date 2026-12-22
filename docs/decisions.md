@@ -39,6 +39,9 @@ Format: **decision**, then the reason, then where it's recorded in more detail.
 - **Found while splitting: nobody has to approve an HQ before it's published** (SGN-01/02, a "Must", not built). For Rahul to decide ([the plan](plans/c10-go-live.md)).
 - **Gotcha: the pipeline had been failing since 28 Nov, unnoticed.** Five PDF tests passed on the Mac (Node 23.7) and failed on the pipeline (Node 22.23.5), whose `DecompressionStream` refuses anything after the end of a compressed stream: the tests' own PDF reader handed it the line break too, hid the error in a `catch`, and found no pages. The PDFs were right. Now the reader takes exactly the stream's length, and reading a different number of pages than the PDF has is a failure. **Test with the pipeline's Node when a push fails only there** (`npm i node@<version>` in a scratch folder, then put its `bin` first in `PATH`), and **look at the pipeline after every push**.
 
+- **Gotcha: a test's "midday on day N" must be a date, not "now + 12 hours".** The next push stopped at two of S61's integration tests, which passed only before noon UTC. All 21 such places in the pathway tests now use `midday(n)` (`pathway_steps_integration_test.go`).
+- **S63 answered** ([answers](sessions/S63-staff-sessions/answers.md)): staff are signed out after 30 minutes idle and 12 hours at most; removing someone's last access ends their sessions at once.
+
 ### 22 Dec 2026: S62, the fixes from the hands-on walkthrough
 
 Rahul asked for one patient's whole journey by hand before C10 ("better and more trustworthy"), then for every

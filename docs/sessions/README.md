@@ -266,7 +266,7 @@ Split on 22 Dec. **S63–S67 run locally** like C9, by the conductor. **S68 is d
 
 | ID | Plan | Builds | Needs from you first | Status |
 | --- | --- | --- | --- | --- |
-| [S63](S63-staff-sessions/brief.md) | C10 | Staff sessions held on the server: Sign out really ends them, an idle limit, every open tab leaves; S12's leftovers | 2 questions: the idle time; a removed member's open session | Not started |
+| [S63](S63-staff-sessions/brief.md) | C10 | Staff sessions held on the server: Sign out really ends them, an idle limit, every open tab leaves; S12's leftovers | Answered 22 Dec ([answers.md](S63-staff-sessions/answers.md)): 30 minutes idle, 12 hours at most; removing someone's last access signs them out at once | Not started |
 | [S64](S64-retention/brief.md) | C10 | Old records deleted after the trust's years, files too, with a hold and a "due" list (EPI-06) | 3 questions: when the clock starts; the patient's record; stopping a deletion | Not started |
 | [S65](S65-support-access/brief.md) | C10 | Preopsis support sees a trust's data only when let in, read-only, for hours, audited (OPS-06) | 2 questions: who opens it; urgent cases | Not started |
 | [S66](S66-clinical-logic-releases/brief.md) | C10 | A published HQ keeps the logic it was published with; `make logic-check` before a release | 1 question: when our own rule is unsafe | Not started |
