@@ -92,10 +92,11 @@ async function pageMarks(pdf: Uint8Array): Promise<{ texts: Piece[]; strokes: St
   const boldRefs = new Set([...raw.matchAll(/(\d+) 0 obj\s*<<[^>]*\/BaseFont \/\w+\+DejaVuSans-Bold/g)].map((m) => m[1]));
   const boldNames = new Set([...raw.matchAll(/\/(F\d+) (\d+) 0 R/g)].filter((m) => boldRefs.has(m[2])).map((m) => m[1]));
   const pages: { texts: Piece[]; strokes: Stroke[] }[] = [];
-  for (const m of raw.matchAll(/stream\r?\n/g)) {
+  for (const m of raw.matchAll(/\/Length (\d+)[^>]*>>\s*stream\r?\n/g)) {
     const start = m.index + m[0].length;
-    let ops: string;
-    try { ops = await inflate(pdf.subarray(start, raw.indexOf("endstream", start))); } catch { continue; }
+    // Exactly the stream's own length: Node 22.23 refuses the line break before "endstream" (the
+    // pipeline's Node; 22 Dec), which other versions ignore.
+    const ops = await inflate(pdf.subarray(start, start + Number(m[1])));
     if (!ops.startsWith("1 0 0 -1 0 ")) continue; // a font, not a page
     let ctm: Matrix = [1, 0, 0, 1, 0, 0];
     const saved: Matrix[] = [];
@@ -127,6 +128,8 @@ async function pageMarks(pdf: Uint8Array): Promise<{ texts: Piece[]; strokes: St
     }
     pages.push({ texts, strokes });
   }
+  // Every check below loops over the pages, so finding none would pass without checking anything.
+  expect(pages.length, "pages read from the PDF").toBe(raw.match(/\/Type \/Page\b/g)?.length);
   return pages;
 }
 
