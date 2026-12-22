@@ -7,7 +7,7 @@
 import type { Question } from "survey-core";
 import { allElements, findElement, pagesOf, pageTitle, type ChapterJson } from "./doc";
 import { computeOutputs, isClinicianOnlyInTree } from "./outputs";
-import { bmiOf, PLAUSIBLE } from "./observations";
+import { bmiOf, plausibleBody } from "./observations";
 import { fileItems } from "./files";
 import { registerClinicalProperties } from "./properties";
 import { prefilledAnswers, prefillMarks, type PrefillMark, type SetPrefill } from "./prefill";
@@ -139,12 +139,6 @@ export function poaSummary(
 const HEIGHT = "height";
 const WEIGHT = "weight";
 
-/** The number answered, if it's a height or weight someone could have. */
-function plausible(v: unknown, measure: keyof typeof PLAUSIBLE): number | undefined {
-  const n = v === undefined || v === null || v === "" ? NaN : Number(v);
-  return n >= PLAUSIBLE[measure].min && n <= PLAUSIBLE[measure].max ? n : undefined;
-}
-
 /**
  * The patient reported BMI and the weight it was worked out from (S49: MUST's weight): the first
  * height and weight the patient gave, in a BMI question or the separate height and weight questions,
@@ -169,9 +163,8 @@ export function reportedBody(sets: SetInput[], answersOf: (setId: string) => Ans
     }
     pairs.push([shown.has(HEIGHT) ? data[HEIGHT] : undefined, shown.has(WEIGHT) ? data[WEIGHT] : undefined]);
     for (const [h, w] of pairs) {
-      const cm = plausible(h, "height");
-      const kg = plausible(w, "weight");
-      const bmi = bmiOf(cm, kg);
+      const kg = plausibleBody(w, "weight");
+      const bmi = bmiOf(plausibleBody(h, "height"), kg);
       if (bmi !== undefined && kg !== undefined) return { bmi, weight: kg };
       weightOnly ??= kg;
     }

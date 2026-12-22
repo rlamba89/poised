@@ -21,6 +21,22 @@ describe("incumbent question types", () => {
     expect(m.getValue("q_bmi").bmi).toBe(25);
   });
 
+  it("a Calculation's bmi() refuses a height nobody could have (S62 verification 2): Go never runs the validators", () => {
+    const m = new Model({
+      elements: [
+        { type: "text", name: "height", inputType: "number" },
+        { type: "text", name: "weight", inputType: "number" },
+        { type: "expression", name: "c_bmi", expression: "bmi({height}, {weight})" },
+      ],
+    });
+    m.data = { height: 178, weight: 82 };
+    expect(m.getValue("c_bmi")).toBe(25.9);
+    m.data = { height: 17, weight: 82 };
+    expect(m.getValue("c_bmi")).toBeUndefined(); // as with no height at all
+    m.data = { weight: 82 };
+    expect(m.getValue("c_bmi")).toBeUndefined();
+  });
+
   it("keeps medication rows as the answer", () => {
     const m = new Model({ elements: [{ type: "medication", name: "q_med" }] });
     m.setValue("q_med", [{ name: "Aspirin", dosage: "75mg", frequency: "daily" }]);

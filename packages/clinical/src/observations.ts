@@ -34,10 +34,22 @@ export type ObservationRanges = Record<string, ObservationRange>;
  */
 export const PLAUSIBLE = { height: { min: 30, max: 250 }, weight: { min: 1, max: 400 } };
 
-/** The body mass index from a height in cm and a weight in kg, to one decimal place (the HQ's bmi() too). */
+/** The number given, if it's a height (cm) or weight (kg) someone could have: anything else is a typing mistake (S62). */
+export function plausibleBody(v: unknown, measure: keyof typeof PLAUSIBLE): number | undefined {
+  const n = v === undefined || v === null || v === "" ? Number.NaN : Number(v);
+  return n >= PLAUSIBLE[measure].min && n <= PLAUSIBLE[measure].max ? n : undefined;
+}
+
+/**
+ * The body mass index from a height in cm and a weight in kg, to one decimal place (the HQ's bmi()
+ * too). Undefined from a height or weight nobody could have (S62 verification 2): Go never runs
+ * SurveyJS's validators, so this is the only guard a direct save of the answers passes through.
+ */
 export function bmiOf(heightCm: number | undefined, weightKg: number | undefined): number | undefined {
-  if (heightCm === undefined || weightKg === undefined || !(heightCm > 0) || !(weightKg > 0)) return undefined;
-  return Math.round((weightKg / (heightCm / 100) ** 2) * 10) / 10;
+  const cm = plausibleBody(heightCm, "height");
+  const kg = plausibleBody(weightKg, "weight");
+  if (cm === undefined || kg === undefined) return undefined;
+  return Math.round((kg / (cm / 100) ** 2) * 10) / 10;
 }
 
 /** The readings that count: not corrected, not entered in error. */

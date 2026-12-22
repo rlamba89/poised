@@ -17,6 +17,16 @@ describe("bmiOf", () => {
     expect(bmiOf(170, undefined)).toBeUndefined();
     expect(bmiOf(Number.NaN, 80)).toBeUndefined();
   });
+  it("is undefined for a height or weight nobody could have (S62 verification 2)", () => {
+    expect(bmiOf(17, 82)).toBeUndefined();
+    expect(bmiOf(251, 82)).toBeUndefined();
+    expect(bmiOf(170, 0.5)).toBeUndefined();
+    expect(bmiOf(170, 401)).toBeUndefined();
+  });
+  it("counts the edges of what someone could be", () => {
+    expect(bmiOf(30, 1)).toBe(11.1);
+    expect(bmiOf(250, 400)).toBe(64);
+  });
 });
 
 describe("the readings that count", () => {
