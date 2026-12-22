@@ -101,10 +101,13 @@ def test_the_pathway_editor_writes_a_message_step(page: Page, as_user):
     form.get_by_role("button", name="Add a message").click()
     step = form.get_by_test_id("pathway-step-1")
     expect(step.get_by_test_id("pathway-message-privacy")).to_be_visible()
-    # The preview fills the placeholders with made-up names, so the trust reads what the patient will.
-    expect(step.get_by_test_id("pathway-message-preview")).to_contain_text("Hello Pat, a message from Hospital A1")
+    # The words start empty, and an unwritten message isn't saved (S62).
+    form.get_by_role("button", name="Save changes").click()
+    expect(form.get_by_text("Pathway, step 1: write the text message, the subject and the email.")).to_be_visible()
 
     step.get_by_role("textbox", name="Text message").fill("Hello {{firstName}}, {{hospital}} has a video: {{link}}")
+    # The preview fills the placeholders with made-up names, so the trust reads what the patient will.
+    expect(step.get_by_test_id("pathway-message-preview")).to_contain_text("Hello Pat, Hospital A1 has a video")
     step.get_by_role("textbox", name="Email subject").fill("A video from {{hospital}}")
     step.get_by_role("textbox", name="Email", exact=True).fill("Hello {{firstName}},\n\nPlease watch: {{link}}")
     form.get_by_role("button", name="Save changes").click()

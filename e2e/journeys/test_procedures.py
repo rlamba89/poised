@@ -150,7 +150,7 @@ def test_a_super_clinician_of_one_hospital_doesnt_manage_the_list(page: Page):
     expect(page.get_by_text(re.compile("Only super clinicians and admins of the whole trust"))).to_be_visible()
 
 
-def test_a_clinician_edits_the_procedure_and_dates_until_the_review_is_complete(page: Page, as_user, patient_link):
+def test_a_clinician_edits_the_procedure_until_the_review_is_complete_and_the_dates_after_it(page: Page, as_user, patient_link):
     hq = as_user("Alex Author").published_hq("workflow-hq.json", f"E2E Dates {unique()}")
     cara = as_user("Cara Clinician")
     episode = cara.episode(hq, f"Dates {unique()}")  # Knee arthroscopy, no dates
@@ -179,7 +179,7 @@ def test_a_clinician_edits_the_procedure_and_dates_until_the_review_is_complete(
     page.goto(f"{base}/episodes/{episode['id']}/poa")
     expect(page.get_by_text("28/10/2026", exact=True)).to_be_visible()
 
-    # Once the review is complete, they can't be changed: no Edit, and the API refuses.
+    # Once the review is complete the procedure is fixed, but the dates can still move (S62).
     patient = patient_link(episode)
     for set_name, answers in PATIENT_ANSWERS.items():
         patient.answer(set_name, answers)
@@ -189,10 +189,15 @@ def test_a_clinician_edits_the_procedure_and_dates_until_the_review_is_complete(
     cara.complete_review(episode)
     page.goto(f"{base}/episodes/{episode['id']}")
     expect(page.get_by_text("HQ review completed by Cara Clinician", exact=True)).to_be_visible()  # General notes
-    expect(page.get_by_role("button", name="Edit procedure and dates")).to_have_count(0)
-    expect(page.get_by_text("Total hip replacement", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Edit dates").click()
+    form = page.get_by_test_id("edit-procedure")
+    expect(form.get_by_role("combobox", name="Procedure")).to_be_disabled()
+    form.get_by_label("Planned procedure date").fill("2026-11-17")
+    form.get_by_role("button", name="Save").click()
+    expect(form).to_have_count(0)
+    expect(page.get_by_text("17/11/2026", exact=True)).to_be_visible()
     revision = cara.call("GET", cara.h(f"/episodes/{episode['id']}"))["episode"]["revision"]  # S20: the page's revision
-    res = cara.request.fetch(f"/api{cara.h(f'/episodes/{episode['id']}')}", method="PATCH", data={"poaDate": "2026-12-01", "revision": revision})
+    res = cara.request.fetch(f"/api{cara.h(f'/episodes/{episode['id']}')}", method="PATCH", data={"procedureId": "", "revision": revision})
     assert res.status == 409, res.status
 
 

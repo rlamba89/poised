@@ -41,7 +41,9 @@ def test_clinician_validates_every_set_and_completes_the_review(page: Page, as_u
     expect(page.get_by_text("Patient answered: Yes")).to_be_visible()
     expect(page.get_by_test_id("validate-save-status")).to_have_text("Saved")
 
-    # The second tab, still showing "Yes", can't validate over it…
+    # The second tab, still showing "Yes", can't validate over it (Validate opens the page not looked at first, S62)…
+    stale.get_by_role("button", name="Validate").click()
+    expect(stale.get_by_text("Look at every page before you validate.")).to_be_visible()
     stale.get_by_role("button", name="Validate").click()
     conflict = stale.get_by_role("alert", name="Not saved")
     expect(conflict).to_contain_text("These answers were changed somewhere else")
@@ -51,6 +53,7 @@ def test_clinician_validates_every_set_and_completes_the_review(page: Page, as_u
     conflict.get_by_role("button", name="Reload").click()
     expect(stale.get_by_role("radiogroup", name="Do you smoke?").get_by_role("radio", name="No")).to_be_checked()
     expect(stale.get_by_text("Patient answered: Yes")).to_be_visible()
+    stale.get_by_role("button", name="Next").click()
     stale.get_by_role("button", name="Validate").click()
     expect(stale.get_by_role("row", name="About you")).to_contain_text("Validated by Cara Clinician")
     stale.close()
