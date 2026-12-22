@@ -1297,6 +1297,16 @@ docker compose up -d --force-recreate db
   them as the app writes them elsewhere means a locale, which lives only in config (A-20), so it is a
   change of its own and touches every episode's history.
 
+### From S62 (22 Dec; the walkthrough's cosmetic leftovers, not built)
+
+- **The library's disclosures need a clinician's yes before go-live** (made up; [S62's brief](sessions/S62-walkthrough-fixes/brief.md)), above all "any regular medicine holds auto-triage", which sends most older patients to a person.
+- The auto-triage card says why the patient was moved on, not what they answered.
+- The POA Summary's first tab reads "Validated summary" for an auto-triaged episode too; the note under it says nobody validated it.
+- Patients see the questionnaire's own name ("EQ-5D-5L").
+- Pathway editor: "With the HQ (before the operation)" is cut short in its box.
+- Admitting a patient months before the planned date gives no warning.
+- The PDF title's rule touches the tail of a "y".
+
 ### From S61's test report 2 (21 Dec; minor, not S61's)
 
 - **`episodes.invited_at` is stamped with the real clock, not the injected one.** `invite.First`

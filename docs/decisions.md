@@ -33,6 +33,22 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 22 Dec 2026: S62, the fixes from the hands-on walkthrough
+
+Rahul asked for one patient's whole journey by hand before C10 ("better and more trustworthy"), then for every
+issue it raised to be fixed. The list is [S62's brief](sessions/S62-walkthrough-fixes/brief.md). The rules worth keeping:
+
+- **Auto-triage must not ignore an answer in silence.** S40's "no ASA grade counts as ASA I" stays, but it is only safe
+  where each question says what its answers mean. So the starter library's questions have disclosures, and Publish and
+  the Rules page **warn** (never block) about a patient's choice or list question with no ASA grade, review flag, score
+  or deliberate No ASA grade. A note alone doesn't count: it is shown, but holds nothing back.
+- **Any regular medicine or allergy is amber,** so it holds auto-triage: nothing can tell warfarin from a vitamin. The
+  library's disclosures are made up until **a clinician confirms them (go-live item)**.
+- **Validate vouches for every page,** so each must have been opened first.
+- **The planned and POA dates change until admission** (this replaces S19's "until the review is complete" for the dates;
+  the procedure's rule is unchanged): operations are postponed after the review too, and the pathway counts from them.
+- **A message step starts with no words,** because a default that says nothing gets sent as it is.
+
 ### 21 Dec 2026: S61 passed manual testing (reports 1–4), and what the four rounds settled
 
 [Test report 4](sessions/S61-pathway-messages/test-report-4.md) passed every case (20 of 20, 0
