@@ -1156,19 +1156,19 @@ docker compose up -d --force-recreate db
   - **Cognito's own email sends about 50 a day per pool** (invitations, password resets), from `no-reply@verificationemail.com`. Enough for QA and a demo; **a trust's onboarding needs SES** (a verified domain, out of the sandbox) as the pool's email (`UserPoolEmail.with_ses`), with Preopsis's own From address. Do it with S17's SES or before the first customer (C10).
   - **The managed login looks like Cognito's**, not Preopsis's (`CfnManagedLoginBranding` with Cognito's values). Add the logo and colours before a demo, in CDK (the branding's settings JSON). The logo and colours exist since 20 Oct: [brand/](brand/README.md).
   - **No adaptive authentication or compromised-password checks:** those are the Plus plan's (about $0.02 per active user, no free tier). Essentials still locks an account for a while after repeated wrong passwords. Decide with C10's security review.
-  - **The staff session cookie lasts 12 hours and Sign out only clears it in that browser** (older than S12: `auth.TTL`, a signed token with no server-side session). A copied cookie still works until it expires. Patients' sessions are held in the database (S14); staff could be too, before go-live.
+  - ~~**The staff session cookie lasts 12 hours and Sign out only clears it in that browser.**~~ **Fixed in S63:** a staff session is a `staff_sessions` row, the cookie carries a random token, and 30 minutes idle / 12 hours at most apply. A copied cookie dies with the row.
   - **Training and Production stages have no test users**, so the pipeline's journeys couldn't sign in there (the E2E step fetches test users on QA only). Settle with S07 verification's "every environment gets the demo seed and the journeys" item, before adding those entries (C10).
   - **Two journeys run only locally** (`test_staff.py`, `test_j6_onboarding.py`, marked `dev_login`): they sign in as people they've just invited, and on QA that person's temporary password is in Cognito's email. Their API paths are covered by the integration tests on every push; the invite email itself is Rahul's hand check.
   - **Each authenticator code works once**, so a tester and the pipeline signing in as the same test user in the same 30 seconds can see "Invalid or expired code"; the journeys retry once with the next code, a tester just waits for it.
-  - **Another open tab keeps showing patient names after a sign-out in a different tab** (S12 test report 2, exploring 1; older than S12, Minor). Tab 2's Episodes list stays readable until someone clicks; then a red "Please sign in." box appears under the still-shown header ("Bea Author · Super clinician", Sign out) instead of going to `/login`. The session really has ended (every API call answers 401), so nothing new loads, but on a shared workstation a list left open in another tab stays readable. **Fix:** any 401 from the staff API sends the page to `/login`, and Sign out tells the other tabs (a `storage` event or a `BroadcastChannel`) so they empty their pages and go there too.
+  - ~~**Another open tab keeps showing patient names after a sign-out in a different tab**~~ (S12 test report 2, exploring 1). **Fixed in S63:** any 401 from the staff API empties the page and goes to `/login`, and Sign out tells the other tabs over a `BroadcastChannel` so they do the same.
   - **Hand re-check (S12 test report 1, finding 3; S11/S15 tools, not S12):** the tester's automation couldn't make the captured-messages **To** filter or the Audit **Who** filter narrow the list (setting the value by script, then Show); typed and submitted by hand, the messages filter did narrow. Probably the automation and React's controlled inputs, but Rahul should try both filters by hand once on QA (as Sam: `/qa/messages`, To = a patient's email; as Ada: Audit, Who = Cara Clinician). The journeys (J7, J8, the audit journey) use both filters and pass, locally and on QA.
   - **Accounts in QA's database with no Cognito user** (e.g. the "Zoe E2E" invitees left by S06–S07's journeys) can't sign in until they're invited again: **Resend invite** creates the Cognito user when it's missing.
   - **From S12's verification, 14 Oct** (all Minor; details and line numbers in [S12 verify.md](sessions/S12-cognito-signin/verify.md)):
-    - **A failure after a successful callback leaves the Poised session alive** (`AuthCallback.tsx`): if `GET /api/me` fails after `POST /api/auth/callback` set the cookie, the page says "sign in again" but the cookie stays valid. **Fix:** `POST /api/logout` in the `catch` before `refuseSignIn`.
-    - **Sign-out skips Cognito's `/logout` when the config failed to load** (`lib/config.ts` `staffSignIn()` falls back to the dev login, fail-open on AWS). **Fix:** retry `loadConfig()` in `signOut`, or never assume the dev login without the config.
-    - **Every OAuth error from the token endpoint is "sign in again", unlogged** (`cognito/aws.go` `Exchange`): `invalid_client` or a `redirect_uri` mismatch (e.g. after a domain change) would hide an outage of all staff sign-in. **Fix:** only `invalid_grant` is `ErrCode`; log the rest, and the `ErrCode` reason.
-    - **The email fallback re-links an account that already has another `cognito_sub`, silently** (`cognitoCallback`). Fine for QA's re-created pool; on a real stage, audit a re-link or allow it only when `cognito_sub IS NULL`. Decide with C10.
-    - **JWKS holds its lock across the fetch, and a failed fetch isn't rate-limited** (`cognito/idtoken.go`): reachable only after a successful code exchange; set `fetched` on failure too.
+    - ~~**A failure after a successful callback leaves the Poised session alive**~~ **Fixed in S63:** `AuthCallback.tsx` posts `/api/logout` in its `catch` before `refuseSignIn`.
+    - ~~**Sign-out skips Cognito's `/logout` when the config failed to load**~~ **Fixed in S63:** `signOut` loads the config again when it isn't there (`configLoaded()`), so it never assumes the dev login.
+    - ~~**Every OAuth error from the token endpoint is "sign in again", unlogged**~~ **Fixed in S63:** only `invalid_grant` is `ErrCode`; any other error comes back naming the OAuth code, so `serverError` logs it and the person is told it's a fault of ours.
+    - ~~**The email fallback re-links an account that already has another `cognito_sub`, silently**~~ **Fixed in S63:** it is refused (403 "There's a problem with your Preopsis account…") and logged with the account id; `SetCognitoSub` only writes where the column is NULL. **The cost: a pool re-created with the same emails locks everyone out**, because each account still names the old pool's user. The runbook line is one statement against that stage's database — `UPDATE users SET cognito_sub = NULL WHERE lower(email) = lower('…');` — after which the next sign-in links the new pool's user. Nothing in the app clears it (a platform admin's button is a candidate for S65).
+    - **JWKS holds its lock across the fetch** (`cognito/idtoken.go`): reachable only after a successful code exchange, so one slow fetch delays at most the sign-ins happening at that moment. ~~**and a failed fetch isn't rate-limited**~~ **Fixed in S63:** `fetched` is set whether the fetch worked or not, and the failure is answered to callers until the next attempt is allowed.
     - **`cmd/qa-users setup` saves to SSM only at the end**, so a failure part-way loses the new secrets of users already re-made, and the next run keeps their stale ones. Save after each user.
     - **`make aws-platform-admin` for an email that already has a Poised account makes no pool user**, so that person can't sign in on AWS; it reports success.
     - **The pipeline's Cognito admin actions rely on `aws:ResourceTag/poised-env`** (Cognito's ABAC is "Partial" in its IAM docs): proven only by the first pipeline run (H-3).
@@ -1297,6 +1297,42 @@ docker compose up -d --force-recreate db
   them as the app writes them elsewhere means a locale, which lives only in config (A-20), so it is a
   change of its own and touches every episode's history.
 
+### From S63's test report 1 (23 Dec; all 20 cases passed, this came from exploring)
+
+- **A dead session found on a *fresh page load* leaves the staff URL in the address bar.** Sign in in two
+  browsers, end the session in the first (Sign out, Sign out everywhere, or losing the last access), then
+  **reload** the second: the page is the sign-in page with the right line ("Your session has expired. Please
+  sign in again."), but the address bar still reads `…/o/<trust>/h/<hospital>/episodes/<id>`. The
+  already-open-tab path does land on `/login`. Cosmetic: no patient details are shown and the ids are
+  UUIDs, and signing in there opens the page normally, so nothing was changed for it. **Part of the cause
+  was found at S63's verification 1 (F-3) and fixed:** `AuthProvider`'s own `catch` used to run
+  `navigate("/login", { replace: true })` for a 401 that `api.ts` had already dealt with
+  (`staffUnauthorized` → `leaveForLogin` → `window.location.replace("/login")`), so two navigations
+  raced; the client-side one has gone, and `lib/api` now owns leaving. What that race provably swallowed
+  was the **line** saying why (a journey with a slow `/login` load pins it). The **address bar** itself
+  couldn't be reproduced on a Mac afterwards — every fresh load ends on `/login` — so if a tester sees it
+  again, watch the sequence in DevTools and say which navigation is missing.
+
+### From S63's verification 2 (23 Dec; all minor, none of them stopped the verdict)
+
+- **The `session.end_all` audit row doesn't say who was signed out.** It records the admin, the trust and
+  the route pattern, so the log reads "Signed a staff member out everywhere" with no name — the audit entry
+  (`httpapi/audit.go`'s `auditEntry`) has somewhere for patients, episodes and a document template (S55's
+  `audit_log.document_template_id`), but nothing for a staff member. The brief asked only that it be
+  audited, and no other staff-management action is audited at all, so nothing was changed. If staff actions
+  are ever audited properly (S65's support access is the likely moment), give the row a target user.
+- **The testers' jobs page keeps a staff session alive on AWS.** `features/qa/ScheduledJobs.tsx` polls
+  `GET /api/qa/jobs/clock` every 15 seconds, and off the dev login (`qaTool`) that goes through
+  `requireUser`, which touches `staff_sessions.last_seen_at`. So a platform admin who leaves `/qa/jobs`
+  open never reaches the 30-minute idle limit, only the 12-hour one. It is their own browser and bounded
+  by `auth.StaffLife`; worth a `no-store`-style exemption (a "don't touch the session" wrapper) if the
+  tools ever go anywhere a ward computer can reach.
+- **A staff request the caller abandons during `requireUser` is now logged as a 500.** The session query
+  fails with `context.Canceled`, which isn't `pgx.ErrNoRows`, so `serverError` logs "staff session:
+  context canceled" and answers 500 to nobody. Before S63 there was no query there, and `audited`'s own
+  499 ("Cancelled") covered it. Nothing is read or written, so it is log noise only; if it shows up on
+  AWS, treat a cancelled context in `requireUser` as 499 the way `auditStatus` does.
+
 ### From S62 (22 Dec; the walkthrough's cosmetic leftovers, not built)
 
 - **The library's disclosures need a clinician's yes before go-live** (made up; [S62's brief](sessions/S62-walkthrough-fixes/brief.md)), above all "any regular medicine holds auto-triage", which sends most older patients to a person.
@@ -1346,6 +1382,22 @@ docker compose up -d --force-recreate db
 
 - **Edit procedure greys the two date boxes with no reason beside them** once the patient is admitted,
   while the procedure box, under its own rule, says why it is greyed. Cosmetic; S67's pile.
+
+### From S63's builder (23 Dec; not S63's, found running the full `make e2e`)
+
+- **More than 500 hospitals in a database and the testers' "Run jobs" button can't reach any other
+  job.** Rahul's local database has **527 hospitals in 524 trusts**, left behind by every e2e run
+  that creates a trust. `POST /api/qa/jobs/run` first calls `MakeAutoArchivesDue`, which makes
+  **every** hospital's auto-archive due as of that moment (S22), and `ClaimDueJob` takes the
+  auto-archives first (S22 test report 1, F-2) while `RunDue` stops at `maxPerRun` = 500. So one
+  press answers `{"jobs":500,"autoArchives":500,"reminders":0}` and the reminder, PROMs and pathway
+  jobs never run, however many times it is pressed: `test_j8_reminders.py` fails on the day-2
+  reminder (1 message instead of 2), on its own in three seconds. It is **not** a failure of the
+  app a hospital runs: in a real deployment nothing makes every auto-archive due at once, and the
+  timer comes back minutes later for what the cap left. The answers are the same two as S62's
+  verification note below — a `make db-reset` for the e2e database, or a `make seed` that clears
+  the trusts e2e made. The cheapest stopgap is to exclude the auto-archives from the cap, or to
+  count them separately, so the button's budget is never spent entirely on them.
 
 ### From S61's test report 2 (21 Dec; minor, not S61's)
 

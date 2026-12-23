@@ -62,4 +62,4 @@ None of this needs a session, and most of it takes weeks. S68 drafts what can be
 
 ## Status
 
-**Split 22 Dec 2026** into S63–S72 ([sessions](../sessions/README.md)); not started. S63–S67 are local and need no customer. S68 is documents. S69–S72 are the AWS phase and **wait until a first customer is close** (A-11), because Training and Production cost money every month once they exist.
+**Split 22 Dec 2026** into S63–S72 ([sessions](../sessions/README.md)); **in progress: S63 verified 23 Dec** (staff sessions held on the server; all 20 cases passed on 23 Dec, [test report 3](../sessions/S63-staff-sessions/test-report-3.md), after three rounds, and [verification 2](../sessions/S63-staff-sessions/verify.md) found nothing). S63–S67 are local and need no customer. S68 is documents. S69–S72 are the AWS phase and **wait until a first customer is close** (A-11), because Training and Production cost money every month once they exist.

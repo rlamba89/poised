@@ -10,6 +10,7 @@
 - Deleting an `episodes` row takes its answers, notes, files' rows, tasks, grades and observations with it (`ON DELETE CASCADE`; the no-delete triggers let the episode's own delete through). **The stored files themselves don't go** ([pending.md](../../pending.md), S50 and S53).
 - The audit log can't be changed or deleted, holds ids only, and has no foreign key to patients or episodes.
 - `tasks.created_by_proms`'s `ON DELETE SET NULL` breaks `tasks_creator_check` (pending.md, S59's verification). Prove whether an episode's delete can hit it.
+- **`staff_sessions` rows are never deleted** (S63): an ended or long-dead session is kept for ever, and nothing tidies them. They hold no patient data (a user id and a token hash), so this is housekeeping, not retention: a sweep of rows past `expires_at` fits this session's job.
 
 **Ask Rahul first:**
 1. **When does the clock start?** Example: discharged March 2027, archived April 2027.

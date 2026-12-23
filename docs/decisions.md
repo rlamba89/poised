@@ -33,6 +33,69 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 23 Dec 2026: S63, staff sessions held on the server
+
+**S63 passed manual testing on 23 Dec** ([test report 3](sessions/S63-staff-sessions/test-report-3.md):
+**20 of 20 passed, 0 failed, 0 blocked**, nothing to fix and no hand checks left, after three rounds and
+one verification). The tester ran both half-hour idle cases for real: the warning at +28 minutes counting
+down each second, **Stay signed in** keeping the page and an unsaved General notes draft, and the tab
+emptying itself to the sign-in page at +30 minutes.
+
+- **A staff session is a row, not a signed token** (migration 00052, `staff_sessions`). The cookie
+  carries a random token and only its SHA-256 is stored, exactly as a patient's link token is, so a
+  copied cookie dies with the row. `auth.Issue`, `auth.Verify` and `auth.TTL` are gone. `requireUser`
+  reads and touches the row in one query (`TouchStaffSession`), which is also where `auth.User` now
+  comes from. **Why:** Sign out used to clear the cookie in one browser only, and nothing could end a
+  session from the server (NFR-04/05; the old item is struck out in [pending.md](pending.md)).
+- **30 minutes idle and 12 hours at most** (`auth.StaffIdle`, `auth.StaffLife`; Rahul's answer, 22 Dec).
+  **No setting for them:** the answer fixes both figures, so they live in `internal/auth` alone, and
+  `GET /api/config` sends `staffIdleSeconds` (filled by `httpapi`, so `internal/config` doesn't import
+  `auth`) for the browser's warning two minutes before.
+- **Ending sessions from outside the browser.** A whole-trust admin has **Sign out everywhere**
+  (`POST /api/o/{oid}/staff/{uid}/sign-out`, audited `session.end_all` — audited although it touches no
+  patient data, because it is an admin acting on someone else's sign-in), and **removing someone's last
+  access anywhere** ends every session they have in the same transaction (`endSessionsIfNoAccess`). "Last
+  access" means nothing left anywhere: a membership of *any* trust, or being a platform admin (A-21),
+  keeps them signed in. A role **change** is not a removal and still applies at their next click.
+- **Any staff 401 empties the page and tells the other tabs** (`lib/session.ts`, a `BroadcastChannel`),
+  which was S12 test report 2's open item: a list of patients could stay readable in another tab on a
+  shared workstation. **An idle tab leaves quietly**, saying nothing to the other tabs: they share the
+  session and another may have been in use all along, so only a real 401 proves it has ended for everyone.
+  **The testers' tools (`/qa/…`) are left out of the redirect**, because they already say "Sign in as a
+  platform admin to use this page." with a link, which is more use.
+- **S12's five sign-in leftovers are fixed** (all struck out in [pending.md](pending.md)). The one with a
+  cost: **an account already tied to another `cognito_sub` is never re-linked** (403, logged), so **a pool
+  re-created with the same emails locks everyone out** until `users.cognito_sub` is cleared by hand
+  (`UPDATE users SET cognito_sub = NULL WHERE lower(email) = lower('…');`). Nothing in the app clears it;
+  a platform admin's button is a candidate for S65.
+- **Gotcha: a `BroadcastChannel` message reaches the tab that posted it** (its *other* channel objects,
+  not the posting one), so the tab announcing a sign-out must ignore its own message — `lib/session.ts`'s
+  `leaving` flag. Without it, Sign out's own guard did a same-origin page load of `/login` that cancelled
+  the navigation to Cognito's `/logout`, leaving the managed login signed in on a shared ward computer
+  (S63 verification 1, F-1: S12 test report 1's finding 2 coming back, visible only on AWS).
+- **Gotcha: only one thing may send the page to `/login`.** `lib/api.ts` owns it (`staffUnauthorized` →
+  a real page load); `AuthProvider`'s own `navigate("/login")` on a 401 raced that load, and `/login`
+  consumes the one line saying why on its first render, so the person was told nothing. It has gone
+  (S63 verification 1, F-3; the journey holds `/login` back 1.5 s so the race is decided every time).
+- **Gotcha: "signed out of N browsers" must count what the *reading* query accepts, not what the
+  writing query closes.** A session dies of the 30-minute idle limit or the 12-hour limit without ever
+  being stamped `ended_at` (tidying those rows is S64), so counting every row with no `ended_at` told an
+  admin they had signed someone out of 171 browsers when that person was signed in nowhere, and the
+  reassuring "… wasn't signed in anywhere." could never appear for anyone who had ever used Preopsis.
+  The one query now still **closes** every open row — that is what makes a second press truthful — but
+  counts only the rows `TouchStaffSession` itself would have accepted (`last_seen_at` within
+  `auth.StaffIdle`, `expires_at` still ahead). Proved on someone with 17 open rows of which 6 were live
+  (S63 test report 2's F-1, confirmed in test report 3).
+- **Gotcha: a test that moves the clock must sign in again.** Six existing tests jumped the clock past 7
+  or 8 days (or backwards and forwards, for the audit log's "two days ago") with a signed-in admin, which
+  now leaves the session idle. They re-sign-in where a real person would.
+- **`staff_sessions` rows are never deleted.** They are small; tidying them is S64's retention work.
+- The report's two notes are cosmetic. The Staff page's refusal was missing its full stop (**fixed**, and
+  the e2e assertion tightened to it). The other is in [pending.md](pending.md): a dead session found on a
+  *fresh page load* shows the sign-in page while the address bar keeps the staff URL — no patient details,
+  and signing in there opens the page normally, so it was left as it is. Verification 1 found the race
+  behind part of it (F-3, above) and fixed it; the address bar itself couldn't be reproduced afterwards.
+
 ### 22 Dec 2026: plan C10 split into S63–S72; why QA had stopped updating
 
 - **C10 is ten sessions** ([sessions](sessions/README.md)): S63–S67 local, S68 documents in a chat, S69–S72 on AWS. *Proposed by Claude with the split Rahul asked for; each brief's questions are still his.* **The AWS ones wait until a first customer is close** (A-11): Training and Production cost about $50 to $65 a month each once they exist (AWS list prices for London, 22 Dec).
