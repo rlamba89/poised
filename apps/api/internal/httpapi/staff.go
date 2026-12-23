@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/rlamba89/poised/apps/api/internal/auth"
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/role"
 )
@@ -550,6 +551,10 @@ func (s *server) removeStaffAccess(w http.ResponseWriter, r *http.Request) {
 			serverError(w, "remove membership", err)
 			return false
 		}
+		if err := s.endSessionsIfNoAccess(r.Context(), q, user); err != nil {
+			serverError(w, "end sessions", err)
+			return false
+		}
 		return true
 	})
 	if ok {
@@ -583,11 +588,67 @@ func (s *server) removeStaff(w http.ResponseWriter, r *http.Request) {
 			serverError(w, "remove membership", err)
 			return false
 		}
+		if err := s.endSessionsIfNoAccess(r.Context(), q, user); err != nil {
+			serverError(w, "end sessions", err)
+			return false
+		}
 		return true
 	})
 	if ok {
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// signOutStaffEverywhere is POST /api/o/{oid}/staff/{uid}/sign-out (S63): a whole-trust admin ends
+// every session that person has open, wherever they are signed in — a ward computer left open, a
+// phone that has been lost. It doesn't touch their access: they can sign in again. Audited
+// (session.end_all), because it is the admin acting on someone else's sign-in.
+func (s *server) signOutStaffEverywhere(w http.ResponseWriter, r *http.Request) {
+	if !staffAdmin(w, r) {
+		return
+	}
+	user, ok := staffTarget(w, r)
+	if !ok {
+		return
+	}
+	var ended int64
+	ok = s.staffTx(w, r, func(q *db.Queries) bool {
+		if _, ok := currentAccess(w, r, q, user); !ok { // not on this trust's staff: 404
+			return false
+		}
+		var err error
+		if ended, err = endSessionsOf(r.Context(), q, s.clock.Now(), user); err != nil {
+			serverError(w, "end sessions", err)
+			return false
+		}
+		return true
+	})
+	if ok {
+		writeJSON(w, http.StatusOK, map[string]any{"ended": ended})
+	}
+}
+
+// endSessionsOf ends every session the person has open and says how many of them a browser was
+// really signed in on: a row left behind by the idle or the 12-hour limit is closed but not
+// counted (test report 2, F-1).
+func endSessionsOf(ctx context.Context, q *db.Queries, now time.Time, user uuid.UUID) (int64, error) {
+	return q.EndStaffSessionsOf(ctx, db.EndStaffSessionsOfParams{
+		UserID: user, Now: now, IdleSince: now.Add(-auth.StaffIdle),
+	})
+}
+
+// endSessionsIfNoAccess signs the person out everywhere when the access just removed was their
+// last one anywhere (Rahul, 22 Dec: S63 answers 2). A person who still belongs to another trust,
+// or to another hospital of this one, keeps working; so does one of Preopsis's platform admins,
+// who belongs to no trust at all (A-21). A role *change* isn't a removal: it applies at their next
+// click, as it always has, because every request re-reads the memberships.
+func (s *server) endSessionsIfNoAccess(ctx context.Context, q *db.Queries, user uuid.UUID) error {
+	has, err := q.HasAnyAccess(ctx, user)
+	if err != nil || has {
+		return err
+	}
+	_, err = endSessionsOf(ctx, q, s.clock.Now(), user)
+	return err
 }
 
 // errInviteExpired is checkInvites' refusal: the account never signed in, and every invite it

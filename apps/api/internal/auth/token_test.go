@@ -3,83 +3,52 @@ package auth
 import (
 	"testing"
 	"time"
-
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/google/uuid"
 )
 
 var (
 	secret = []byte("test-secret")
-	alex   = User{ID: uuid.MustParse("00000000-0000-4000-8000-0000000000a1"), Name: "Alex Author"}
 	now    = time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 )
 
-func TestIssueThenVerify(t *testing.T) {
-	token, err := Issue(secret, alex, now)
+func TestNewSessionToken(t *testing.T) {
+	a, err := NewSessionToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Verify(secret, token, now.Add(time.Hour))
-	if err != nil {
-		t.Fatalf("Verify: %v", err)
-	}
-	if got != alex {
-		t.Errorf("got %+v, want %+v", got, alex)
+	b, _ := NewSessionToken()
+	if len(a) != 43 || a == b {
+		t.Errorf("tokens %q and %q: want two different 43-character tokens (32 random bytes)", a, b)
 	}
 }
 
-func TestVerifyRejects(t *testing.T) {
-	good, err := Issue(secret, alex, now)
+func TestHashSessionToken(t *testing.T) {
+	a, err := NewSessionToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	unsigned, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims{
-		Name:             alex.Name,
-		RegisteredClaims: jwt.RegisteredClaims{Subject: alex.ID.String(), ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
-	}).SignedString(jwt.UnsafeAllowNoneSignatureType)
-	if err != nil {
-		t.Fatal(err)
+	h := HashSessionToken(a)
+	if len(h) != 32 {
+		t.Fatalf("hash is %d bytes, want 32", len(h))
 	}
-	hs512, err := jwt.NewWithClaims(jwt.SigningMethodHS512, claims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: alex.ID.String(), ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
-	}).SignedString(secret)
-	if err != nil {
-		t.Fatal(err)
+	if string(HashSessionToken(a)) != string(h) {
+		t.Error("the same token hashes differently twice")
 	}
-	noExpiry, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: alex.ID.String()},
-	}).SignedString(secret)
-	if err != nil {
-		t.Fatal(err)
+	if string(h) == a {
+		t.Error("the hash is the token itself: the database would hold the cookie")
 	}
-	badSubject, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "not-a-uuid", ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))},
-	}).SignedString(secret)
-	if err != nil {
-		t.Fatal(err)
+	b, _ := NewSessionToken()
+	if string(HashSessionToken(b)) == string(h) {
+		t.Error("two tokens hash the same")
 	}
+}
 
-	tests := []struct {
-		name   string
-		secret []byte
-		token  string
-		at     time.Time
-	}{
-		{"expired", secret, good, now.Add(TTL + time.Second)},
-		{"wrong secret", []byte("other"), good, now},
-		{"tampered", secret, good[:len(good)-2] + "xx", now},
-		{"alg none", secret, unsigned, now},
-		{"other algorithm", secret, hs512, now},
-		{"no expiry", secret, noExpiry, now},
-		{"subject not a user id", secret, badSubject, now},
-		{"garbage", secret, "not.a.token", now},
-		{"empty", secret, "", now},
+// The two limits Rahul chose on 22 Dec (S63 answers 1). They're in auth alone: the browser is told
+// the idle one by GET /api/config, so it can't drift from the server's.
+func TestStaffSessionLimits(t *testing.T) {
+	if StaffIdle != 30*time.Minute {
+		t.Errorf("StaffIdle is %v, want 30 minutes (S63 answers 1)", StaffIdle)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, err := Verify(tt.secret, tt.token, tt.at); err == nil {
-				t.Error("Verify accepted the token")
-			}
-		})
+	if StaffLife != 12*time.Hour {
+		t.Errorf("StaffLife is %v, want 12 hours (S63 answers 1)", StaffLife)
 	}
 }

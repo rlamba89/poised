@@ -313,6 +313,7 @@ func TestInviteStaff(t *testing.T) {
 		w := newStaffWorld(t)
 		w.adaC.Do("POST", staffPath(w.a1.Org, "/invites"), invite("again@x.example", w.a1.ID, "clinician")).Want(t, http.StatusCreated)
 		w.c.Clock.Add(8 * 24 * time.Hour) // the first invite has expired
+		w.adaC = w.c.LoginAs(t, w.ada)    // and so has Ada's session: 12 hours at most (S63)
 		r := w.adaC.Do("POST", staffPath(w.a1.Org, "/invites"), invite("again@x.example", w.a2.ID, "super_clinician"))
 		r.Want(t, http.StatusCreated)
 		var got staffRow
@@ -459,6 +460,7 @@ func TestStaffInviteExpires(t *testing.T) {
 		if r.Header("Set-Cookie") != "" {
 			t.Error("a session cookie was set")
 		}
+		w.adaC = w.c.LoginAs(t, w.ada) // a week on, Ada signs in again too (S63: 12 hours at most)
 		if row := rowOf(listStaff(t, w.adaC, w.a1.Org), id); row == nil || row.Status != "expired" {
 			t.Errorf("row = %+v, want expired", row)
 		}
@@ -622,7 +624,9 @@ func TestRemoveStaffAccess(t *testing.T) {
 	t.Run("removing the last membership ends their access to the trust (STF-04)", func(t *testing.T) {
 		w := newStaffWorld(t)
 		w.adaC.Do("DELETE", accessPath(w.a1.Org, w.cara.ID, w.a1.ID.String()), nil).Want(t, http.StatusNoContent)
-		refused(t, w.caraC.Do("GET", w.a1.Path("/episodes"), nil), http.StatusNotFound)
+		// It was her only access anywhere, so her session ends at once (S63 answers 2): she is
+		// signed out rather than merely shut out of that hospital.
+		refused(t, w.caraC.Do("GET", w.a1.Path("/episodes"), nil), http.StatusUnauthorized)
 		if rowOf(listStaff(t, w.adaC, w.a1.Org), w.cara.ID) != nil {
 			t.Error("Cara is still listed")
 		}
@@ -685,9 +689,12 @@ func TestRemoveStaff(t *testing.T) {
 		if memberships(t, w, w.cara.ID, w.a1.Org) != 0 {
 			t.Error("the membership is still there")
 		}
-		refused(t, w.caraC.Do("GET", w.a1.Path("/episodes"), nil), http.StatusNotFound)
+		// Her only access anywhere has gone, so every session she had ends at once (S63 answers 2).
+		refused(t, w.caraC.Do("GET", w.a1.Path("/episodes"), nil), http.StatusUnauthorized)
+		refused(t, w.caraC.Do("GET", "/api/me", nil), http.StatusUnauthorized)
+		// Signing in again shows her no trusts at all.
 		var me struct{ Trusts []any }
-		w.caraC.Do("GET", "/api/me", nil).Decode(t, &me)
+		w.c.LoginAs(t, w.cara).Do("GET", "/api/me", nil).Decode(t, &me)
 		if len(me.Trusts) != 0 {
 			t.Errorf("/api/me still lists %d trusts", len(me.Trusts))
 		}
@@ -716,7 +723,8 @@ func TestRemoveStaff(t *testing.T) {
 		}
 		w.fx.TrustMember(t, w.cara, w.a1.Org, "admin")
 		w.adaC.Do("DELETE", staffPath(w.a1.Org, "/"+w.ada.ID.String()), nil).Want(t, http.StatusNoContent)
-		refused(t, w.adaC.Do("GET", staffPath(w.a1.Org, ""), nil), http.StatusNotFound)
+		// She has removed her own last access, so she is signed out too (S63 answers 2).
+		refused(t, w.adaC.Do("GET", staffPath(w.a1.Org, ""), nil), http.StatusUnauthorized)
 	})
 
 	t.Run("no sign-in", func(t *testing.T) {

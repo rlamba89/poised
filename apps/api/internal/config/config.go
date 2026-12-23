@@ -200,6 +200,10 @@ type Public struct {
 	PaperSize string `json:"paperSize"`
 	// Eq5d5lValueSet is the id of EQ-5D-5L's value set (S56), "" for none: no index is shown.
 	Eq5d5lValueSet string `json:"eq5d5lValueSet"`
+	// StaffIdleSeconds is how long a staff session survives without a request (S63, answers 1).
+	// It isn't a setting and isn't per country: httpapi fills it from auth.StaffIdle, so the
+	// browser's idle warning counts the server's own number rather than one of its own.
+	StaffIdleSeconds int `json:"staffIdleSeconds"`
 }
 
 // PublicSignIn is how staff sign in here (S12): the dev login (local only), Cognito's managed

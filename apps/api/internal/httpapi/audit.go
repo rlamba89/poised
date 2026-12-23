@@ -121,6 +121,7 @@ var auditActions = map[string]string{
 	"account.close":                "Patient closed their account", // S22: a row per trust whose records it unlinked
 	"procedure.create":             "Added a procedure",            // S19: the trust's procedure list
 	"procedure.update":             "Changed a procedure",
+	"session.end_all":              "Signed a staff member out everywhere", // S63
 	"audit.view":                   "Viewed the audit log",
 	"audit.export":                 "Exported the audit log",
 

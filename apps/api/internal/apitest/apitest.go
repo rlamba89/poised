@@ -320,12 +320,19 @@ func (c *Client) IDToken(t *testing.T, sub, email string, change func(jwt.MapCla
 }
 
 // SignedIn is a fresh browser holding u's session cookie, as after a sign-in, without going
-// through one: for servers with no dev login (Options.Cognito).
+// through one: for servers with no dev login (Options.Cognito). Since S63 a staff session is a
+// staff_sessions row, so it writes one, from the test server's own clock.
 func (c *Client) SignedIn(t *testing.T, u User) *Client {
 	t.Helper()
-	token, err := auth.Issue(secret, auth.User{ID: u.ID, Name: u.Name}, time.Now())
+	token, err := auth.NewSessionToken()
 	if err != nil {
 		t.Fatal(err)
+	}
+	now := c.Clock.Now()
+	if _, err := db.New(c.DB).StartStaffSession(t.Context(), db.StartStaffSessionParams{
+		UserID: u.ID, TokenHash: auth.HashSessionToken(token), Now: now, ExpiresAt: now.Add(auth.StaffLife),
+	}); err != nil {
+		t.Fatalf("apitest: start a session for %s: %v", u.Name, err)
 	}
 	return c.WithCookie(t, auth.CookieName, token, "/")
 }

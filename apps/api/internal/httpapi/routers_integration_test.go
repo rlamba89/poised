@@ -148,7 +148,10 @@ func TestConfig(t *testing.T) {
 	want := map[string]any{"locale": "fr-CA", "timeZone": "America/Toronto", "secondsPerQuestion": float64(20),
 		"observationUnits": map[string]any{"glucose": "mmol/L", "temperature": "°C"}, "paperSize": "LETTER",
 		"eq5d5lValueSet": "", // S56: EQ5D5L_VALUE_SET none, so no index
-		"nationalId":     map[string]any{"type": "nhs", "label": "NHS number"},
+		// S63: how long a staff session may sit idle, so the browser's warning counts the same
+		// 30 minutes the server does. Not per country and not a setting: auth.StaffIdle.
+		"staffIdleSeconds": float64(1800),
+		"nationalId":       map[string]any{"type": "nhs", "label": "NHS number"},
 		"staffSignIn": map[string]any{"devLogin": false, "cognito": map[string]any{
 			"authorizeUrl": "https://apitest.auth.example.test/oauth2/authorize",
 			"logoutUrl":    "https://apitest.auth.example.test/logout",

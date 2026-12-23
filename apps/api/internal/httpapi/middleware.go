@@ -2,13 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"runtime/debug"
-	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/auth"
 	"github.com/rlamba89/poised/apps/api/internal/db"
@@ -92,19 +93,35 @@ func (s *startedWriter) Write(b []byte) (int, error) {
 // Unwrap lets http.ResponseController reach the real writer.
 func (s *startedWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// requireUser rejects requests without a valid token cookie and puts the user in the context.
-func requireUser(secret []byte, next http.HandlerFunc) http.HandlerFunc {
+// staffSessionEnded is what a staff request with no live session is told. The page empties itself and
+// goes to /login on any 401 (S63), so the wording is only ever read for a moment.
+const staffSessionEnded = "Your session has expired. Please sign in again."
+
+// requireUser rejects requests without a live staff session and puts the user in the context.
+// Since S63 a session is a staff_sessions row: the cookie carries a random token, and one query
+// checks the row is open, was seen within auth.StaffIdle and hasn't passed auth.StaffLife, and
+// counts this request as activity. A cookie whose row has ended — Sign out, an admin's "Sign out
+// everywhere", or losing the last access — is refused even when somebody copied it (NFR-04).
+func (s *server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(auth.CookieName)
-		if err != nil {
+		if err != nil || c.Value == "" {
 			writeError(w, http.StatusUnauthorized, "Please sign in.")
 			return
 		}
-		u, err := auth.Verify(secret, c.Value, time.Now())
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "Your session has expired. Please sign in again.")
+		now := s.clock.Now()
+		row, err := s.q.TouchStaffSession(r.Context(), db.TouchStaffSessionParams{
+			TokenHash: auth.HashSessionToken(c.Value), Now: now, IdleSince: now.Add(-auth.StaffIdle),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusUnauthorized, staffSessionEnded)
 			return
 		}
+		if err != nil {
+			serverError(w, "staff session", err)
+			return
+		}
+		u := auth.User{ID: row.UserID, Name: row.Name}
 		next(w, r.WithContext(context.WithValue(r.Context(), userKey, u)))
 	}
 }

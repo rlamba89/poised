@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/rlamba89/poised/apps/api/internal/auth"
 	"github.com/rlamba89/poised/apps/api/internal/cognito"
@@ -67,15 +67,19 @@ func (s *server) devLogin(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "get user", err)
 		return
 	}
-	s.startStaffSession(w, r, u.ID, u.Name)
+	s.startStaffSession(w, r, u.ID)
 }
 
 // startStaffSession signs the user in, whichever way they proved who they are (the dev login, or
 // Cognito's managed login): it refuses someone whose every trust or hospital is suspended, unless
 // they're a platform admin, who must still reach the console, e.g. to re-activate it (ORG-03; S10
 // verification 1), and an invited account whose invite expired before its first sign-in (STF-01);
-// then it sets our own session cookie.
-func (s *server) startStaffSession(w http.ResponseWriter, r *http.Request, id uuid.UUID, name string) {
+// then it opens a session (S63) and sets its cookie.
+//
+// The session is a staff_sessions row and the cookie carries a random token, of which only the
+// SHA-256 is stored. The cookie lasts as long as the session can (auth.StaffLife); the row decides
+// everything else, so Sign out and the rest really end it (NFR-04).
+func (s *server) startStaffSession(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	if ok, err := s.signInAllowed(r.Context(), id); err != nil {
 		serverError(w, "sign-in state", err)
 		return
@@ -90,14 +94,21 @@ func (s *server) startStaffSession(w http.ResponseWriter, r *http.Request, id uu
 		serverError(w, "check invites", err)
 		return
 	}
-	token, err := auth.Issue(s.secret, auth.User{ID: id, Name: name}, time.Now())
+	token, err := auth.NewSessionToken()
 	if err != nil {
-		serverError(w, "issue token", err)
+		serverError(w, "new session token", err)
+		return
+	}
+	now := s.clock.Now()
+	if _, err := s.q.StartStaffSession(r.Context(), db.StartStaffSessionParams{
+		UserID: id, TokenHash: auth.HashSessionToken(token), Now: now, ExpiresAt: now.Add(auth.StaffLife),
+	}); err != nil {
+		serverError(w, "start session", err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: auth.CookieName, Value: token, Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(), MaxAge: int(auth.TTL.Seconds()),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(), MaxAge: int(auth.StaffLife.Seconds()),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -105,6 +116,9 @@ func (s *server) startStaffSession(w http.ResponseWriter, r *http.Request, id uu
 const (
 	signInAgain = "That sign-in didn't work or has expired. Please sign in again."
 	noAccount   = "There's no Preopsis account for %s. Ask your trust's admin to invite you."
+	// alreadyLinked: the Preopsis account for that email belongs to another sign-in account. Only
+	// Preopsis can sort it out, so the message says who to ask rather than what went wrong.
+	alreadyLinked = "There's a problem with your Preopsis account. Ask your trust's admin to contact Preopsis."
 )
 
 // pkceVerifier is RFC 7636's code_verifier: 43 to 128 of these characters.
@@ -150,18 +164,40 @@ func (s *server) cognitoCallback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil {
-			user = db.GetUserByCognitoSubRow(byEmail)
-			err = s.q.SetCognitoSub(ctx, db.SetCognitoSubParams{ID: user.ID, Sub: &id.Sub})
+			// The account may already be tied to a different user in the pool (a pool re-created
+			// with the same email, or two pool users for one person). Re-linking it silently would
+			// hand one person's Preopsis account to another, so it's refused and logged, and
+			// Preopsis's support joins them by hand (S12 verification 1; S63).
+			var held *string
+			if held, err = s.q.CognitoSubOf(ctx, byEmail.ID); err == nil && held != nil && *held != id.Sub {
+				log.Printf("cognito callback: account %s is already linked to another user in the pool; not re-linking", byEmail.ID)
+				writeError(w, http.StatusForbidden, alreadyLinked)
+				return
+			}
+			if err == nil {
+				user = db.GetUserByCognitoSubRow(byEmail)
+				err = s.q.SetCognitoSub(ctx, db.SetCognitoSubParams{ID: user.ID, Sub: &id.Sub})
+			}
 		}
 	}
 	if err != nil {
 		serverError(w, "find the user", err)
 		return
 	}
-	s.startStaffSession(w, r, user.ID, user.Name)
+	s.startStaffSession(w, r, user.ID)
 }
 
+// logout ends the session in the database, so a copy of the cookie stops working too (S63), and
+// clears the cookie. Without a live session it just clears the cookie.
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
+		if err := s.q.EndStaffSession(r.Context(), db.EndStaffSessionParams{
+			TokenHash: auth.HashSessionToken(c.Value), Now: pgtype.Timestamptz{Time: s.clock.Now(), Valid: true},
+		}); err != nil {
+			serverError(w, "end session", err)
+			return
+		}
+	}
 	http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Value: "", Path: "/", HttpOnly: true, Secure: s.secureCookies(), MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)
 }

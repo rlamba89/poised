@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rlamba89/poised/apps/api/internal/auth"
 	"github.com/rlamba89/poised/apps/api/internal/clock"
 	"github.com/rlamba89/poised/apps/api/internal/cognito"
 	"github.com/rlamba89/poised/apps/api/internal/config"
@@ -128,10 +129,10 @@ func mount(s *server, groups ...func(*server, *http.ServeMux)) http.Handler {
 }
 
 func (s *server) staffRoutes(mux *http.ServeMux) {
-	user := func(h http.HandlerFunc) http.HandlerFunc { return requireUser(s.secret, h) }
+	user := s.requireUser
 	// Every trust's data is under /api/o/{oid}: a hospital's under /api/o/{oid}/h/{hid}.
-	hosp := func(h http.HandlerFunc) http.HandlerFunc { return requireUser(s.secret, requireHospital(s.q, h)) }
-	org := func(h http.HandlerFunc) http.HandlerFunc { return requireUser(s.secret, requireOrg(s.q, h)) }
+	hosp := func(h http.HandlerFunc) http.HandlerFunc { return s.requireUser(requireHospital(s.q, h)) }
+	org := func(h http.HandlerFunc) http.HandlerFunc { return s.requireUser(requireOrg(s.q, h)) }
 
 	if s.cfg.DevLogin { // the stub sign-in: local only (config refuses it on AWS, S12)
 		mux.HandleFunc("GET /api/dev/users", s.devUsers)
@@ -146,7 +147,7 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/categories", user(s.listCategories))
 
 	// The superadmin console (S10): platform admins only (A-21). No patient data (OPS-06).
-	admin := func(h http.HandlerFunc) http.HandlerFunc { return requireUser(s.secret, requirePlatformAdmin(s.q, h)) }
+	admin := func(h http.HandlerFunc) http.HandlerFunc { return s.requireUser(requirePlatformAdmin(s.q, h)) }
 	mux.HandleFunc("GET /api/admin/opt-ins", admin(s.adminOptInDefs))
 	mux.HandleFunc("GET /api/admin/orgs", admin(s.adminListOrgs))
 	mux.HandleFunc("POST /api/admin/orgs", admin(s.adminCreateOrg))
@@ -178,6 +179,8 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	// One membership: {scope} is "trust" (the whole trust) or a hospital id.
 	mux.HandleFunc("PATCH /api/o/{oid}/staff/{uid}/access/{scope}", org(s.updateStaffAccess))
 	mux.HandleFunc("DELETE /api/o/{oid}/staff/{uid}/access/{scope}", org(s.removeStaffAccess))
+	// S63: end every session the person has open, wherever they are signed in (NFR-04).
+	mux.HandleFunc("POST /api/o/{oid}/staff/{uid}/sign-out", org(s.audited("session.end_all", s.signOutStaffEverywhere)))
 
 	// The audit log (S11): whole-trust admins only; ?format=csv exports it. Reading it is audited too.
 	mux.HandleFunc("GET /api/o/{oid}/audit", org(auditAdmin(s.audited("audit.view", s.listAudit))))
@@ -393,13 +396,17 @@ func (s *server) qaTool(h http.HandlerFunc) http.HandlerFunc {
 	if s.cfg.DevLogin {
 		return h
 	}
-	return requireUser(s.secret, requirePlatformAdmin(s.q, h))
+	return s.requireUser(requirePlatformAdmin(s.q, h))
 }
 
 // publicConfig is the deployment's public per-country values (A-20), read once by the web app.
 // No sign-in: the sign-in page and the patient's link need it first.
 func (s *server) publicConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.cfg.Public())
+	p := s.cfg.Public()
+	// How long a staff session may sit idle (S63): the web app warns two minutes before it ends,
+	// so the number lives in auth alone and the browser is told it rather than holding its own.
+	p.StaffIdleSeconds = int(auth.StaffIdle.Seconds())
+	writeJSON(w, http.StatusOK, p)
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {

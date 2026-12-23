@@ -1,64 +1,37 @@
-// Package auth issues and verifies the dev login token. The token carries only
-// who the user is; hospitals and roles always come from the memberships table.
-// Later, the same Verify step also accepts a real IdP token.
+// Package auth holds the staff and patient session cookies. A staff cookie carries a random
+// token; the server keeps only its SHA-256 in staff_sessions, and every request reads that row,
+// so Sign out, an admin's "Sign out everywhere" and losing access all end the session at once,
+// even for a cookie someone copied (S63). Hospitals and roles always come from the memberships
+// table, read on every request.
 package auth
 
 import (
-	"errors"
-	"fmt"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
-// CookieName is the httpOnly cookie that holds the token.
+// CookieName is the httpOnly cookie that holds a staff session's token.
 const CookieName = "sj_token"
 
-// TTL is how long a dev login lasts.
-const TTL = 12 * time.Hour
+// StaffIdle is how long a staff session survives without a request (Rahul, 22 Dec: S63 answers 1).
+// The web app warns two minutes before.
+const StaffIdle = 30 * time.Minute
 
-// User is the identity inside a verified token.
+// StaffLife is how long a staff session lasts however busy it is: signing in again is the only
+// way past it (S63 answers 1; before S63 this was the cookie's whole life, auth.TTL).
+const StaffLife = 12 * time.Hour
+
+// User is who a staff session belongs to.
 type User struct {
 	ID   uuid.UUID
 	Name string
 }
 
-type claims struct {
-	Name string `json:"name"`
-	jwt.RegisteredClaims
-}
+// NewSessionToken returns the random token a staff session's cookie carries: 32 bytes, 43
+// characters, like a patient's link token. Only its hash is stored (HashSessionToken).
+func NewSessionToken() (string, error) { return NewLinkToken() }
 
-// Issue signs an HS256 token with sub and name, valid for TTL from now.
-func Issue(secret []byte, u User, now time.Time) (string, error) {
-	c := claims{
-		Name: u.Name,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   u.ID.String(),
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(TTL)),
-		},
-	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(secret)
-}
-
-// Verify checks the signature, algorithm and expiry, and returns the user.
-func Verify(secret []byte, token string, now time.Time) (User, error) {
-	var c claims
-	_, err := jwt.ParseWithClaims(token, &c, func(*jwt.Token) (any, error) { return secret, nil },
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
-		jwt.WithExpirationRequired(),
-		jwt.WithTimeFunc(func() time.Time { return now }),
-	)
-	if err != nil {
-		return User{}, fmt.Errorf("verify token: %w", err)
-	}
-	if len(c.Audience) > 0 { // a patient's session (IssuePatient), never a staff sign-in
-		return User{}, errors.New("verify token: not a staff sign-in")
-	}
-	id, err := uuid.Parse(c.Subject)
-	if err != nil {
-		return User{}, errors.New("verify token: subject is not a user id")
-	}
-	return User{ID: id, Name: c.Name}, nil
-}
+// HashSessionToken is what staff_sessions.token_hash holds for a token: its SHA-256. A plain hash
+// is enough, as the token is 32 random bytes and so can't be guessed from its hash.
+func HashSessionToken(token string) []byte { return HashLinkToken(token) }

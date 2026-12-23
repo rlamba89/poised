@@ -44,16 +44,16 @@ func TestPatientSession(t *testing.T) {
 		}
 	})
 
-	t.Run("a patient's session isn't a staff sign-in, and a staff one isn't a patient's", func(t *testing.T) {
-		if _, err := Verify(secret, token, now); err == nil {
-			t.Error("Verify (staff) accepted a patient session")
-		}
-		staff, err := Issue(secret, alex, now)
+	t.Run("a staff session's token isn't a patient's cookie", func(t *testing.T) {
+		// Since S63 a staff cookie is a random token, not a signed one, so there is nothing for
+		// VerifyPatient to read; a patient's cookie, sent to the staff API, hashes to no
+		// staff_sessions row (requireUser).
+		staff, err := NewSessionToken()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := VerifyPatient(secret, staff, now); err == nil {
-			t.Error("VerifyPatient accepted a staff token")
+			t.Error("VerifyPatient accepted a staff session token")
 		}
 	})
 

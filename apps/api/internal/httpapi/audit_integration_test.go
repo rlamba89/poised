@@ -499,9 +499,11 @@ func TestListAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Two days ago: Cara opens the episode list. Now: Cara opens the episode; the patient opens their link.
+	// Coming back two days later, she signs in again: a staff session ends after 30 minutes idle (S63).
 	w.anon.Clock.Add(-48 * time.Hour)
 	w.clinician.Do("GET", at(w.a, "/episodes"), nil).Want(t, 200)
 	w.anon.Clock.Add(48 * time.Hour)
+	w.clinician = w.anon.LoginAs(t, w.cara)
 	w.clinician.Do("GET", epPath(w.a, w.ep, ""), nil).Want(t, 200)
 	w.anon.AsPatient(t, w.ep.Link, w.ep.DateOfBirth).Do("GET", patientPath(w.ep, ""), nil).Want(t, 200)
 	now := w.anon.Clock.Now()
