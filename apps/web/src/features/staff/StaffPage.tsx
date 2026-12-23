@@ -48,7 +48,8 @@ type Dialog =
   | { kind: "add"; person: Person }
   | { kind: "change"; person: Person; access: Access }
   | { kind: "removeAccess"; person: Person; access: Access }
-  | { kind: "removePerson"; person: Person };
+  | { kind: "removePerson"; person: Person }
+  | { kind: "signOut"; person: Person };
 
 export function StaffPage() {
   const me = useMe();
@@ -110,7 +111,7 @@ export function StaffPage() {
   };
 
   if (!allowed) {
-    return <Alert color="red" title="Only the trust's admins can manage staff" />;
+    return <Alert color="red" title="Only the trust's admins can manage staff." />;
   }
   return (
     <Stack>
@@ -179,6 +180,12 @@ export function StaffPage() {
                           Resend invite
                         </Button>
                       )}
+                      {p.status === "active" && (
+                        <Button size="compact-xs" variant="subtle" aria-label={`Sign ${p.name} out everywhere`}
+                          onClick={() => open({ kind: "signOut", person: p })}>
+                          Sign out everywhere
+                        </Button>
+                      )}
                       <Button size="compact-xs" variant="subtle" color="red" aria-label={`Remove ${p.name} from ${trust.name}`}
                         onClick={() => open({ kind: "removePerson", person: p })}>
                         Remove from trust
@@ -197,6 +204,9 @@ export function StaffPage() {
         {shown?.kind === "add" && <InviteForm key={opening} trust={trust} path={path} person={shown.person} onCancel={close} onDone={done} />}
         {shown?.kind === "change" && (
           <ChangeForm key={opening} trust={trust} path={path} person={shown.person} access={shown.access} onCancel={close} onDone={done} />
+        )}
+        {shown?.kind === "signOut" && (
+          <SignOutForm key={opening} trust={trust} path={path} person={shown.person} onCancel={close} onDone={done} />
         )}
         {(shown?.kind === "removeAccess" || shown?.kind === "removePerson") && (
           <RemoveForm key={opening} trust={trust} path={path} person={shown.person}
@@ -219,6 +229,8 @@ function titleOf(d: Dialog, trust: Trust): string {
       return `Remove ${d.person.name}'s access at ${placeOf(d.access)}?`;
     case "removePerson":
       return `Remove ${d.person.name} from ${trust.name}?`;
+    case "signOut":
+      return `Sign ${d.person.name} out everywhere?`;
   }
 }
 
@@ -410,6 +422,48 @@ function RemoveForm(props: FormProps & { person: Person; access: Access | null }
       <Group justify="flex-end">
         <Button variant="default" onClick={props.onCancel}>Cancel</Button>
         <Button color="red" onClick={confirm} loading={saving}>Remove</Button>
+      </Group>
+    </Stack>
+  );
+}
+
+/**
+ * Ends every session the person has open, wherever they are signed in (S63): a ward computer left
+ * open, or a phone that has been lost. Their access stays, so they can sign in again.
+ */
+function SignOutForm(props: FormProps & { person: Person }) {
+  const { person } = props;
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const confirm = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const r = await api<{ ended: number }>(`${props.path}/${person.userId}/sign-out`, { method: "POST" });
+      props.onDone(
+        person,
+        r.ended === 0
+          ? `${person.name} wasn't signed in anywhere.`
+          : `${person.name} has been signed out of ${r.ended === 1 ? "1 browser" : `${r.ended} browsers`}.`,
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Stack>
+      {error && <Alert color="red">{error}</Alert>}
+      <Text>
+        Anywhere {person.name} is signed in, the page empties itself and asks them to sign in again. Their access to the
+        trust doesn't change, so they can sign in whenever they like.
+      </Text>
+      <Group justify="flex-end">
+        <Button variant="default" onClick={props.onCancel}>Cancel</Button>
+        <Button onClick={confirm} loading={saving}>Sign out everywhere</Button>
       </Group>
     </Stack>
   );
