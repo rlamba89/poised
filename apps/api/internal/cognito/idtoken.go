@@ -94,13 +94,18 @@ const refetchAfter = time.Minute
 // JWKS fetches the pool's public keys on first use and keeps them for the life of the process
 // (a Lambda instance). An unknown key id fetches them again, at most once a minute, in case the
 // pool rotated its keys.
+//
+// A *failed* fetch is held off for just as long (S12 verification 1; S63): before, a pool that
+// couldn't be reached was asked again by every request, because nothing had been stored. The
+// last failure is answered to callers meanwhile, so the reason isn't lost.
 type JWKS struct {
 	URL  string
 	HTTP *http.Client // nil: a client with a 5-second timeout
 
 	mu      sync.Mutex
 	keys    map[string]*rsa.PublicKey
-	fetched time.Time
+	fetched time.Time // the last attempt, whether it worked or not
+	lastErr error     // why the last attempt failed, nil if it worked
 }
 
 func (j *JWKS) Key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
@@ -109,14 +114,18 @@ func (j *JWKS) Key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	if k, ok := j.keys[kid]; ok {
 		return k, nil
 	}
-	if j.keys != nil && time.Since(j.fetched) < refetchAfter {
+	if !j.fetched.IsZero() && time.Since(j.fetched) < refetchAfter {
+		if j.lastErr != nil {
+			return nil, j.lastErr
+		}
 		return nil, fmt.Errorf("unknown key id %q", kid)
 	}
 	keys, err := j.fetch(ctx)
+	j.fetched, j.lastErr = time.Now(), err
 	if err != nil {
 		return nil, err
 	}
-	j.keys, j.fetched = keys, time.Now()
+	j.keys = keys
 	if k, ok := keys[kid]; ok {
 		return k, nil
 	}

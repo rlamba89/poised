@@ -160,3 +160,28 @@ func TestJWKSURLIsTheIssuers(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// S63 (from S12's verification): a key set that can't be fetched is held off just as long as an
+// unknown key id is, so a pool outage doesn't make every request call Cognito. Before, nothing was
+// stored on a failure, so the rate limit never applied.
+func TestJWKSAFailedFetchIsRateLimitedToo(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	keys := &cognito.JWKS{URL: srv.URL}
+	var last error
+	for range 5 {
+		if _, last = keys.Key(context.Background(), "key-1"); last == nil {
+			t.Fatal("a key came back from a key set that can't be read")
+		}
+	}
+	if hits.Load() != 1 {
+		t.Errorf("fetched the key set %d times; a failure must be held off like an unknown key id", hits.Load())
+	}
+	if !strings.Contains(last.Error(), "the pool's keys") {
+		t.Errorf("the error %q no longer says why the keys couldn't be read", last)
+	}
+}

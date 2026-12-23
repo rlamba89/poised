@@ -87,13 +87,27 @@ func TestCognitoCallback(t *testing.T) {
 			t.Errorf("signed in as %v, want Cara", me.User.ID)
 		}
 	})
-	t.Run("a new pool's sub (the pool was re-created) is stored again by the verified email", func(t *testing.T) {
+	// S63 (from S12's verification 1): until now the email fallback re-linked the account to
+	// whatever sub turned up, silently. One person's Preopsis account could then be handed to
+	// another with the same email in a new pool, so it is refused and logged. The cost is that a
+	// re-created pool needs users.cognito_sub cleared by hand (pending.md).
+	t.Run("another pool's sub for the same email is refused, not re-linked", func(t *testing.T) {
 		w := newCognitoWorld(t)
 		w.signIn(t, w.c.IDToken(t, "old-sub", w.cara.Email, nil))
-		_, r := w.signIn(t, w.c.IDToken(t, "new-sub", w.cara.Email, nil))
+		b, r := w.signIn(t, w.c.IDToken(t, "new-sub", w.cara.Email, nil))
+		refused(t, r, http.StatusForbidden)
+		signedOut(t, b, r)
+		if n := count(t, w.c.DB, `SELECT count(*) FROM users WHERE id = $1 AND cognito_sub = 'old-sub'`, w.cara.ID); n != 1 {
+			t.Error("the account was re-linked anyway")
+		}
+		// With the sub cleared (what support does), the same sign-in works and stores the new one.
+		if _, err := w.c.DB.Exec(t.Context(), `UPDATE users SET cognito_sub = NULL WHERE id = $1`, w.cara.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, r = w.signIn(t, w.c.IDToken(t, "new-sub", w.cara.Email, nil))
 		r.Want(t, http.StatusNoContent)
 		if n := count(t, w.c.DB, `SELECT count(*) FROM users WHERE id = $1 AND cognito_sub = 'new-sub'`, w.cara.ID); n != 1 {
-			t.Error("the new sub wasn't stored")
+			t.Error("the new sub wasn't stored once the old one was cleared")
 		}
 	})
 	t.Run("the first sign-in of an invited account accepts its invite", func(t *testing.T) {

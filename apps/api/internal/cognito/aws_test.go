@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	cip "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
@@ -155,5 +156,29 @@ func TestExchangeServerTroubleIsNotErrCode(t *testing.T) {
 	a := &AWS{ClientID: "client1", Domain: srv.URL}
 	if _, err := a.Exchange(context.Background(), "good", "v"); err == nil || errors.Is(err, ErrCode) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// S63 (from S12's verification): only invalid_grant means "this sign-in attempt is stale". Any
+// other OAuth error — invalid_client, an unregistered redirect_uri after a domain change — stops
+// every staff sign-in, and was hidden behind "please sign in again" until now.
+func TestExchangeOnlyInvalidGrantIsErrCode(t *testing.T) {
+	for _, oauth := range []string{"invalid_client", "unauthorized_client", "invalid_request"} {
+		t.Run(oauth, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"` + oauth + `"}`))
+			}))
+			defer srv.Close()
+			a := &AWS{ClientID: "client1", Domain: srv.URL}
+			_, err := a.Exchange(context.Background(), "good", "v")
+			if err == nil || errors.Is(err, ErrCode) {
+				t.Fatalf("got %v, want an error that isn't ErrCode", err)
+			}
+			if !strings.Contains(err.Error(), oauth) {
+				t.Errorf("the error %q doesn't say %q, so the logs wouldn't name the reason", err, oauth)
+			}
+		})
 	}
 }

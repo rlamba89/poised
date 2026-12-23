@@ -99,6 +99,10 @@ func (a *AWS) ResendInvite(ctx context.Context, email string) error {
 	return err
 }
 
+// invalidGrant is the only OAuth error that means "this sign-in attempt is stale", and so the only
+// one answered with "please sign in again" (ErrCode).
+const invalidGrant = "invalid_grant"
+
 // Exchange trades the code from the managed login's redirect for the ID token, at the token
 // endpoint, with the PKCE verifier (the app client has no secret).
 func (a *AWS) Exchange(ctx context.Context, code, verifier string) (string, error) {
@@ -127,11 +131,16 @@ func (a *AWS) Exchange(ctx context.Context, code, verifier string) (string, erro
 	}
 	_ = json.Unmarshal(body, &out)
 	switch {
-	case res.StatusCode == http.StatusBadRequest && out.Error != "":
-		// invalid_grant: the code is wrong, used or expired; or the verifier doesn't match.
+	case res.StatusCode == http.StatusBadRequest && out.Error == invalidGrant:
+		// The code is wrong, used or expired, or the verifier doesn't match: that person signs
+		// in again and all is well.
 		return "", fmt.Errorf("%w (%s)", ErrCode, out.Error)
 	case res.StatusCode != http.StatusOK:
-		return "", fmt.Errorf("cognito token endpoint: %s", res.Status)
+		// Any other OAuth error (invalid_client, a redirect_uri that no longer matches after a
+		// domain change) stops *every* staff sign-in, so it must never read as "please sign in
+		// again": it comes back as a fault of ours, with its reason, and is logged by serverError
+		// (S12 verification 1; S63).
+		return "", fmt.Errorf("cognito token endpoint: %s (%s)", res.Status, out.Error)
 	case out.IDToken == "":
 		return "", errors.New("cognito token endpoint: no id_token in the answer")
 	}
