@@ -1,5 +1,7 @@
 // Thin fetch wrapper for the Go API. Errors carry the API's plain-language message, and the
 // whole response body for the few refusals that say more (e.g. a 409's `code`).
+import { isStaffRequest, staffRequestMade, staffUnauthorized } from "./session";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -30,6 +32,14 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(0, NETWORK_ERROR);
   }
   const body = res.status === 204 ? null : await res.json().catch(() => null);
+  // A staff request has reached the API, which touched the session (S63), so the idle clock and
+  // the warning count from here. A 401 means the session has ended: the page empties itself and
+  // goes to /login, in this tab and in every other one, rather than leaving patient names on
+  // screen until somebody clicks (S12 test report 2).
+  if (isStaffRequest(path)) {
+    if (res.status === 401) staffUnauthorized(body?.error);
+    else staffRequestMade();
+  }
   if (!res.ok) {
     const fallback = res.status >= 500 ? NETWORK_ERROR : "Something went wrong. Please try again.";
     throw new ApiError(res.status, body?.error ?? fallback, body);

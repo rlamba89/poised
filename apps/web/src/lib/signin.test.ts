@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authorizeUrl, blankPage, challengeOf, finishSignIn, logoutUrl, refuseSignIn, startSignIn, clearRefusal, refusal, type Cognito } from "./signin";
+import { authorizeUrl, challengeOf, finishSignIn, logoutUrl, refuseSignIn, signOut, startSignIn, type Cognito } from "./signin";
+import { blankPage, clearRefusal, onSignOutElsewhere, refusal, resetSessionForTests } from "./session";
+import { loadConfig, resetConfigForTests } from "./config";
 
 const cognito: Cognito = {
   authorizeUrl: "https://poised.auth.example.test/oauth2/authorize",
@@ -22,8 +24,47 @@ function fakeSession() {
 
 beforeEach(() => {
   fakeSession();
+  resetSessionForTests();
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetConfigForTests();
+});
+
+/** The bits of a tab signOut touches: where it was, where it goes, and its other tabs' channel. */
+function fakeTab() {
+  const assign = vi.fn();
+  const replace = vi.fn();
+  vi.stubGlobal("window", { location: { pathname: "/o/1/h/2/episodes", assign, replace } });
+  vi.stubGlobal("document", { getElementById: () => ({ replaceChildren: vi.fn() }) });
+  const heard: unknown[] = [];
+  const channels: { onmessage: ((e: MessageEvent) => void) | null }[] = [];
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      constructor(public name: string) {
+        channels.push(this);
+      }
+      postMessage(data: unknown) {
+        heard.push(data);
+        // The browser delivers it to every other channel object of the name, this tab's included.
+        for (const c of channels) if (c !== (this as unknown)) c.onmessage?.({ data } as MessageEvent);
+      }
+      close() {
+        channels.splice(channels.indexOf(this), 1);
+      }
+    },
+  );
+  return { assign, replace, heard };
+}
+
+/** GET /api/config's answer, for the time signOut has to load it again. */
+function serveConfig(body: unknown) {
+  const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
 
 describe("PKCE (RFC 7636)", () => {
   it("the challenge is the verifier's SHA-256, base64url without padding", async () => {
@@ -132,5 +173,65 @@ describe("leaving the signed-in page (shared workstations, S12 test report 1, fi
     vi.stubGlobal("document", { getElementById: (id: string) => (id === "root" ? root : null) });
     blankPage();
     expect(root.replaceChildren).toHaveBeenCalledWith();
+  });
+});
+
+describe("signing out (S63)", () => {
+  it("ends the session, tells the other tabs, and goes to /login with the dev login", async () => {
+    const { assign, heard } = fakeTab();
+    serveConfig({ locale: "en-GB", timeZone: "Europe/London", staffSignIn: { devLogin: true, cognito: null } });
+    await loadConfig();
+    const post = vi.fn(async () => undefined);
+    const toLogin = vi.fn();
+    await signOut(toLogin, post);
+    expect(post).toHaveBeenCalledOnce(); // POST /api/logout ends the staff_sessions row
+    expect(heard).toEqual(["signed-out"]);
+    expect(toLogin).toHaveBeenCalledOnce();
+    expect(assign).not.toHaveBeenCalled(); // no managed login to end
+  });
+
+  it("ends the managed login's session too, and nothing of its own cancels that (verification 1, F-1)", async () => {
+    const { assign, replace } = fakeTab();
+    serveConfig({ locale: "en-GB", timeZone: "Europe/London", staffSignIn: { devLogin: false, cognito } });
+    await loadConfig();
+    // The guard every staff page mounts: it must not act on this tab's own announcement, or its
+    // same-origin page load of /login would cancel the navigation to the managed login's /logout.
+    const guard = vi.fn();
+    onSignOutElsewhere(guard);
+    const toLogin = vi.fn();
+    await signOut(toLogin, async () => undefined);
+    expect(guard).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledWith(logoutUrl(cognito));
+    expect(toLogin).not.toHaveBeenCalled();
+  });
+
+  it("signs out all the same when POST /api/logout fails", async () => {
+    const { assign } = fakeTab();
+    serveConfig({ locale: "en-GB", timeZone: "Europe/London", staffSignIn: { devLogin: false, cognito } });
+    await loadConfig();
+    await signOut(vi.fn(), async () => {
+      throw new Error("the API is down");
+    });
+    expect(assign).toHaveBeenCalledWith(logoutUrl(cognito));
+  });
+
+  it("loads the config again rather than assuming the dev login (S12 verification 1)", async () => {
+    const { assign } = fakeTab();
+    const fetch = serveConfig({ locale: "en-GB", timeZone: "Europe/London", staffSignIn: { devLogin: false, cognito } });
+    const toLogin = vi.fn();
+    await signOut(toLogin, async () => undefined); // nothing loaded the config in this tab
+    expect(fetch.mock.calls[0]).toContain("/api/config");
+    expect(assign).toHaveBeenCalledWith(logoutUrl(cognito));
+    expect(toLogin).not.toHaveBeenCalled();
+  });
+
+  it("falls back to /login when the config still can't be loaded", async () => {
+    const { assign } = fakeTab();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 503 })));
+    const toLogin = vi.fn();
+    await signOut(toLogin, async () => undefined);
+    expect(toLogin).toHaveBeenCalledOnce();
+    expect(assign).not.toHaveBeenCalled();
   });
 });

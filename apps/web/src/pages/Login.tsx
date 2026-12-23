@@ -8,7 +8,8 @@ import { api } from "@/lib/api";
 import { Logo } from "@/features/brand/Logo";
 import { startPath, type Me } from "@/lib/auth";
 import { staffSignIn } from "@/lib/config";
-import { clearRefusal, refusal, startSignIn } from "@/lib/signin";
+import { startSignIn } from "@/lib/signin";
+import { clearRefusal, refusal } from "@/lib/session";
 
 type User = { id: string; name: string; email: string };
 

@@ -8,7 +8,8 @@
 //      returns the code with the verifier; the callback page posts both to POST /api/auth/callback,
 //      where Go exchanges them for the ID token and sets our own session cookie.
 // Only the Go API ever sees a token; the browser holds just the session cookie, as with the dev login.
-import { staffSignIn } from "./config";
+import { configLoaded, loadConfig, staffSignIn } from "./config";
+import { announceSignOut, blankPage, noteForLogin } from "./session";
 
 /** The managed login's addresses and our app client (from GET /api/config). */
 export type Cognito = {
@@ -84,21 +85,19 @@ export function logoutUrl(c: Cognito): string {
 }
 
 /**
- * Empties the page before the browser leaves it for the managed login's sign-out, so the copy the
- * browser keeps for Back (its back/forward cache) shows nothing of the signed-out person's work
- * (S12 test report 1, finding 1: shared hospital workstations). React's tree goes with it, which
- * is fine: the browser is leaving.
- */
-export function blankPage() {
-  document.getElementById("root")?.replaceChildren();
-}
-
-/**
- * Signs out: ends our session (POST /api/logout), then also the managed login's where staff sign
- * in with Cognito, which comes back to /login; with the dev login, `toLogin` goes there directly.
+ * Signs out: ends the session on the server (POST /api/logout, which ends its row, so a copy of the
+ * cookie stops working too: S63), tells this browser's other tabs so they empty their pages, then
+ * ends the managed login's session as well where staff sign in with Cognito, which comes back to
+ * /login; with the dev login, `toLogin` goes there directly.
+ *
+ * The config is loaded again first if it isn't there (S12 verification 1): without it, staffSignIn
+ * falls back to the dev login, and assuming that on AWS would leave the managed login signed in, so
+ * the next Sign in on a shared computer would go straight back in as this person.
  */
 export async function signOut(toLogin: () => void, post: () => Promise<unknown>) {
-  await post().catch(() => undefined); // the cookie is cleared either way when the session ends
+  await post().catch(() => undefined); // the session row is ended either way when it expires
+  announceSignOut();
+  if (!configLoaded()) await loadConfig().catch(() => undefined);
   const cognito = staffSignIn().cognito;
   if (cognito) {
     blankPage();
@@ -106,22 +105,14 @@ export async function signOut(toLogin: () => void, post: () => Promise<unknown>)
   } else toLogin();
 }
 
-const REFUSED = "poised.signin.refused";
-
 /**
  * A sign-in Preopsis refused after the managed login let the person in (e.g. their trust is
  * suspended, or Preopsis has no account for them): end the managed login's session too, or the next
  * Sign in on this computer would go straight back in as them, with no way to sign in as someone
  * else (S12 test report 1, finding 2). The message waits in this tab for /login to show it
- * (takeRefusal). Without Cognito there's nothing to end, and the caller shows /login itself.
+ * (lib/session's refusal). Without Cognito there's nothing to end, and the caller shows /login itself.
  */
 export function refuseSignIn(message: string, c: Cognito | null, go: (url: string) => void = (u) => window.location.assign(u)) {
-  sessionStorage.setItem(REFUSED, message);
+  noteForLogin(message);
   if (c) go(logoutUrl(c));
 }
-
-/** The message of a refused sign-in waiting for /login ("" if none). */
-export const refusal = (): string => sessionStorage.getItem(REFUSED) ?? "";
-
-/** /login has shown it: it isn't shown again. */
-export const clearRefusal = () => sessionStorage.removeItem(REFUSED);

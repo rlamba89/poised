@@ -19,6 +19,8 @@ export type AppConfig = {
   paperSize?: "A4" | "LETTER";
   /** EQ-5D-5L's value set id (S56, A-20; Go's EQ5D5L_VALUE_SET), "" for none: then no index. */
   eq5d5lValueSet?: string;
+  /** How long a staff session may sit idle before it ends (S63; Go's auth.StaffIdle, 1800). */
+  staffIdleSeconds?: number;
 };
 
 let current: AppConfig | undefined;
@@ -37,6 +39,15 @@ export async function loadConfig(): Promise<AppConfig> {
     clearTimeout(timer);
   }
 }
+
+/** Whether the config has been loaded; signOut retries loading it rather than guessing (S63). */
+export const configLoaded = () => current !== undefined;
+
+/**
+ * How long a staff session may sit idle (S63), or undefined if the config couldn't be loaded: then
+ * no idle warning is shown, because guessing a shorter time would sign people out early.
+ */
+export const staffIdleSeconds = () => current?.staffIdleSeconds;
 
 /** The locale for dates, or undefined (the browser's own) if the config couldn't be loaded. */
 export const locale = () => current?.locale;

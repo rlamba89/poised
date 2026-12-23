@@ -1,8 +1,8 @@
 // The signed-in user, their trusts and the hospitals they can work in, loaded once from /api/me.
 import { createContext, useContext, useEffect, useState } from "react";
-import { useNavigate } from "react-router";
 import { Center, Loader } from "@mantine/core";
-import { api, ApiError } from "./api";
+import { StaffSessionGuard } from "@/features/session/StaffSessionGuard";
+import { api } from "./api";
 
 /** The role ladder (A-5): each role can do everything the one before it can. */
 export type Role = "clinician" | "super_clinician" | "admin";
@@ -76,15 +76,15 @@ export function findHospital(me: Me, trustId: string, hospitalId: string): { tru
 const AuthContext = createContext<Me | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const navigate = useNavigate();
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => {
-    api<Me>("/me")
-      .then(setMe)
-      .catch((e) => {
-        if (e instanceof ApiError && e.status === 401) navigate("/login", { replace: true });
-      });
-  }, [navigate]);
+    // A 401 needs nothing here: lib/api has already emptied the page and started a real page load
+    // of /login (lib/session's staffUnauthorized), which is the one owner of leaving. A second,
+    // client-side navigate raced that load and /login, rendered client-side first, used up the one
+    // line saying why the person is there — so a fresh page load told them nothing (S63
+    // verification 1, F-3). Any other failure leaves the page waiting, as it always has.
+    api<Me>("/me").then(setMe).catch(() => undefined);
+  }, []);
   if (!me) {
     return (
       <Center h="100vh">
@@ -92,7 +92,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       </Center>
     );
   }
-  return <AuthContext.Provider value={me}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={me}>
+      {/* Every staff page: the idle warning, and leaving when another tab signs out (S63). */}
+      <StaffSessionGuard />
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useMe(): Me {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NETWORK_ERROR, api } from "./api";
+import { idleSeconds, refusal, resetSessionForTests } from "./session";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -66,5 +67,57 @@ describe("api", () => {
     answer(() => Promise.reject(new DOMException("The operation was aborted.", "AbortError")));
     const e = await failure();
     expect((e as Error).name).toBe("AbortError");
+  });
+});
+
+// S63: the staff session lives on the server, so any 401 from the staff API means it has ended:
+// the page empties itself and goes to /login, here and in every other tab, instead of leaving
+// patient names on screen until somebody clicks (S12 test report 2). Every other answer counts as
+// activity, which is what the idle warning counts from.
+describe("the staff session", () => {
+  function fakeBrowser() {
+    const store = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { pathname: "/o/1/h/2/episodes", replace } });
+    vi.stubGlobal("document", { getElementById: () => ({ replaceChildren: vi.fn() }) });
+    vi.stubGlobal("BroadcastChannel", undefined);
+    resetSessionForTests();
+    return replace;
+  }
+
+  it("sends the page to /login on a staff 401, with the API's own message", async () => {
+    const replace = fakeBrowser();
+    answer(() => Response.json({ error: "Your session has expired. Please sign in again." }, { status: 401 }));
+    const e = (await failure("/o/1/h/2/episodes")) as ApiError;
+    expect(e.status).toBe(401);
+    expect(replace).toHaveBeenCalledWith("/login");
+    expect(refusal()).toBe("Your session has expired. Please sign in again.");
+  });
+
+  it("leaves the patient's pages alone: their 401 is their own session", async () => {
+    const replace = fakeBrowser();
+    answer(() => Response.json({ error: "For your security, you've been signed out." }, { status: 401 }));
+    await failure("/p/home");
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("counts an answered staff request as activity, and the unsigned ones not at all", async () => {
+    fakeBrowser();
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(60_000);
+      answer(() => Response.json({ ok: true }));
+      await api("/config"); // needs no sign-in: it doesn't touch the session
+      expect(idleSeconds()).toBeCloseTo(60, 1);
+      await api("/me");
+      expect(idleSeconds()).toBeCloseTo(0, 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
