@@ -142,6 +142,9 @@ type Querier interface {
 	// point, for its General notes line (S61 test report 1, F4: one asked before the operation isn't a
 	// "PROMs follow-up").
 	CloseRecordsFollowupForms(ctx context.Context, arg CloseRecordsFollowupFormsParams) ([]CloseRecordsFollowupFormsRow, error)
+	// The staff pool user an account is already tied to, if any (S63): a sign-in found by the verified
+	// email must never re-link an account that already belongs to another one.
+	CognitoSubOf(ctx context.Context, id uuid.UUID) (*string, error)
 	CompleteReview(ctx context.Context, arg CompleteReviewParams) (int64, error)
 	// No row: it's already done.
 	CompleteTask(ctx context.Context, arg CompleteTaskParams) (int64, error)
@@ -269,6 +272,15 @@ type Querier interface {
 	// trust's pathway itself is untouched: this is one episode's own copy.
 	DropPathwayInfoSteps(ctx context.Context, arg DropPathwayInfoStepsParams) error
 	EndPatientSession(ctx context.Context, arg EndPatientSessionParams) error
+	// Sign out: the one session whose cookie was sent.
+	EndStaffSession(ctx context.Context, arg EndStaffSessionParams) error
+	// Every session one person has open: an admin's "Sign out everywhere", and losing their last
+	// access (S63 answers 2). It closes every row still open, but counts only the ones that were
+	// really live, by TouchStaffSession's own rules (seen since idle_since, not past their absolute
+	// end), so the page says how many browsers were signed in. A session that died of the 30-minute
+	// or the 12-hour limit is never marked ended_at -- tidying those rows is S64 -- and counting them
+	// told an admin "171 browsers" for someone signed in nowhere (test report 2, F-1).
+	EndStaffSessionsOf(ctx context.Context, arg EndStaffSessionsOfParams) (int64, error)
 	// The episode's steps with everything the timeline needs: its anchor dates, its hospital's name and
 	// time zone, and its PROMs opt-out (PRM-04).
 	EpisodePathway(ctx context.Context, id uuid.UUID) (EpisodePathwayRow, error)
@@ -394,6 +406,10 @@ type Querier interface {
 	// Whether the episode has any grade, entered in error or not: every grade after its first needs a
 	// reason (S44b answers 2).
 	HasAnaesthetistGrade(ctx context.Context, episodeID uuid.UUID) (bool, error)
+	// Whether the person can still reach anything: a membership of any trust, or being one of
+	// Preopsis's platform admins, who belong to no trust (A-21). Removing their last access ends
+	// every session they have (S63 answers 2).
+	HasAnyAccess(ctx context.Context, person uuid.UUID) (bool, error)
 	HasNonDraftVersion(ctx context.Context, questionnaireID uuid.UUID) (bool, error)
 	HospitalInOrg(ctx context.Context, arg HospitalInOrgParams) (bool, error)
 	// The daily auto-archive (S22, EPI-05): one job per hospital, at 02:00 there.
@@ -942,6 +958,12 @@ type Querier interface {
 	// After the right date of birth: a session for the person's account (all their records), tied
 	// to the link it was opened with.
 	StartPatientSession(ctx context.Context, arg StartPatientSessionParams) (uuid.UUID, error)
+	// Staff sessions held in the database (session S63; NFR-04, NFR-05). The cookie carries a random
+	// token and only its SHA-256 is stored, so the row is what counts: Sign out, an admin's "Sign out
+	// everywhere" and losing the last access all end it, whoever holds a copy of the cookie.
+	// A new session for a staff member who has just proved who they are (the dev login, or Cognito's
+	// managed login). expires_at is the absolute end: auth.StaffLife from now.
+	StartStaffSession(ctx context.Context, arg StartStaffSessionParams) (uuid.UUID, error)
 	// How the step's message went, for the Pathway panel.
 	StepMessageSent(ctx context.Context, arg StepMessageSentParams) error
 	// Submits the HQ form, freezing the patient's answers, and moves its episode to Ready for review.
@@ -963,6 +985,9 @@ type Querier interface {
 	// A link's expiry governs only opening it: a session from a 15-minute sign-in link lasts like any
 	// other. No row: the session has ended.
 	TouchPatientSession(ctx context.Context, arg TouchPatientSessionParams) (uuid.UUID, error)
+	// Every staff request: who the session belongs to, if it is live (not ended, seen since
+	// idle_since, and not past its absolute end). It counts as activity. No row: the session has ended.
+	TouchStaffSession(ctx context.Context, arg TouchStaffSessionParams) (TouchStaffSessionRow, error)
 	// Only a draft (S44c, S44a verification 3): a save's touch that waited for Publish (it runs after
 	// the save, as its own statement) mustn't overwrite the publisher's "last changed by".
 	TouchVersion(ctx context.Context, arg TouchVersionParams) error

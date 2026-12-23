@@ -53,4 +53,9 @@ SELECT id, name, email FROM users WHERE cognito_sub = $1;
 -- name: SetCognitoSub :exec
 -- Ties the account to its user in the staff pool at a sign-in found by the verified email (no
 -- account holds that sub yet: the sub is looked up first).
-UPDATE users SET cognito_sub = sqlc.arg(sub) WHERE id = sqlc.arg(id);
+UPDATE users SET cognito_sub = sqlc.arg(sub) WHERE id = sqlc.arg(id) AND cognito_sub IS NULL;
+
+-- name: CognitoSubOf :one
+-- The staff pool user an account is already tied to, if any (S63): a sign-in found by the verified
+-- email must never re-link an account that already belongs to another one.
+SELECT cognito_sub FROM users WHERE id = $1;

@@ -505,6 +505,16 @@ type StaffInvite struct {
 	AcceptedAt pgtype.Timestamptz `json:"acceptedAt"`
 }
 
+type StaffSession struct {
+	ID         uuid.UUID          `json:"id"`
+	UserID     uuid.UUID          `json:"userId"`
+	TokenHash  []byte             `json:"tokenHash"`
+	CreatedAt  time.Time          `json:"createdAt"`
+	LastSeenAt time.Time          `json:"lastSeenAt"`
+	ExpiresAt  time.Time          `json:"expiresAt"`
+	EndedAt    pgtype.Timestamptz `json:"endedAt"`
+}
+
 type Task struct {
 	ID             uuid.UUID          `json:"id"`
 	EpisodeID      uuid.UUID          `json:"episodeId"`

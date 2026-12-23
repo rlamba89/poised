@@ -21,6 +21,19 @@ func (q *Queries) AddPlatformAdmin(ctx context.Context, userID uuid.UUID) error 
 	return err
 }
 
+const cognitoSubOf = `-- name: CognitoSubOf :one
+SELECT cognito_sub FROM users WHERE id = $1
+`
+
+// The staff pool user an account is already tied to, if any (S63): a sign-in found by the verified
+// email must never re-link an account that already belongs to another one.
+func (q *Queries) CognitoSubOf(ctx context.Context, id uuid.UUID) (*string, error) {
+	row := q.db.QueryRow(ctx, cognitoSubOf, id)
+	var cognito_sub *string
+	err := row.Scan(&cognito_sub)
+	return cognito_sub, err
+}
+
 const getUser = `-- name: GetUser :one
 SELECT id, name, email FROM users WHERE id = $1
 `
@@ -237,7 +250,7 @@ func (q *Queries) RolesAtHospital(ctx context.Context, arg RolesAtHospitalParams
 }
 
 const setCognitoSub = `-- name: SetCognitoSub :exec
-UPDATE users SET cognito_sub = $1 WHERE id = $2
+UPDATE users SET cognito_sub = $1 WHERE id = $2 AND cognito_sub IS NULL
 `
 
 type SetCognitoSubParams struct {
