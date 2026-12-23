@@ -72,11 +72,11 @@ def test_an_admin_invites_a_clinician_who_sees_only_their_hospital_then_loses_ac
         expect(page.get_by_role("status")).to_contain_text(f"{name} no longer has access to Trust A")
         expect(page.get_by_role("row", name=name)).to_have_count(0)
 
-        # Her next action is refused (STF-04), and a reload says she has no access.
+        # Her next action signs her out (STF-04; S63: Hospital A1 was her only access anywhere, so
+        # every session she had ends at once), with nothing of the trust left on the page.
         header.get_by_role("link", name="Questionnaires").click()
-        expect(zoe.get_by_text("Hospital not found.")).to_be_visible()
-        zoe.reload()
-        expect(zoe.get_by_text("You don't have access to this hospital")).to_be_visible()
+        expect(zoe).to_have_url(re.compile(r"/login$"), timeout=15_000)
+        expect(zoe.get_by_role("banner")).to_have_count(0)
     finally:
         theirs.close()
 
@@ -140,7 +140,7 @@ def test_only_whole_trust_admins_see_staff(page: Page):
         expect(page.get_by_role("heading", name="Episodes")).to_be_visible()
         expect(page.get_by_role("banner").get_by_role("link", name="Staff")).to_have_count(0)
         page.goto(f"{base}/staff")
-        expect(page.get_by_text("Only the trust's admins can manage staff")).to_be_visible()
+        expect(page.get_by_text("Only the trust's admins can manage staff.")).to_be_visible()
 
 
 def test_an_invalid_email_is_refused(page: Page):

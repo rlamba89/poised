@@ -5,7 +5,7 @@ import re
 
 from playwright.sync_api import Page, expect
 
-from support import choose, pick, sign_in, unique
+from support import choose, forget_session, pick, sign_in, unique
 
 
 def test_a_member_of_two_trusts_picks_and_switches_hospitals(page: Page):
@@ -128,10 +128,12 @@ def test_a_whole_trust_super_clinician_saves_a_test_case_on_a_note_only_output(p
     expect(cases).to_contain_text("All 1 passed")
 
 
-def test_a_removed_membership_is_refused_on_the_next_request(page: Page, as_user):
-    """STF-04, on every deployment (S12 test report 1: T-08 couldn't be run by the tester): Val's
-    only access (Hospital A2) is removed while she's signed in; her next page load has no access.
-    The access is given back at the end (Val's account exists, so no invitation is sent)."""
+def test_removing_someones_last_access_signs_them_out_at_once(page: Page, as_user):
+    """STF-04 and S63, on every deployment (S12 test report 1: T-08 couldn't be run by the tester):
+    Hospital A2 is Val's only access anywhere, so removing it while she's signed in ends every
+    session she has at once — her cookie is refused and her page goes to the sign-in page. The
+    access is given back at the end (Val's account exists, so no invitation is sent), and she signs
+    in again as normal."""
     ada = as_user("Ada Admin")
     val = next(p for p in ada.call("GET", ada.o("/staff")) if p["name"] == "Val Clinician")
     [a2] = [a for a in val["access"] if a["hospitalName"] == "Hospital A2"]
@@ -141,11 +143,13 @@ def test_a_removed_membership_is_refused_on_the_next_request(page: Page, as_user
 
     ada.call("DELETE", ada.o(f"/staff/{val['userId']}/access/{a2['hospitalId']}"))
     try:
+        assert page.request.get(f"/api{base}/episodes").status == 401
         page.reload()
-        expect(page.get_by_text("You don't have access to this hospital")).to_be_visible()
-        assert page.request.get(f"/api{base}/episodes").status == 404
+        expect(page).to_have_url(re.compile(r"/login$"), timeout=15_000)
     finally:
         ada.call("POST", ada.o("/staff/invites"),
                  {"email": val["email"], "name": "Val Clinician", "hospitalId": a2["hospitalId"], "role": "clinician"})
-    page.reload()
+        forget_session("Val Clinician")  # her session really ended, so later journeys sign in afresh
+    page.context.clear_cookies()
+    page.goto(f"{sign_in(page.context, 'Val Clinician', 'Hospital A2')}/episodes")
     expect(page.get_by_role("heading", name="Episodes")).to_be_visible()

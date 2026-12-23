@@ -126,6 +126,16 @@ def session_cookie(name: str) -> dict:
     return _Run.cookies[name]
 
 
+def forget_session(name: str) -> None:
+    """Forgets the user's cached Cognito session cookie, so the next sign_in signs in afresh.
+
+    A session really ends on the server now (S63), so a journey that signs someone out — or has an
+    admin do it, or removes their last access — must forget their cookie, or every later journey
+    would share the dead one. Locally there's nothing cached: each sign_in makes its own session.
+    """
+    _Run.cookies.pop(name, None)
+
+
 def qa_request() -> APIRequestContext:
     """An API session that may use the testers' tools: the platform admin's."""
     if _Run.qa is None:
