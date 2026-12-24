@@ -33,6 +33,11 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 24 Dec 2026: S64 answered, deleting old records
+
+- **Deleted automatically once the trust's years are up, counted from the day the episode was archived** ([answers](sessions/S64-retention/answers.md)). The patient's record goes with their last episode at the trust; a whole-trust admin sees what's due in the next 90 days and can keep a record, with a reason. *Rahul.* Why delete at all: personal data mustn't be kept for longer than it's needed (UK GDPR's storage limitation), and the Settings page already says it happens. Turned down: an admin approving every deletion, because records would stay too long if nobody looked at the list.
+- **S64 also fixes the audit log's export**, which fails on AWS over 6 MB ([brief](sessions/S64-retention/brief.md)). *Rahul, 23 Dec.*
+
 ### 23 Dec 2026: S63, staff sessions held on the server
 
 **S63 passed manual testing on 23 Dec** ([test report 3](sessions/S63-staff-sessions/test-report-3.md):
