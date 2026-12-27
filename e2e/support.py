@@ -162,12 +162,34 @@ def _signed_in_request(name: str) -> APIRequestContext:
     return request
 
 
+def export_find(request: APIRequestContext, path: str, needles: list[str]) -> tuple[str, set[str]]:
+    """Asks for an export at `path` (which answers {"url": …}, S64), then reads the file that link
+    gives line by line (S44a), so a big file (a trust's whole audit CSV) never has to fit in one
+    string. Returns the first line and which of `needles` appear anywhere in it."""
+    answer = request.get(path)
+    assert answer.ok, f"{path}: {answer.status} {answer.text()}"
+    link = answer.json()["url"]
+    return stream_find(request, link, needles)
+
+
+def export_text(request: APIRequestContext, path: str) -> str:
+    """Asks for an export at `path` (which answers {"url": …}, S64) and returns the file as text.
+    Only for a filtered export small enough to hold in one string; use export_find for a big one."""
+    answer = request.get(path)
+    assert answer.ok, f"{path}: {answer.status} {answer.text()}"
+    link = answer.json()["url"]
+    file = request.get(link if link.startswith("http") else link)
+    assert file.ok, f"{link}: {file.status}"
+    return file.text()
+
+
 def stream_find(request: APIRequestContext, path: str, needles: list[str]) -> tuple[str, set[str]]:
-    """GETs `path` with `request`'s cookies and reads the answer line by line (S44a), so a big
-    file (e.g. a trust's whole audit CSV) never has to fit in one string. Returns the first line and
-    which of `needles` appear anywhere in it."""
+    """GETs `path` (a path on this deployment, or a full link storage signed) with `request`'s
+    cookies and reads the answer line by line, so a big file never has to fit in one string.
+    Returns the first line and which of `needles` appear anywhere in it."""
     cookies = "; ".join(f"{c['name']}={c['value']}" for c in request.storage_state()["cookies"])
-    req = urllib.request.Request(f"{_Run.base_url}{path}", headers={"Cookie": cookies})
+    url = path if path.startswith("http") else f"{_Run.base_url}{path}"
+    req = urllib.request.Request(url, headers={"Cookie": cookies})
     found: set[str] = set()
     # 10 minutes, not 2: a trust's log grows for ever on a long-lived local database (Trust A was
     # 296,000 rows on 22 Dec), and the read timed out under the whole suite while passing on its own.

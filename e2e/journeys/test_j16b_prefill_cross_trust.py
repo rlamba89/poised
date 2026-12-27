@@ -18,7 +18,7 @@ from playwright.sync_api import BrowserContext, Page, expect
 import csv
 import io
 
-from support import invite_path, sign_in, unique
+from support import export_text, invite_path, sign_in, unique
 from test_j16_prefill import published, with_sets
 
 # Every required answer of Trust B's Demo pre-op HQ, so it can be sent (S44: the server refuses a
@@ -169,13 +169,13 @@ def test_staff_filling_in_for_a_patient_who_never_opened_the_link_get_trust_bs_a
     # Trust A's record joined the account: Trust A's log names Cara for the join, and the record
     # shows no contact only Trust B holds (it had the same email already, so none is added).
     ada = as_user("Ada Admin")
-    trust_a = list(csv.DictReader(io.StringIO(ada.request.get(f"/api{ada.o('/audit')}?format=csv&patient={second['patientId']}").text())))
+    trust_a = list(csv.DictReader(io.StringIO(export_text(ada.request, f"/api{ada.o('/audit')}?format=csv&patient={second['patientId']}"))))
     joins = [r for r in trust_a if r["Action"] == "Patient's record joined their sign-in account"]
     assert len(joins) == 1 and joins[0]["Who"] == "Cara Clinician", joins
 
     # Trust B's log: the read is by "Staff at Trust A", with no name or email, in the CSV and the Who filter.
     max_ = as_user("Max Multi", "Hospital B1")
-    trust_b = list(csv.DictReader(io.StringIO(max_.request.get(f"/api{max_.o('/audit')}?format=csv&patient={first['patientId']}").text())))
+    trust_b = list(csv.DictReader(io.StringIO(export_text(max_.request, f"/api{max_.o('/audit')}?format=csv&patient={first['patientId']}"))))
     reads = [r for r in trust_b if r["Action"] == "Patient's answers read to pre-fill their HQ at another trust"]
     assert len(reads) == 1, reads
     assert reads[0]["Who"] == "Staff at Trust A" and reads[0]["Email"] == "", reads[0]
@@ -186,7 +186,7 @@ def test_staff_filling_in_for_a_patient_who_never_opened_the_link_get_trust_bs_a
     # Opened again: Trust B is read no more (one row per form).
     page.reload()
     expect(page.get_by_test_id("on-behalf-banner")).to_be_visible()
-    trust_b = list(csv.DictReader(io.StringIO(max_.request.get(f"/api{max_.o('/audit')}?format=csv&patient={first['patientId']}").text())))
+    trust_b = list(csv.DictReader(io.StringIO(export_text(max_.request, f"/api{max_.o('/audit')}?format=csv&patient={first['patientId']}"))))
     assert len([r for r in trust_b if r["Action"].startswith("Patient's answers read")]) == 1
 
 
@@ -207,7 +207,7 @@ def test_on_behalf_one_detail_different_gets_nothing_from_trust_b(page: Page, as
     expect(page.get_by_test_id("set-Your health").get_by_role("button", name="Start")).to_be_visible()
     expect(page.get_by_text("Please check")).to_have_count(0)
     ada = as_user("Ada Admin")
-    trust_a = ada.request.get(f"/api{ada.o('/audit')}?format=csv&patient={second['patientId']}").text()
+    trust_a = export_text(ada.request, f"/api{ada.o('/audit')}?format=csv&patient={second['patientId']}")
     assert "joined their sign-in account" not in trust_a
 
 

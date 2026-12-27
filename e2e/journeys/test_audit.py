@@ -11,10 +11,11 @@ staff for the patient, reads "Started a Question Set fresh for the patient"."""
 import csv
 import re
 from datetime import date, timedelta
+from urllib.parse import quote
 
 from playwright.sync_api import Browser, Page, expect
 
-from support import PATIENT_ANSWERS, choose, pick, sign_in, stream_find, unique
+from support import PATIENT_ANSWERS, choose, export_find, pick, sign_in, unique
 from test_j16b_prefill_cross_trust import trust_b_then_trust_a
 
 
@@ -110,8 +111,10 @@ def test_an_admin_finds_a_clinicians_actions_filters_them_and_exports_the_csv(pa
     expect(page.get_by_text("Patient (their link)")).to_have_count(0)
     expect(log_rows(page)).to_have_count(shown)
     listed = [r.inner_text() for r in log_rows(page).all()]
+    # S64: Export CSV asks Go to write the file to storage and then follows its link in a hidden
+    # frame, so the download still arrives here but no longer comes through the API's own answer.
     with page.expect_download() as download:
-        page.get_by_role("link", name="Export CSV").click()
+        page.get_by_role("button", name="Export CSV").click()
     assert download.value.suggested_filename.endswith(".csv")
     # A "Listed episodes" row's Episode IDs cell holds every id listed, so it grows with the local
     # database (about 138,000 characters at 3,600 episodes): past Python's 131,072 default (S49 verification 3).
@@ -185,12 +188,15 @@ def test_another_trusts_admin_sees_nothing_of_trust_a(page: Page, as_user):
     # long-lived database, too big for one string.
     ids = [episode["id"], episode["patientId"]]
     max_ = as_user("Max Multi", "Hospital B1")
-    first, found = stream_find(max_.request, f"/api{max_.o('/audit')}?format=csv", ids)
+    first, found = export_find(max_.request, f"/api{max_.o('/audit')}?format=csv", ids)
     assert first.startswith("Time,Who,"), first[:80]
     assert not found, f"Trust B's audit log names Trust A's {found}"
-    # And Trust A's own log does name them (the check above isn't vacuous).
+    # And Trust A's own log does name them (the check above isn't vacuous). Filtered by this run's
+    # own patient: Trust A's whole log on a long-lived database is mostly "Listed episodes" rows,
+    # each naming every episode of the hospital (S49a keeps them all), and was 3.25 GB locally on
+    # 24 Dec — more than one request can make (S64; the export then asks for narrower filters).
     ada = as_user("Ada Admin")
-    _, found = stream_find(ada.request, f"/api{ada.o('/audit')}?format=csv", ids)
+    _, found = export_find(ada.request, f"/api{ada.o('/audit')}?format=csv&patient={quote(surname)}", ids)
     assert episode["id"] in found
 
 
@@ -208,21 +214,21 @@ def test_bad_filters_say_so_and_never_leave_old_rows_on_screen(page: Page):
     expect(page.get_by_role("alert")).to_contain_text("The patient search is too long.")
     expect(page.get_by_role("table", name="Audit log")).to_have_count(0)
     expect(page.get_by_role("combobox", name="Who")).to_have_value("Ada Admin (ada.admin@trust-a.example)")
-    expect(page.get_by_role("link", name="Export CSV")).to_have_count(0)  # greyed out, no link
+    expect(page.get_by_role("button", name="Export CSV")).to_be_disabled()  # nothing to export
 
     # An impossible day in a typed or linked address is reported, not quietly ignored. The message
     # names it (a date box can't show 30 February), the box is emptied, and Show then works.
     page.goto(f"{base}/audit?from=2026-02-30&to=2026-03-05")
     expect(page.get_by_role("alert")).to_contain_text("Enter valid dates. There's no 2026-02-30.")
     expect(page.get_by_role("table", name="Audit log")).to_have_count(0)
-    expect(page.get_by_role("link", name="Export CSV")).to_have_count(0)
+    expect(page.get_by_role("button", name="Export CSV")).to_be_disabled()
     expect(page.get_by_label("From")).to_have_value("")
     expect(page.get_by_label("To")).to_have_value("2026-03-05")
     page.get_by_label("To").fill("")
     show(page)
     expect(page).to_have_url(re.compile(r"/audit$"))
     expect(page.get_by_role("table", name="Audit log")).to_be_visible()
-    expect(page.get_by_role("link", name="Export CSV")).to_be_visible()
+    expect(page.get_by_role("button", name="Export CSV")).to_be_enabled()
 
 
 def test_a_list_row_names_ten_patients_and_counts_them_all(page: Page, as_user):
