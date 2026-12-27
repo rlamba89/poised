@@ -120,6 +120,12 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/pages/hospital/Audit")).Audit }),
           },
           {
+            // What's due for deletion (S64, EPI-06): whole-trust admins, linked from Settings.
+            id: "retention",
+            path: `${h}/retention`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/Retention")).Retention }),
+          },
+          {
             // The trust's procedure list (S19): whole-trust super clinicians and admins.
             id: "procedures",
             path: `${h}/procedures`,

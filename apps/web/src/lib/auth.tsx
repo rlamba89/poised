@@ -42,6 +42,7 @@ export function switchPath(pathname: string, t: Trust, h: Hospital): string {
   if (pathname.endsWith("/staff") && canManageStaff(t)) return `${base}/staff`;
   if (pathname.endsWith("/settings") && canManageSettings(t)) return `${base}/settings`;
   if (pathname.endsWith("/audit") && canSeeAudit(t)) return `${base}/audit`;
+  if (pathname.endsWith("/retention") && canSeeAudit(t)) return `${base}/retention`; // S64: the same people
   if (pathname.endsWith("/procedures") && canManageProcedures(t)) return `${base}/procedures`;
   if (pathname.endsWith("/pathways") && canManageProcedures(t)) return `${base}/pathways`; // S60: the same people
   if (pathname.endsWith("/content") && canSeeContent(t)) return `${base}/content`;

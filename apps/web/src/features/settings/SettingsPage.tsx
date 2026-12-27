@@ -6,8 +6,9 @@
 // Every setting's label, group, kind and limits come from the API (Go's settings.Defs), so this
 // page draws one field per kind and has no list of settings of its own.
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router";
 import {
-  Alert, Badge, Button, Checkbox, Group, NumberInput, Paper, Select, Stack, Switch, Text, TextInput, Textarea, Title,
+  Alert, Anchor, Badge, Button, Checkbox, Group, NumberInput, Paper, Select, Stack, Switch, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
 import { PROMS_MEASURES } from "@poised/clinical";
 import { api } from "@/lib/api";
@@ -119,6 +120,7 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onReload, onSav
   const parent = (d: SettingDef) => (hospital ? view.effective[d.key] : d.default);
   const editable = (d: SettingDef) => !d.optIn && (!hospital || d.level === "hospital");
   const choices: Choices = { questionnaires: view.questionnaires, documents: view.documentTemplates ?? [], hospitalId: hospital?.id ?? null };
+  const { base } = useHospital(); // for the link to what's due for deletion (S64)
 
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
     Object.fromEntries(view.defs.map((d) => [d.key, { follow: !(d.key in own), value: initial(d, effective[d.key]) }])),
@@ -198,6 +200,11 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onReload, onSav
                     </Stack>
                   ) : (
                     <ReadOnly def={d} value={effective[d.key]} hospital={!!hospital} choices={choices} />
+                  )}
+                  {/* S64 (EPI-06): the deletion itself is automatic; this is where an admin sees
+                      what is due in the next 90 days and keeps a record past it. */}
+                  {d.key === "retentionYears" && (
+                    <Anchor component={Link} to={`${base}/retention`} size="sm">See what's due for deletion</Anchor>
                   )}
                 </div>
               ))}

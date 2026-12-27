@@ -41,13 +41,19 @@ export type RunSummary = {
   promsReminders: number;
   promsMissed: number;
   promsClosed: number;
+  /** S64 (EPI-06): what the retention and housekeeping runs deleted. */
+  deleted: number;
+  filesDeleted: number;
+  patientsDeleted: number;
+  orphanFiles: number;
+  staleSessions: number;
   failed: number;
 };
 
 /**
- * A run in words. The PROMs follow-up counts are said only when the run did some of that work, so
- * a run that opened four follow-ups no longer reads "0 reminders sent" and nothing else (test
- * report 1, "found while exploring" 5). `when` formats the moment.
+ * A run in words. The PROMs follow-up and retention counts are said only when the run did some of
+ * that work, so a run that opened four follow-ups no longer reads "0 reminders sent" and nothing
+ * else (test report 1, "found while exploring" 5). `when` formats the moment.
  */
 export function runWords(s: RunSummary, when: (iso: string) => string): string {
   const proms = [
@@ -58,11 +64,23 @@ export function runWords(s: RunSummary, when: (iso: string) => string): string {
     s.promsMissed ? `${s.promsMissed} missed` : "",
     s.promsClosed ? `${s.promsClosed} closed` : "",
   ].filter(Boolean);
+  // S64: what the day's retention and housekeeping deleted. A deletion says what went with it in
+  // brackets, because it can't be undone and the tester needs to see the record go too.
+  const went = [
+    s.filesDeleted ? plural(s.filesDeleted, "file", "files") : "",
+    s.patientsDeleted ? plural(s.patientsDeleted, "patient record", "patient records") : "",
+  ].filter(Boolean);
+  const tidied = [
+    s.deleted ? `${plural(s.deleted, "episode", "episodes")} deleted${went.length ? ` (${went.join(", ")})` : ""}` : "",
+    s.orphanFiles ? `${plural(s.orphanFiles, "stored file", "stored files")} with no record removed` : "",
+    s.staleSessions ? `${plural(s.staleSessions, "old staff session", "old staff sessions")} tidied` : "",
+  ].filter(Boolean);
   return (
     `Ran ${plural(s.jobs, "job", "jobs")} as of ${when(s.asOf)}: ` +
     `${plural(s.reminders, "reminder", "reminders")} sent, ${s.notResponding} marked "not responding", ` +
     `${plural(s.archived, "episode", "episodes")} archived` +
     (proms.length ? `, ${proms.join(", ")}` : "") +
+    (tidied.length ? `, ${tidied.join(", ")}` : "") +
     (s.failed ? `, ${s.failed} failed (see the API's log).` : ".")
   );
 }

@@ -27,7 +27,8 @@ describe("the jobs page's times", () => {
 // missing, so a run that opened four follow-ups read "0 reminders sent").
 describe("runWords", () => {
   const sum = { asOf: "2026-12-06T09:00:00Z", jobs: 2, reminders: 1, notResponding: 0, archived: 0, failed: 0,
-    promsDue: 0, promsReminders: 0, promsMissed: 0, promsClosed: 0 };
+    promsDue: 0, promsReminders: 0, promsMissed: 0, promsClosed: 0,
+    deleted: 0, filesDeleted: 0, patientsDeleted: 0, orphanFiles: 0, staleSessions: 0 };
   const when = "6 Dec 2026, 09:00";
   it("says the HQ's own work, and nothing about PROMs when there was none", () => {
     expect(runWords(sum, () => when)).toBe('Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived.');
@@ -40,6 +41,20 @@ describe("runWords", () => {
     expect(runWords({ ...sum, promsReminders: 1, promsClosed: 3 }, () => when)).toBe(
       'Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived, '
       + "1 questionnaire reminded, 3 closed.",
+    );
+  });
+  it("adds what the retention and housekeeping runs deleted, and nothing when they deleted nothing", () => {
+    expect(runWords({ ...sum, deleted: 2, filesDeleted: 3, patientsDeleted: 1 }, () => when)).toBe(
+      'Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived, '
+      + "2 episodes deleted (3 files, 1 patient record).",
+    );
+    expect(runWords({ ...sum, deleted: 1 }, () => when)).toBe(
+      'Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived, '
+      + "1 episode deleted.",
+    );
+    expect(runWords({ ...sum, orphanFiles: 4, staleSessions: 7 }, () => when)).toBe(
+      'Ran 2 jobs as of 6 Dec 2026, 09:00: 1 reminder sent, 0 marked "not responding", 0 episodes archived, '
+      + "4 stored files with no record removed, 7 old staff sessions tidied.",
     );
   });
   it("says how many jobs failed", () => {

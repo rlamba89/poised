@@ -10,6 +10,7 @@ import { useSearchParams } from "react-router";
 import { Alert, Badge, Button, Group, Loader, Select, Stack, Table, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { IconDownload } from "@tabler/icons-react";
 import { api } from "@/lib/api";
+import { startDownload } from "@/features/episodes/files";
 import { canSeeAudit, useHospital } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
 import { auditQuery, badDays, namesOf, readFilters, withoutBadDays, type AuditFilters, outcome } from "./filters";
@@ -35,6 +36,15 @@ type Row = {
 };
 type Page = { rows: Row[]; more: boolean; limit: number; users: { id: string; name: string; email: string }[] };
 
+/**
+ * What GET …/audit?format=csv answers since S64: Go writes the CSV to the private file storage and
+ * gives a link that downloads it as an attachment for five minutes, as a file's Download does. The
+ * file itself never comes through the API, which on AWS can't answer more than 6 MB.
+ */
+type Export = { url: string; name: string; rows: number; bytes: number; expiresInSeconds: number };
+
+const EXPORT_FAILED = "The export couldn't be made. Try again.";
+
 const PATIENT = "patient"; // the "Who" filter's value for the patient's own link
 
 export function AuditPage() {
@@ -53,6 +63,8 @@ export function AuditPage() {
   const [failed, setFailed] = useState(false); // the applied filters were refused: nothing to export
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0); // Show with the same filters loads the list again
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   // The filters this page put in the URL itself. Any others came from back, forward or a link,
   // and only those are copied into the form: otherwise a slow navigation could undo typing.
   const ownKey = useRef<string | null>(null);
@@ -121,10 +133,21 @@ export function AuditPage() {
     else setParams(next);
     setError("");
   };
-  const csvHref = `/api/o/${trust.id}/audit?${auditQuery(applied, {
-    csv: true,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  })}`;
+  // Export CSV asks Go to write the file, then follows its link in a hidden frame, so a refusal or
+  // an expired link never replaces the page (S50's own rule) and the error is shown here instead.
+  const exportCSV = async () => {
+    setExporting(true);
+    setExportError("");
+    try {
+      const q = auditQuery(applied, { csv: true, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      const made = await api<Export>(`/o/${trust.id}/audit?${q}`);
+      startDownload(made.url, () => setExportError(EXPORT_FAILED));
+    } catch (e) {
+      setExportError((e as Error).message || EXPORT_FAILED);
+    } finally {
+      setExporting(false);
+    }
+  };
   const people = [
     { value: PATIENT, label: "Patients (their own link)" },
     // Staff of another trust come as "Staff at <trust>" with no email (id "trust:<id>", S28).
@@ -142,10 +165,10 @@ export function AuditPage() {
             Every view and change of patient data in {trust.name}, newest first. Nothing here can be changed or deleted.
           </Text>
         </div>
-        {/* Greyed out (and no link) while the applied filters are refused: it would download the error. */}
-        <Button component="a" href={failed ? undefined : csvHref} download variant="default"
-          leftSection={<IconDownload size={16} />} disabled={failed}>
-          Export CSV
+        {/* Greyed out while the applied filters are refused: there would be nothing to export. */}
+        <Button onClick={exportCSV} variant="default" leftSection={<IconDownload size={16} />}
+          disabled={failed || exporting} loading={exporting}>
+          {exporting ? "Preparing the export…" : "Export CSV"}
         </Button>
       </Group>
       <form
@@ -181,6 +204,7 @@ export function AuditPage() {
         </Group>
       </form>
       {error && <Alert color="red">{error}</Alert>}
+      {exportError && <Alert color="red" title="Export">{exportError}</Alert>}
       {loading && !page && <Loader size="sm" aria-label="Loading the audit log" />}
       {page && (
         <Text size="sm" c="dimmed" aria-label="How many rows">
