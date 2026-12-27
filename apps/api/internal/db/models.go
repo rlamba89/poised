@@ -142,6 +142,10 @@ type Episode struct {
 	PromsOptedOutBy           uuid.NullUUID      `json:"promsOptedOutBy"`
 	PromsOptedOutReason       string             `json:"promsOptedOutReason"`
 	Pathway                   json.RawMessage    `json:"pathway"`
+	ArchivedAt                pgtype.Timestamptz `json:"archivedAt"`
+	RetentionHoldAt           pgtype.Timestamptz `json:"retentionHoldAt"`
+	RetentionHoldBy           uuid.NullUUID      `json:"retentionHoldBy"`
+	RetentionHoldReason       *string            `json:"retentionHoldReason"`
 }
 
 type EpisodeAnswer struct {
@@ -249,6 +253,20 @@ type EpisodeStepMessage struct {
 	Step      uuid.UUID `json:"step"`
 	TriedAt   time.Time `json:"triedAt"`
 	Sent      bool      `json:"sent"`
+}
+
+type EpisodeTombstone struct {
+	EpisodeID      uuid.UUID `json:"episodeId"`
+	OrgID          uuid.UUID `json:"orgId"`
+	HospitalID     uuid.UUID `json:"hospitalId"`
+	PatientID      uuid.UUID `json:"patientId"`
+	PatientDeleted bool      `json:"patientDeleted"`
+	CreatedAt      time.Time `json:"createdAt"`
+	ArchivedAt     time.Time `json:"archivedAt"`
+	DeletedAt      time.Time `json:"deletedAt"`
+	Reason         string    `json:"reason"`
+	RetentionYears int32     `json:"retentionYears"`
+	Files          int32     `json:"files"`
 }
 
 type File struct {

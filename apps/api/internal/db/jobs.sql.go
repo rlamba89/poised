@@ -53,11 +53,12 @@ func (q *Queries) AddPathwayJob(ctx context.Context, arg AddPathwayJobParams) er
 }
 
 const autoArchiveEpisode = `-- name: AutoArchiveEpisode :execrows
-UPDATE episodes SET archived_from = status, status = 'archived', revision = revision + 1
-WHERE id = $1 AND status = $2 AND last_activity_at = $3
+UPDATE episodes SET archived_from = status, status = 'archived', archived_at = $1::timestamptz, revision = revision + 1
+WHERE id = $2 AND status = $3 AND last_activity_at = $4
 `
 
 type AutoArchiveEpisodeParams struct {
+	Now            time.Time `json:"now"`
 	ID             uuid.UUID `json:"id"`
 	Status         string    `json:"status"`
 	LastActivityAt time.Time `json:"lastActivityAt"`
@@ -65,8 +66,15 @@ type AutoArchiveEpisodeParams struct {
 
 // Archives the episode, if nothing has changed it since it was read (the same status, and no
 // write since: last_activity_at). No row: it changed meanwhile, and the next run decides again.
+// archived_at is the run's own time (S64), so a run "as of" a later date starts the retention clock
+// then, as its status history and General notes line are dated then.
 func (q *Queries) AutoArchiveEpisode(ctx context.Context, arg AutoArchiveEpisodeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, autoArchiveEpisode, arg.ID, arg.Status, arg.LastActivityAt)
+	result, err := q.db.Exec(ctx, autoArchiveEpisode,
+		arg.Now,
+		arg.ID,
+		arg.Status,
+		arg.LastActivityAt,
+	)
 	if err != nil {
 		return 0, err
 	}

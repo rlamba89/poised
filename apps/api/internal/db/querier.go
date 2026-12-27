@@ -17,6 +17,9 @@ type Querier interface {
 	AcceptInvites(ctx context.Context, arg AcceptInvitesParams) error
 	// Whether any account signs in with this mobile or email (a sign-in link is sent only then).
 	AccountHasContact(ctx context.Context, contact string) (bool, error)
+	// Whether any trust still has a record joined to the account: its last one going takes the account
+	// with it (Rahul's answer 2).
+	AccountRecordsLeft(ctx context.Context, id uuid.NullUUID) (bool, error)
 	// Who the sign-in link's date of birth (and name, when given) names, among the accounts with its
 	// contact. More than one without a name: people sharing the contact and the birthday, such as twins
 	// (S15 answers 6 and 8).
@@ -49,6 +52,9 @@ type Querier interface {
 	// What the evaluate service gave for a sent form (S41): its result and version, or the error.
 	AddFormOutput(ctx context.Context, arg AddFormOutputParams) error
 	AddHit(ctx context.Context, arg AddHitParams) error
+	// One for the deployment: orphan objects in storage, the audit exports past their day, and the
+	// staff_sessions rows nothing would accept any more.
+	AddHousekeepingJob(ctx context.Context, runAt time.Time) error
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	AddObservation(ctx context.Context, arg AddObservationParams) (uuid.UUID, error)
 	// --- Information steps (S60 answers 4) ---
@@ -71,6 +77,7 @@ type Querier interface {
 	// One baseline form (S57). A line the episode already has a form for (a started one kept through
 	// a change of procedure) isn't added twice.
 	AddPromsForm(ctx context.Context, arg AddPromsFormParams) error
+	AddRetentionJob(ctx context.Context, arg AddRetentionJobParams) error
 	// An episode's flags from the HQ's rules (plan C6, session S43; migration 00034). The handlers have
 	// checked the episode is the caller's hospital's.
 	// A flag a rule adds on a send. No row: the same rule's flag is still standing (not cleared).
@@ -87,6 +94,8 @@ type Querier interface {
 	// One task step's task, made by the pathway job on its day. No row if the episode already has that
 	// step's task: a step makes its task once.
 	AddStepTask(ctx context.Context, arg AddStepTaskParams) (int64, error)
+	// What is left of it: ids and dates, no name and no answers.
+	AddTombstone(ctx context.Context, arg AddTombstoneParams) error
 	// S52: the files an HQ answer names, on this episode only (another episode's or trust's aren't found).
 	AnswerFiles(ctx context.Context, arg AnswerFilesParams) ([]AnswerFilesRow, error)
 	// The assessment's questionnaire, made the first time it's needed, with the name Go has now: a
@@ -96,6 +105,8 @@ type Querier interface {
 	AuditPatientNames(ctx context.Context, arg AuditPatientNamesParams) ([]AuditPatientNamesRow, error)
 	// Archives the episode, if nothing has changed it since it was read (the same status, and no
 	// write since: last_activity_at). No row: it changed meanwhile, and the next run decides again.
+	// archived_at is the run's own time (S64), so a run "as of" a later date starts the retention clock
+	// then, as its status history and General notes line are dated then.
 	AutoArchiveEpisode(ctx context.Context, arg AutoArchiveEpisodeParams) (int64, error)
 	// The HQ's rules move the episode on (S42), in the send's transaction, right after SubmitPatientHQ
 	// moved it to Ready for review: to the rule's target, stamped with the rule and its words.
@@ -127,6 +138,8 @@ type Querier interface {
 	ClearEpisodeFlag(ctx context.Context, arg ClearEpisodeFlagParams) (int64, error)
 	// The items copied from the episode's procedure, before its new procedure's are copied.
 	ClearProcedureInfo(ctx context.Context, episodeID uuid.UUID) error
+	// "Stop keeping": the record goes with the next run if its years are up. No row: it isn't held.
+	ClearRetentionHold(ctx context.Context, arg ClearRetentionHoldParams) (int64, error)
 	// The same, when the HQ's answers fill nothing any more: the set has no answers again.
 	ClearUntouchedPromsPrefill(ctx context.Context, arg ClearUntouchedPromsPrefillParams) error
 	// One follow-up ends without an answer: its window closed while the hospital couldn't ask for it
@@ -222,10 +235,22 @@ type Querier interface {
 	// none (NULL, S56).
 	CreateVersion(ctx context.Context, arg CreateVersionParams) (uuid.UUID, error)
 	DeleteAccount(ctx context.Context, id uuid.UUID) error
+	// Their Preopsis account goes when no trust has a record left (Rahul's answer 2). Its sessions and
+	// links go first (DeleteAccountSessions, DeleteAccountLinks), as closing an account does.
+	DeleteAccountIfNoRecords(ctx context.Context, id uuid.UUID) (int64, error)
 	// Its links to confirm a new contact (PAT-10).
 	DeleteAccountLinks(ctx context.Context, accountID uuid.NullUUID) error
 	DeleteAccountSessions(ctx context.Context, accountID uuid.UUID) error
 	DeleteChapter(ctx context.Context, id uuid.UUID) (int64, error)
+	// The staff_sessions rows nothing would accept any more (S63: an ended or long-dead session was
+	// kept for ever). They hold a user id and a token hash, no patient data, so this is housekeeping.
+	// A row is kept while it could still be touched: ended_at is NULL, it was seen since idle_since,
+	// and its absolute end hasn't passed.
+	DeleteDeadStaffSessions(ctx context.Context, arg DeleteDeadStaffSessionsParams) (int64, error)
+	// Deletes the episode, taking its answers, notes, status history, tasks, grades, observations,
+	// messages, forms, flags, information, jobs, invite links and file rows with it (ON DELETE
+	// CASCADE). No row: it was changed since the lock was taken, and the next run decides again.
+	DeleteEpisode(ctx context.Context, arg DeleteEpisodeParams) (int64, error)
 	// Only the trust's own: the platform's are the seed's.
 	DeleteLibraryQuestion(ctx context.Context, arg DeleteLibraryQuestionParams) (int64, error)
 	DeleteMembership(ctx context.Context, arg DeleteMembershipParams) error
@@ -234,6 +259,9 @@ type Querier interface {
 	// changed with its procedure, or the step's anchor date isn't known any more, so nothing should be
 	// shown for it. keep names the steps about to be written.
 	DeletePathwayInfoExcept(ctx context.Context, arg DeletePathwayInfoExceptParams) (int64, error)
+	// The patient's record goes with their last episode at the trust (Rahul's answer 2). No row: they
+	// have another episode here. Returns their account, if their record was joined to one.
+	DeletePatientIfLast(ctx context.Context, arg DeletePatientIfLastParams) ([]uuid.NullUUID, error)
 	DeleteQuestionnaire(ctx context.Context, arg DeleteQuestionnaireParams) error
 	// A change of procedure (S57 answers 2): the baseline PROMs forms nobody has started go (their
 	// pre-filled answers with them); a started or sent one stays.
@@ -281,6 +309,8 @@ type Querier interface {
 	// or the 12-hour limit is never marked ended_at -- tidying those rows is S64 -- and counting them
 	// told an admin "171 browsers" for someone signed in nowhere (test report 2, F-1).
 	EndStaffSessionsOf(ctx context.Context, arg EndStaffSessionsOfParams) (int64, error)
+	// Every file recorded on the episode, removed ones too: their objects go before the rows do.
+	EpisodeFileKeys(ctx context.Context, episodeID uuid.UUID) ([]string, error)
 	// The episode's steps with everything the timeline needs: its anchor dates, its hospital's name and
 	// time zone, and its PROMs opt-out (PRM-04).
 	EpisodePathway(ctx context.Context, id uuid.UUID) (EpisodePathwayRow, error)
@@ -395,6 +425,8 @@ type Querier interface {
 	// One person's rows of ListStaff.
 	GetStaffMember(ctx context.Context, arg GetStaffMemberParams) ([]GetStaffMemberRow, error)
 	GetTask(ctx context.Context, arg GetTaskParams) (GetTaskRow, error)
+	// What an episode's page says once its record has been deleted: when, and under which rule.
+	GetTombstone(ctx context.Context, arg GetTombstoneParams) (GetTombstoneRow, error)
 	// A template a hospital may use if it's chosen as its default (S55): active, and Preopsis's, or the
 	// trust's for every hospital or for this one. No row: retired, another hospital's, another trust's.
 	GetUsableTemplate(ctx context.Context, arg GetUsableTemplateParams) (GetUsableTemplateRow, error)
@@ -416,6 +448,15 @@ type Querier interface {
 	// Hospitals that have no auto-archive job yet (new ones, or a fresh database): the runner adds
 	// one for each, at its next 02:00.
 	HospitalsWithoutAutoArchive(ctx context.Context) ([]HospitalsWithoutAutoArchiveRow, error)
+	// Deleting old records (plan C10, session S64; EPI-06, migration 00053). The daily retention job
+	// at each hospital deletes the episodes episode.DeleteDue says are due: the stored files first,
+	// then the row (which takes everything hanging off it with it), then the tombstone. The patient's
+	// record goes with their last episode at the trust, and their account when no trust has a record
+	// left (Rahul's answer 2, 24 Dec).
+	// Hospitals with no retention job yet (a new one, or a fresh database): the runner adds one for
+	// each, at its next 03:00, an hour after the auto-archive so a run that archives and a run that
+	// deletes are never the same minute.
+	HospitalsWithoutRetention(ctx context.Context) ([]HospitalsWithoutRetentionRow, error)
 	// The audit log (plan C1, session S11; STF-06). Rows are only ever inserted (00009_audit_log.sql).
 	// at is the server's clock (Deps.Clock), so tests can place rows in time. actor_org_id: staff of
 	// another trust, named only by their trust (S28), with no user_id.
@@ -460,6 +501,11 @@ type Querier interface {
 	// another trust (actor_org_id, S28), or patients_only for the patient's link), a time range
 	// [from_at, to_at), and patients (any of patient_ids, when by_patient). template_name: the document
 	// printed (S55), read now, as the log holds only its id.
+	// after_at and after_id page it (S64): the rows after the one they name, in the same order, so the
+	// export can read a real trust's log a page at a time instead of all of it at once. The screen
+	// leaves them unset and takes the first page. The comparison is on the whole row, against the
+	// largest values when there is no cursor, so Postgres seeks straight to the page with
+	// audit_log_org_page_idx (org_id, at DESC, id DESC) rather than filtering everything newer.
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAuditRow, error)
 	// The other trusts whose staff appear in a trust's log, named only by the trust (S28), for the
 	// "Who" filter.
@@ -597,6 +643,9 @@ type Querier interface {
 	// Questionnaires belong to a trust (org_id). hospital_id NULL means every hospital of the trust
 	// uses it; otherwise only that hospital sees it. Each lookup is scoped to the trust and hospital.
 	ListQuestionnaires(ctx context.Context, arg ListQuestionnairesParams) ([]ListQuestionnairesRow, error)
+	// The hospital's archived episodes, oldest archive first, with what episode.DeleteDue needs. A
+	// held one is listed so the screen and the job can say why it stays.
+	ListRetentionCandidates(ctx context.Context, hospitalID uuid.UUID) ([]ListRetentionCandidatesRow, error)
 	// The newest captured messages, to anyone whose address contains `recipient` ('' for everyone).
 	ListSentMessages(ctx context.Context, recipient string) ([]SentMessage, error)
 	// Everyone with access to the trust, one row per membership (a person may have several: the whole
@@ -621,6 +670,12 @@ type Querier interface {
 	// Every Question Set of the trust's published and retired versions (S23): where each question
 	// key is used, and its options as published. Newest version first within each questionnaire.
 	ListTrustPublishedContents(ctx context.Context, orgID uuid.UUID) ([]ListTrustPublishedContentsRow, error)
+	// --- The screen: "Due for deletion" (whole-trust admins) ---
+	// Every archived episode of the trust, with the patient's name and the hospital, so Go can work
+	// out each one's due date from the hospital's zone and the trust's years and keep the ones due
+	// within the next 90 days (episode.DueWithin). A trust's archived episodes are few beside its
+	// live ones, and the list is a whole-trust admin's own page.
+	ListTrustRetention(ctx context.Context, orgID uuid.UUID) ([]ListTrustRetentionRow, error)
 	// The trust's Templates page: its own, retired ones included, then Preopsis's active ones (to copy).
 	ListTrustTemplates(ctx context.Context, orgID uuid.NullUUID) ([]ListTrustTemplatesRow, error)
 	// The episode's messages that didn't reach the patient since its latest invite or Resend (S17):
@@ -646,6 +701,10 @@ type Querier interface {
 	// Taken before an invite's links are replaced, so two resends at once are applied one after
 	// the other.
 	LockEpisode(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Taken before a deletion, so nothing changes between the decision and the delete.
+	LockEpisodeForDelete(ctx context.Context, id uuid.UUID) (LockEpisodeForDeleteRow, error)
+	// The episode a whole-trust admin is keeping or releasing, anywhere in their trust.
+	LockEpisodeInTrust(ctx context.Context, arg LockEpisodeInTrustParams) (LockEpisodeInTrustRow, error)
 	// Taken before a status change (S20), so two changes at once are applied one after the other,
 	// each checking the revision and the table against the status as it is.
 	// The hospital's time zone is for the dates' "not in the future". archived_from is un-archive's
@@ -691,6 +750,9 @@ type Querier interface {
 	LockVersionForPublish(ctx context.Context, id uuid.UUID) (LockVersionForPublishRow, error)
 	// MESSAGING=capture only: the testers' "run as of" runs every hospital's auto-archive (S22).
 	MakeAutoArchivesDue(ctx context.Context, asOf time.Time) error
+	// MESSAGING=capture only: the testers' "run as of" runs every hospital's retention and the
+	// housekeeping, whatever their next run would be (as MakeAutoArchivesDue does for S22's).
+	MakeRetentionDue(ctx context.Context, asOf time.Time) error
 	// No row: it's already marked (it can't be unmarked).
 	MarkAnaesthetistGradeInError(ctx context.Context, arg MarkAnaesthetistGradeInErrorParams) (int64, error)
 	MarkFormPrefilled(ctx context.Context, id uuid.UUID) error
@@ -731,6 +793,8 @@ type Querier interface {
 	// The patient stops this episode's follow-ups (by NULL), or staff do for them with a reason.
 	// No row: they were already stopped.
 	OptOutEpisodeProms(ctx context.Context, arg OptOutEpisodePromsParams) (int64, error)
+	// The trust's stored settings, read (LockOrgSettings takes a row lock, which a screen needn't).
+	OrgSettings(ctx context.Context, id uuid.UUID) (json.RawMessage, error)
 	// The right date of birth on an invite link: the episode's count starts again. No row: the link
 	// was locked meanwhile.
 	PassInviteDob(ctx context.Context, id uuid.UUID) (int64, error)
@@ -799,6 +863,10 @@ type Querier interface {
 	// showed, for a PROMs form (filled again from its HQ until a button is pressed); no row if they
 	// aren't the stored ones (S57 test report 4, F1). NULL on the HQ, which is filled once.
 	RecordPrefillChoice(ctx context.Context, arg RecordPrefillChoiceParams) (int64, error)
+	// --- Housekeeping (S53's orphan objects, S63's dead sessions) ---
+	// Which of these storage keys are recorded in files: anything else under an episode's prefix is an
+	// orphan object (an upload the move left behind, or a file whose row has gone).
+	RecordedFileKeys(ctx context.Context, keys []string) ([]string, error)
 	// An untouched pre-filled baseline follows its HQ's answers (Rahul, 30 Nov): filled again, at the
 	// same revision so it still isn't started. Only if the answers differ, and never once the patient (or
 	// staff for them) has saved it or answered its card.
@@ -935,6 +1003,8 @@ type Querier interface {
 	// The patient's own change (PAT-10) is made to every trust's record of them, so invites and
 	// reminders go to the new contact. Returns the records changed, for each trust's audit log.
 	SetRecordsContact(ctx context.Context, arg SetRecordsContactParams) ([]SetRecordsContactRow, error)
+	// "Keep this record", with a reason (Rahul's answer 3). No row: it is already held.
+	SetRetentionHold(ctx context.Context, arg SetRetentionHoldParams) (int64, error)
 	// The statuses the latest send's rules suggest ([{rule, status}]), shown on the episode.
 	SetRuleSuggestions(ctx context.Context, arg SetRuleSuggestionsParams) error
 	// At sign-in: how many memberships the user has, and how many are usable: in an active trust and,

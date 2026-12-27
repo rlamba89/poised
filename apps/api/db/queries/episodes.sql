@@ -171,6 +171,9 @@ SET status = sqlc.arg(status), admitted_at = sqlc.arg(admitted_at), discharged_a
     triage_message_pending = triage_message_pending AND NOT (sqlc.arg(reopen)::boolean OR sqlc.arg(end_wait)::boolean),
     triage_checked_by = CASE WHEN sqlc.arg(reopen)::boolean THEN NULL ELSE triage_checked_by END,
     triage_checked_at = CASE WHEN sqlc.arg(reopen)::boolean THEN NULL ELSE triage_checked_at END,
+    -- S64: the day the retention clock starts. Set exactly while archived, so un-archiving clears
+    -- it and the trust's years run again from the next archive (episodes_archived_at_check).
+    archived_at = CASE WHEN sqlc.arg(status)::text = 'archived' THEN now() END,
     revision = revision + 1
 WHERE id = sqlc.arg(id);
 

@@ -14,6 +14,11 @@ VALUES (sqlc.arg(at), sqlc.arg(org_id), sqlc.narg(hospital_id), sqlc.arg(actor),
 -- another trust (actor_org_id, S28), or patients_only for the patient's link), a time range
 -- [from_at, to_at), and patients (any of patient_ids, when by_patient). template_name: the document
 -- printed (S55), read now, as the log holds only its id.
+-- after_at and after_id page it (S64): the rows after the one they name, in the same order, so the
+-- export can read a real trust's log a page at a time instead of all of it at once. The screen
+-- leaves them unset and takes the first page. The comparison is on the whole row, against the
+-- largest values when there is no cursor, so Postgres seeks straight to the page with
+-- audit_log_org_page_idx (org_id, at DESC, id DESC) rather than filtering everything newer.
 SELECT a.id, a.at, a.hospital_id, h.name AS hospital_name, a.actor, a.user_id,
        u.name AS user_name, u.email AS user_email, a.actor_org_id, o.name AS actor_org_name,
        a.action, a.route, a.status, a.patient_ids, a.episode_ids, dt.name AS template_name
@@ -29,6 +34,8 @@ WHERE a.org_id = sqlc.arg(org_id)
   AND (sqlc.narg(from_at)::timestamptz IS NULL OR a.at >= sqlc.narg(from_at))
   AND (sqlc.narg(to_at)::timestamptz IS NULL OR a.at < sqlc.narg(to_at))
   AND (NOT sqlc.arg(by_patient)::boolean OR a.patient_ids && sqlc.arg(patient_ids)::uuid[])
+  AND (a.at, a.id) < (coalesce(sqlc.narg(after_at)::timestamptz, 'infinity'),
+                      coalesce(sqlc.narg(after_id)::bigint, 9223372036854775807))
 ORDER BY a.at DESC, a.id DESC
 LIMIT sqlc.arg(max_rows);
 

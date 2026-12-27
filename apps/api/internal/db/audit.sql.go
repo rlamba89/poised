@@ -117,8 +117,10 @@ WHERE a.org_id = $1
   AND ($5::timestamptz IS NULL OR a.at >= $5)
   AND ($6::timestamptz IS NULL OR a.at < $6)
   AND (NOT $7::boolean OR a.patient_ids && $8::uuid[])
+  AND (a.at, a.id) < (coalesce($9::timestamptz, 'infinity'),
+                      coalesce($10::bigint, 9223372036854775807))
 ORDER BY a.at DESC, a.id DESC
-LIMIT $9
+LIMIT $11
 `
 
 type ListAuditParams struct {
@@ -130,6 +132,8 @@ type ListAuditParams struct {
 	ToAt         pgtype.Timestamptz `json:"toAt"`
 	ByPatient    bool               `json:"byPatient"`
 	PatientIds   []uuid.UUID        `json:"patientIds"`
+	AfterAt      pgtype.Timestamptz `json:"afterAt"`
+	AfterID      *int64             `json:"afterId"`
 	MaxRows      int32              `json:"maxRows"`
 }
 
@@ -156,6 +160,11 @@ type ListAuditRow struct {
 // another trust (actor_org_id, S28), or patients_only for the patient's link), a time range
 // [from_at, to_at), and patients (any of patient_ids, when by_patient). template_name: the document
 // printed (S55), read now, as the log holds only its id.
+// after_at and after_id page it (S64): the rows after the one they name, in the same order, so the
+// export can read a real trust's log a page at a time instead of all of it at once. The screen
+// leaves them unset and takes the first page. The comparison is on the whole row, against the
+// largest values when there is no cursor, so Postgres seeks straight to the page with
+// audit_log_org_page_idx (org_id, at DESC, id DESC) rather than filtering everything newer.
 func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAuditRow, error) {
 	rows, err := q.db.Query(ctx, listAudit,
 		arg.OrgID,
@@ -166,6 +175,8 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAud
 		arg.ToAt,
 		arg.ByPatient,
 		arg.PatientIds,
+		arg.AfterAt,
+		arg.AfterID,
 		arg.MaxRows,
 	)
 	if err != nil {

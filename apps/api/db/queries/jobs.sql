@@ -118,7 +118,9 @@ ORDER BY e.created_at, e.id;
 -- name: AutoArchiveEpisode :execrows
 -- Archives the episode, if nothing has changed it since it was read (the same status, and no
 -- write since: last_activity_at). No row: it changed meanwhile, and the next run decides again.
-UPDATE episodes SET archived_from = status, status = 'archived', revision = revision + 1
+-- archived_at is the run's own time (S64), so a run "as of" a later date starts the retention clock
+-- then, as its status history and General notes line are dated then.
+UPDATE episodes SET archived_from = status, status = 'archived', archived_at = sqlc.arg(now)::timestamptz, revision = revision + 1
 WHERE id = sqlc.arg(id) AND status = sqlc.arg(status) AND last_activity_at = sqlc.arg(last_activity_at);
 
 -- The pathway job (S58's PROMs follow-up job, widened in S60): one per episode. It opens each

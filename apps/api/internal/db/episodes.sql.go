@@ -1472,6 +1472,9 @@ SET status = $1, admitted_at = $2, discharged_at = $3,
     triage_message_pending = triage_message_pending AND NOT ($6::boolean OR $7::boolean),
     triage_checked_by = CASE WHEN $6::boolean THEN NULL ELSE triage_checked_by END,
     triage_checked_at = CASE WHEN $6::boolean THEN NULL ELSE triage_checked_at END,
+    -- S64: the day the retention clock starts. Set exactly while archived, so un-archiving clears
+    -- it and the trust's years run again from the next archive (episodes_archived_at_check).
+    archived_at = CASE WHEN $1::text = 'archived' THEN now() END,
     revision = revision + 1
 WHERE id = $8
 `
