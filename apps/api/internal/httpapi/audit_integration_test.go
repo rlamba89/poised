@@ -18,12 +18,61 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rlamba89/poised/apps/api/internal/apitest"
+	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
 
 // The audit log (plan C1, session S11; STF-06). One row per request that reads or changes
 // patient data, list screens included (S11 answers 1): who, when, trust, hospital, the action and
 // route, and the IDs of the records touched, never patient values. Whole-trust admins read it at
 // GET /api/o/{oid}/audit, as JSON or CSV. It's append-only (NFR-06), and nothing is deleted.
+
+// S64: the export is no longer the response's body. Go writes the CSV to the private file storage
+// and answers with a link that downloads it as an attachment for five minutes, as a file's Download
+// does; the browser follows it. exportAudit runs one and reads back what storage holds.
+
+// auditExport is the answer to GET …/audit?format=csv.
+type auditExport struct {
+	URL              string `json:"url"`
+	Name             string `json:"name"`
+	Rows             int    `json:"rows"`
+	Bytes            int64  `json:"bytes"`
+	ExpiresInSeconds int    `json:"expiresInSeconds"`
+}
+
+// exportAudit asks for the export and returns its answer with the file storage now holds. store is
+// the test server's recording storage (Client.Storage), whichever client asks.
+func exportAudit(t *testing.T, store *storage.Recorder, c *apitest.Client, org uuid.UUID, q url.Values) (auditExport, []byte, storage.Download) {
+	t.Helper()
+	if q == nil {
+		q = url.Values{}
+	}
+	q.Set("format", "csv")
+	r := c.Do("GET", auditPath(org, q), nil)
+	r.Want(t, http.StatusOK)
+	var e auditExport
+	r.Decode(t, &e)
+	links := store.Downloads()
+	if len(links) == 0 {
+		t.Fatal("no download link was signed")
+	}
+	link := links[len(links)-1]
+	file := store.Object(link.Key)
+	if file == nil {
+		t.Fatalf("storage holds nothing at %s", link.Key)
+	}
+	return e, file, link
+}
+
+// exportedCSV is the export's records (the header first).
+func exportedCSV(t *testing.T, store *storage.Recorder, c *apitest.Client, org uuid.UUID, q url.Values) [][]string {
+	t.Helper()
+	_, file, _ := exportAudit(t, store, c, org, q)
+	recs, err := csv.NewReader(strings.NewReader(string(file))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recs
+}
 
 // auditRow is an audit_log row as the database holds it.
 type auditRow struct {
@@ -704,11 +753,9 @@ func TestAuditListCapsPatientsPerRow(t *testing.T) {
 		t.Errorf("filtered: %d rows", len(single.Rows))
 	}
 
-	c := w.adaC.Do("GET", auditPath(w.a.Org, url.Values{"format": {"csv"}, "user": {w.cara.ID.String()}}), nil)
-	c.Want(t, http.StatusOK)
-	recs, err := csv.NewReader(strings.NewReader(string(c.Body))).ReadAll()
-	if err != nil || len(recs) != 3 {
-		t.Fatalf("records %d err %v", len(recs), err)
+	recs := exportedCSV(t, w.anon.Storage, w.adaC, w.a.Org, url.Values{"user": {w.cara.ID.String()}})
+	if len(recs) != 3 {
+		t.Fatalf("records %d", len(recs))
 	}
 	if ids := strings.Split(recs[1][7], "; "); len(ids) != 41 {
 		t.Errorf("the CSV's episode list row has %d episode ids, want 41", len(ids))
@@ -738,14 +785,21 @@ func TestAuditLimitAndCSV(t *testing.T) {
 
 	t.Run("happy path: every row, times in the browser's zone, formulas defused, and the export recorded", func(t *testing.T) {
 		before := lastAuditID(t, w.clinic)
-		r := w.adaC.Do("GET", auditPath(w.a.Org, url.Values{"format": {"csv"}, "tz": {"America/New_York"}}), nil)
-		r.Want(t, http.StatusOK)
-		if !strings.HasPrefix(r.Header("Content-Type"), "text/csv") || !strings.Contains(r.Header("Content-Disposition"), "attachment") {
-			t.Errorf("headers %q %q", r.Header("Content-Type"), r.Header("Content-Disposition"))
+		got, file, link := exportAudit(t, w.anon.Storage, w.adaC, w.a.Org, url.Values{"tz": {"America/New_York"}})
+		// The link is the trust's own export, downloaded as an attachment for five minutes.
+		if !strings.HasPrefix(link.Key, storage.ExportPrefix+w.a.Org.String()+"/") || link.Name != got.Name ||
+			link.Expires != storage.ExportLife || got.ExpiresInSeconds != 300 {
+			t.Errorf("link %+v, answer %+v", link, got)
 		}
-		recs, err := csv.NewReader(strings.NewReader(string(r.Body))).ReadAll()
+		if !strings.HasPrefix(got.Name, "audit-") || !strings.HasSuffix(got.Name, ".csv") || got.Bytes != int64(len(file)) {
+			t.Errorf("answer %+v, file %d bytes", got, len(file))
+		}
+		recs, err := csv.NewReader(strings.NewReader(string(file))).ReadAll()
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got.Rows != len(recs)-1 {
+			t.Errorf("answer says %d rows, the file has %d", got.Rows, len(recs)-1)
 		}
 		// The header, the 510 rows and the earlier read of the log (written after its query).
 		if len(recs) != 1+510+1 {
@@ -776,18 +830,25 @@ func TestAuditLimitAndCSV(t *testing.T) {
 		}
 	})
 	t.Run("the CSV takes the list's filters", func(t *testing.T) {
-		r := w.adaC.Do("GET", auditPath(w.a.Org, url.Values{"format": {"csv"}, "user": {"patient"}}), nil)
-		r.Want(t, http.StatusOK)
-		recs, err := csv.NewReader(strings.NewReader(string(r.Body))).ReadAll()
-		if err != nil || len(recs) != 1 {
-			t.Errorf("records %d err %v", len(recs), err)
+		if recs := exportedCSV(t, w.anon.Storage, w.adaC, w.a.Org, url.Values{"user": {"patient"}}); len(recs) != 1 {
+			t.Errorf("records %d", len(recs))
 		}
 	})
 	t.Run("no time zone: the deployment's", func(t *testing.T) {
-		r := w.adaC.Do("GET", auditPath(w.a.Org, url.Values{"format": {"csv"}}), nil)
-		r.Want(t, http.StatusOK)
-		if !strings.Contains(string(r.Body), "Opened an episode") {
-			t.Errorf("csv = %.200s", r.Body)
+		_, file, _ := exportAudit(t, w.anon.Storage, w.adaC, w.a.Org, nil)
+		if !strings.Contains(string(file), "Opened an episode") {
+			t.Errorf("csv = %.200s", file)
+		}
+	})
+	t.Run("storage failing is an error, not an empty file", func(t *testing.T) {
+		w.anon.Storage.FailPut(errors.New("the bucket is away"))
+		defer w.anon.Storage.FailPut(nil)
+		before := lastAuditID(t, w.clinic)
+		w.adaC.Do("GET", auditPath(w.a.Org, url.Values{"format": {"csv"}}), nil).Want(t, http.StatusInternalServerError)
+		// It is still recorded as an export, with what went wrong as its status.
+		rows := auditRows(t, w.clinic, before)
+		if len(rows) != 1 || rows[0].Action != "audit.export" || rows[0].Status != 500 {
+			t.Errorf("rows %+v", rows)
 		}
 	})
 }
@@ -812,12 +873,7 @@ func TestAuditCSVSplitsALongList(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := w.adaC.Do("GET", auditPath(w.a.Org, url.Values{"format": {"csv"}, "user": {w.cara.ID.String()}}), nil)
-	r.Want(t, http.StatusOK)
-	recs, err := csv.NewReader(strings.NewReader(string(r.Body))).ReadAll()
-	if err != nil {
-		t.Fatal(err)
-	}
+	recs := exportedCSV(t, w.anon.Storage, w.adaC, w.a.Org, url.Values{"user": {w.cara.ID.String()}})
 	// The header and the list's two parts (900 ids of 36 characters and "; " is 34,198).
 	if len(recs) != 3 {
 		t.Fatalf("%d records, want the header and 2 parts", len(recs))
@@ -872,5 +928,89 @@ func TestAuditCSVSplitsALongList(t *testing.T) {
 	l := getAudit(t, w.adaC, w.a.Org, url.Values{"user": {w.cara.ID.String()}})
 	if len(l.Rows) != 1 || l.Rows[0].EpisodeCount != 900 || l.Rows[0].PatientCount != 900 {
 		t.Errorf("screen rows %+v", l.Rows)
+	}
+}
+
+// The export over API Gateway's 6 MB answer limit, which is what S64 fixes: the file no longer
+// comes back as the response, so its size is storage's business. This also measures how long one
+// takes, against API Gateway's 30 seconds and the Lambda's 25 (the brief asks for the figure; it is
+// in build-notes.md).
+func TestAuditExportOverSixMegabytes(t *testing.T) {
+	t.Parallel()
+	w := newAuditWorld(t)
+	const rows = 60_000
+	_, err := w.db.Exec(t.Context(), `INSERT INTO audit_log (at, org_id, hospital_id, actor, user_id, action, route, status, patient_ids, episode_ids)
+		SELECT now() - make_interval(secs => n), $1, $2, 'staff', $3, 'episode.view', 'GET /api/o/{oid}/h/{hid}/episodes/{eid}', 200,
+			ARRAY[$4::uuid], ARRAY[$5::uuid]
+		FROM generate_series(1, $6) AS n`, w.a.Org, w.a.ID, w.cara.ID, w.ep.PatientID, w.ep.ID, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	got, file, _ := exportAudit(t, w.anon.Storage, w.adaC, w.a.Org, url.Values{"user": {w.cara.ID.String()}})
+	took := time.Since(start)
+	if got.Rows != rows || got.Bytes < 6<<20 {
+		t.Errorf("answer %+v, want %d rows over 6 MB", got, rows)
+	}
+	if int64(len(file)) != got.Bytes {
+		t.Errorf("storage holds %d bytes, the answer says %d", len(file), got.Bytes)
+	}
+	// Last-line check that nothing was lost between the pages (auditExportPage is 2000).
+	recs, err := csv.NewReader(strings.NewReader(string(file))).ReadAll()
+	if err != nil || len(recs) != rows+1 {
+		t.Fatalf("%d records, err %v", len(recs), err)
+	}
+	for n, rec := range recs[1:] {
+		if rec[3] != "Opened an episode" {
+			t.Fatalf("record %d = %q", n+1, rec)
+		}
+	}
+	t.Logf("%d rows, %d bytes, %s", got.Rows, got.Bytes, took.Round(time.Millisecond))
+	if took > 25*time.Second {
+		t.Errorf("the export took %s, past the Lambda's 25 seconds", took)
+	}
+}
+
+// Another trust's admin can't reach a trust's export: each trust's exports are under its own key
+// prefix, and the route itself is refused (the five cases above).
+func TestAuditExportIsTheTrustsOwn(t *testing.T) {
+	t.Parallel()
+	w := newAuditWorld(t)
+	_, _, ours := exportAudit(t, w.anon.Storage, w.adaC, w.a.Org, nil)
+	_, _, theirs := exportAudit(t, w.anon.Storage, w.beaC, w.b.Org, nil)
+	if !strings.HasPrefix(ours.Key, storage.ExportPrefix+w.a.Org.String()+"/") ||
+		!strings.HasPrefix(theirs.Key, storage.ExportPrefix+w.b.Org.String()+"/") {
+		t.Errorf("keys %s and %s", ours.Key, theirs.Key)
+	}
+	refused(t, w.beaC.Do("GET", auditPath(w.a.Org, url.Values{"format": {"csv"}}), nil), http.StatusNotFound)
+}
+
+// The export through the local store (STORAGE=local, make dev), end to end: the link its own dev
+// route serves, as an attachment under the file's name.
+func TestAuditExportWithTheLocalStore(t *testing.T) {
+	t.Parallel()
+	c, fx := apitest.NewWith(t, apitest.Options{LocalFiles: true})
+	h := fx.Hospital(t)
+	ada := fx.TrustUser(t, h.Org, "admin")
+	cara := fx.User(t, h, "clinician")
+	hq := fx.PublishedHQ(t, h, fx.TrustUser(t, h.Org, "super_clinician"), "workflow.json")
+	e := fx.Episode(t, hq, cara)
+	c.LoginAs(t, cara).Do("GET", h.Path("/episodes/"+e.ID.String()), nil).Want(t, http.StatusOK)
+
+	r := c.LoginAs(t, ada).Do("GET", "/api/o/"+h.Org.String()+"/audit?format=csv", nil)
+	r.Want(t, http.StatusOK)
+	var got auditExport
+	r.Decode(t, &got)
+	if got.Rows == 0 || got.URL == "" {
+		t.Fatalf("export %+v", got)
+	}
+	file := c.NewBrowser(t).Do("GET", got.URL, nil) // the link needs no sign-in, as S3's presigned one doesn't
+	file.Want(t, http.StatusOK)
+	if file.Header("Content-Disposition") != `attachment; filename=`+got.Name ||
+		!strings.HasPrefix(file.Header("Content-Type"), "text/csv") {
+		t.Errorf("headers %q %q", file.Header("Content-Disposition"), file.Header("Content-Type"))
+	}
+	if !strings.Contains(string(file.Body), "Opened an episode") || int64(len(file.Body)) != got.Bytes {
+		t.Errorf("file (%d bytes, the answer says %d): %.200s", len(file.Body), got.Bytes, file.Body)
 	}
 }

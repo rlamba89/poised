@@ -108,3 +108,30 @@ func TestCsvSafe(t *testing.T) {
 		}
 	}
 }
+
+// S64: an export is made in one request, so it has to fit in the time API Gateway allows (30
+// seconds) and in a Lambda's own disk (/tmp, 512 MB). Measured on the local database (build-notes):
+// ordinary rows go at about 80,000 a second (57,841 rows, 12.6 MB, 0.7 s; Trust B's whole log,
+// 12,877 rows and 28 MB, 0.3 s), so a real trust's log is seconds. The one that doesn't fit is a
+// log full of "Listed episodes" rows each naming thousands of episodes (S49a keeps every id):
+// Trust A's local log is 311,179 rows and 3.25 GB, and took 52 seconds. Past the limit the caller
+// is asked to narrow the filters, which is the truth, rather than the request timing out.
+func TestExportTooLarge(t *testing.T) {
+	for _, c := range []struct {
+		size int64
+		want bool
+	}{
+		{0, false},
+		{12_580_082, false}, // 12.6 MB: well over API Gateway's 6 MB answer limit, and fine
+		{auditExportMax, false},
+		{auditExportMax + 1, true},
+		{3_254_722_219, true}, // Trust A's whole local log
+	} {
+		if got := exportTooLarge(c.size); got != c.want {
+			t.Errorf("exportTooLarge(%d) = %v, want %v", c.size, got, c.want)
+		}
+	}
+	if auditExportMax >= 512<<20 {
+		t.Errorf("the limit (%d) must stay under a Lambda's 512 MB /tmp", auditExportMax)
+	}
+}

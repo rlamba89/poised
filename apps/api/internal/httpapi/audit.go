@@ -6,8 +6,9 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"math"
+	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/role"
+	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
 
 // The audit log (plan C1, session S11; STF-06, AUD-01). Every route that reads or changes patient
@@ -122,6 +124,9 @@ var auditActions = map[string]string{
 	"procedure.create":             "Added a procedure",            // S19: the trust's procedure list
 	"procedure.update":             "Changed a procedure",
 	"session.end_all":              "Signed a staff member out everywhere", // S63
+	"retention.list":               "Opened what's due for deletion",       // S64
+	"retention.hold":               "Kept a record past the retention period",
+	"retention.release":            "Stopped keeping a record past the retention period",
 	"audit.view":                   "Viewed the audit log",
 	"audit.export":                 "Exported the audit log",
 
@@ -319,7 +324,7 @@ func (h *heldResponse) sendTo(w http.ResponseWriter) {
 
 // --- GET /api/o/{oid}/audit: the trust's log, for its whole-trust admins ---
 
-// auditPageSize is how many rows the screen shows; the CSV has them all.
+// auditPageSize is how many rows the screen shows; the export has them all.
 const auditPageSize = 500
 
 // auditRowPatients is how many patients (and episode ids) a row gives the screen, with their
@@ -395,7 +400,6 @@ func (s *server) parseAuditFilter(r *http.Request) (auditFilter, string) {
 	case "", "json":
 	case "csv":
 		f.csv = true
-		f.params.MaxRows = math.MaxInt32
 	default:
 		return f, "Choose JSON or CSV."
 	}
@@ -470,26 +474,22 @@ func (s *server) listAudit(w http.ResponseWriter, r *http.Request) {
 	if f.params.PatientIds == nil {
 		f.params.PatientIds = []uuid.UUID{}
 	}
+	if f.csv {
+		s.exportAudit(w, r, f)
+		return
+	}
 	rows, err := s.q.ListAudit(ctx, f.params)
 	if err != nil {
 		serverError(w, "list audit", err)
 		return
 	}
-	more := !f.csv && len(rows) > auditPageSize
+	more := len(rows) > auditPageSize
 	if more {
 		rows = rows[:auditPageSize]
 	}
-	perRow := auditRowPatients
-	if f.csv {
-		perRow = 0 // all of them
-	}
-	list, err := s.auditListRows(ctx, orgID(r), rows, perRow)
+	list, err := s.auditListRows(ctx, orgID(r), rows, auditRowPatients)
 	if err != nil {
 		serverError(w, "audit names", err)
-		return
-	}
-	if f.csv {
-		s.writeAuditCSV(w, r, list, f.zone)
 		return
 	}
 	people, err := s.q.ListAuditUsers(ctx, orgID(r))
@@ -580,56 +580,154 @@ func (s *server) auditListRows(ctx context.Context, org uuid.UUID, rows []db.Lis
 	return out, nil
 }
 
-// writeAuditCSV writes the rows as a CSV download, times in zone.
-func (s *server) writeAuditCSV(w http.ResponseWriter, r *http.Request, rows []auditListRow, zone *time.Location) {
-	var buf bytes.Buffer
-	cw := csv.NewWriter(&buf)
-	cw.Write([]string{"Time", "Who", "Email", "Action", "Hospital", "Patients", "Patient record IDs", "Episode IDs", "Route", "Result"})
-	for _, row := range rows {
-		who := row.UserName
-		if row.Actor == "patient" {
-			who = "Patient (their link)"
+// --- The export (NFR-07) ---
+//
+// Go writes the CSV to the private file storage and answers with a link that downloads it as an
+// attachment and stops working after five minutes, exactly as a file's Download does (S50).
+// Until S64 the whole file was built in memory and returned: a Lambda can't answer more than 6 MB,
+// so a real trust's export ended as a 500 on QA (found 22 Dec; the log said status 413, then the
+// function restarted).
+//
+// The rows are read a page at a time (ListAudit's after_at/after_id) and written as they come,
+// into a temporary file, so neither the API nor the Lambda ever holds the whole log. The export's
+// own key prefix keeps it away from the episodes' files (storage.ExportPrefix), and it is removed
+// after a day: a lifecycle rule on S3 (infra/files_stack.py), the daily housekeeping job for a
+// local store. It holds patients' names, so it is never kept longer.
+
+// auditExportPage is how many rows one read of the log takes.
+const auditExportPage = 2000
+
+// auditExportMax is the largest file one request makes: 400 MB, under a Lambda's 512 MB /tmp and
+// far above any real trust's whole log (the figures are in audit_test.go). Past it the caller is
+// asked to narrow the filters, rather than the request timing out at API Gateway's 30 seconds or
+// the disk filling up. Nothing is written to storage.
+const auditExportMax int64 = 400 << 20
+
+// exportTooLarge: the file has passed what one request can make.
+func exportTooLarge(size int64) bool { return size > auditExportMax }
+
+// exportNarrowFilters is what a caller is told then. It names the filters the screen has.
+const exportNarrowFilters = "This export is too large to make in one go. Narrow the dates, the person or the patient and try again."
+
+// exportAudit writes the filtered rows to storage and answers with the link.
+func (s *server) exportAudit(w http.ResponseWriter, r *http.Request, f auditFilter) {
+	ctx := r.Context()
+	tmp, err := os.CreateTemp("", "audit-export-*.csv")
+	if err != nil {
+		serverError(w, "audit export file", err)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	cw := csv.NewWriter(tmp)
+	cw.Write(auditCSVHeader)
+	f.params.MaxRows = auditExportPage
+	rows := 0
+	for {
+		page, err := s.q.ListAudit(ctx, f.params)
+		if err != nil {
+			serverError(w, "list audit", err)
+			return
 		}
-		var names, pids, eids []string
-		for _, p := range row.Patients {
-			names = append(names, p.Name)
-			pids = append(pids, p.ID.String())
+		if len(page) == 0 {
+			break
 		}
-		for _, id := range row.EpisodeIDs {
-			eids = append(eids, id.String())
+		list, err := s.auditListRows(ctx, orgID(r), page, 0) // 0: every patient named
+		if err != nil {
+			serverError(w, "audit names", err)
+			return
 		}
-		// A list of hundreds of episodes doesn't fit one spreadsheet cell (S49a): the request's
-		// ids go across as many rows as they need, the same request on each, "part 1 of N".
-		pParts, eParts := cellParts(names, pids), cellParts(eids)
-		parts := max(len(pParts), len(eParts), 1)
-		for n := range parts {
-			action := row.ActionLabel
-			if parts > 1 {
-				action = fmt.Sprintf("%s (part %d of %d)", action, n+1, parts)
-			}
-			var pn, pi, ei []string
-			if n < len(pParts) {
-				pn, pi = names[pParts[n][0]:pParts[n][1]], pids[pParts[n][0]:pParts[n][1]]
-			}
-			if n < len(eParts) {
-				ei = eids[eParts[n][0]:eParts[n][1]]
-			}
-			cw.Write(csvSafe(
-				row.At.In(zone).Format(time.RFC3339), who, row.UserEmail, action, row.HospitalName,
-				strings.Join(pn, "; "), strings.Join(pi, "; "), strings.Join(ei, "; "), row.Route, strconv.Itoa(int(row.Status)),
-			))
+		for _, row := range list {
+			writeAuditCSVRow(cw, row, f.zone)
 		}
+		cw.Flush()
+		if err := cw.Error(); err != nil {
+			serverError(w, "audit csv", err)
+			return
+		}
+		rows += len(page)
+		if size, err := tmp.Seek(0, io.SeekCurrent); err != nil {
+			serverError(w, "audit export file", err)
+			return
+		} else if exportTooLarge(size) {
+			writeError(w, http.StatusUnprocessableEntity, exportNarrowFilters)
+			return
+		}
+		if len(page) < auditExportPage {
+			break
+		}
+		last := page[len(page)-1]
+		f.params.AfterAt = pgtype.Timestamptz{Time: last.At, Valid: true}
+		f.params.AfterID = &last.ID
 	}
 	cw.Flush()
 	if err := cw.Error(); err != nil {
 		serverError(w, "audit csv", err)
 		return
 	}
-	name := fmt.Sprintf("audit-%s.csv", s.clock.Now().In(zone).Format("2006-01-02-150405"))
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	w.WriteHeader(http.StatusOK)
-	w.Write(buf.Bytes())
+	size, err := tmp.Seek(0, io.SeekCurrent)
+	if err == nil {
+		_, err = tmp.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		serverError(w, "audit export file", err)
+		return
+	}
+	name := fmt.Sprintf("audit-%s.csv", s.clock.Now().In(f.zone).Format("2006-01-02-150405"))
+	key := storage.ExportKey(orgID(r), uuid.New())
+	if err := s.storage.Put(ctx, key, auditCSVType, size, tmp); err != nil {
+		serverError(w, "audit export", err)
+		return
+	}
+	link, err := s.storage.SignDownload(ctx, key, name, storage.ExportLife)
+	if err != nil {
+		serverError(w, "audit export link", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": link, "name": name, "rows": rows, "bytes": size,
+		"expiresInSeconds": int(storage.ExportLife / time.Second)})
+}
+
+const auditCSVType = "text/csv; charset=utf-8"
+
+var auditCSVHeader = []string{"Time", "Who", "Email", "Action", "Hospital", "Patients", "Patient record IDs",
+	"Episode IDs", "Route", "Result"}
+
+// writeAuditCSVRow writes one row of the log, times in zone.
+func writeAuditCSVRow(cw *csv.Writer, row auditListRow, zone *time.Location) {
+	who := row.UserName
+	if row.Actor == "patient" {
+		who = "Patient (their link)"
+	}
+	var names, pids, eids []string
+	for _, p := range row.Patients {
+		names = append(names, p.Name)
+		pids = append(pids, p.ID.String())
+	}
+	for _, id := range row.EpisodeIDs {
+		eids = append(eids, id.String())
+	}
+	// A list of hundreds of episodes doesn't fit one spreadsheet cell (S49a): the request's
+	// ids go across as many rows as they need, the same request on each, "part 1 of N".
+	pParts, eParts := cellParts(names, pids), cellParts(eids)
+	parts := max(len(pParts), len(eParts), 1)
+	for n := range parts {
+		action := row.ActionLabel
+		if parts > 1 {
+			action = fmt.Sprintf("%s (part %d of %d)", action, n+1, parts)
+		}
+		var pn, pi, ei []string
+		if n < len(pParts) {
+			pn, pi = names[pParts[n][0]:pParts[n][1]], pids[pParts[n][0]:pParts[n][1]]
+		}
+		if n < len(eParts) {
+			ei = eids[eParts[n][0]:eParts[n][1]]
+		}
+		cw.Write(csvSafe(
+			row.At.In(zone).Format(time.RFC3339), who, row.UserEmail, action, row.HospitalName,
+			strings.Join(pn, "; "), strings.Join(pi, "; "), strings.Join(ei, "; "), row.Route, strconv.Itoa(int(row.Status)),
+		))
+	}
 }
 
 // csvCellMax is the most characters (UTF-16 units) a spreadsheet cell holds (Excel's limit; LibreOffice's is

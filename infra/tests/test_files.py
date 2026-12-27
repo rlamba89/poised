@@ -78,11 +78,23 @@ def test_cors_uses_a_fixed_web_address(lambda_code):
 
 def test_uploads_never_recorded_expire_after_a_day(lambda_code):
     # Rahul, 18 Nov (S53 answers 1): only the staging prefix (files.StagingKey, uploads/…); a
-    # recorded file is never expired here (retention is C10's).
+    # recorded file is never expired here (retention is C10's, S64's episode_tombstones).
     _, b = bucket(synth(CA_QA, lambda_code))
-    [rule] = b["Properties"]["LifecycleConfiguration"]["Rules"]
+    rules = {r["Prefix"]: r for r in b["Properties"]["LifecycleConfiguration"]["Rules"]}
+    rule = rules["uploads/"]
     assert rule["Status"] == "Enabled"
-    assert rule["Prefix"] == "uploads/"
+    assert rule["ExpirationInDays"] == 1
+    assert set(rule) <= {"Id", "Status", "Prefix", "ExpirationInDays"}, rule
+
+
+def test_the_audit_logs_exports_go_after_a_day(lambda_code):
+    # S64 (NFR-07): the audit log's export is written by the API under storage.ExportPrefix and
+    # downloaded with a five-minute link. It holds patients' names, so it is never kept longer than
+    # a day; a local store's own exports are cleared by the daily housekeeping job instead.
+    _, b = bucket(synth(CA_QA, lambda_code))
+    rules = {r["Prefix"]: r for r in b["Properties"]["LifecycleConfiguration"]["Rules"]}
+    rule = rules["exports/"]
+    assert rule["Status"] == "Enabled"
     assert rule["ExpirationInDays"] == 1
     assert set(rule) <= {"Id", "Status", "Prefix", "ExpirationInDays"}, rule
 

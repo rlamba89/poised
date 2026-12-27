@@ -22,6 +22,10 @@ from countries import Environment
 # file moves it to its final key ({org}/{episode}/{uuid}), which no form can write to.
 STAGING_PREFIX = "uploads/"
 
+# Where the API writes a file for someone to download (Go's storage.ExportPrefix): today the audit
+# log's export (S64, NFR-07), which holds patients' names and is downloaded with a five-minute link.
+EXPORT_PREFIX = "exports/"
+
 
 class FilesStack(cdk.Stack):
     def __init__(
@@ -60,8 +64,11 @@ class FilesStack(cdk.Stack):
             # Only uploads never recorded (the tab closed, or a staging copy the move couldn't
             # delete): a day later they're gone. A recorded file is never expired here; retention
             # is C10's (Rahul, 18 Nov, S53 answers 1).
+            # The audit log's exports go the same way (S64): the API writes them, the browser has
+            # five minutes to download one, and nothing keeps patients' names longer than a day.
             lifecycle_rules=[
-                s3.LifecycleRule(id="unrecorded-uploads", prefix=STAGING_PREFIX, expiration=cdk.Duration.days(1))
+                s3.LifecycleRule(id="unrecorded-uploads", prefix=STAGING_PREFIX, expiration=cdk.Duration.days(1)),
+                s3.LifecycleRule(id="exports", prefix=EXPORT_PREFIX, expiration=cdk.Duration.days(1)),
             ],
             # A real stage's files are the clinical record: kept even if the stack goes. QA's go
             # with the stack, once emptied by hand (README.md): no auto-delete function, which would
