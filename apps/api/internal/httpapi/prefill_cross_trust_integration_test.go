@@ -5,6 +5,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -313,9 +314,8 @@ func TestPrefillCrossTrust(t *testing.T) {
 			}
 		}
 		refused(t, bAdmin.Do("GET", logPath+"?user=trust:abc", nil), http.StatusBadRequest)
-		csv := bAdmin.Do("GET", logPath+"?format=csv&user="+who, nil)
-		csv.Want(t, http.StatusOK)
-		if body := string(csv.Body); !strings.Contains(body, ",Staff at "+trustA+",,") || strings.Contains(body, w.cara.Name) || strings.Contains(body, w.cara.ID.String()) {
+		_, file, _ := exportAudit(t, w.anon.Storage, bAdmin, w.b.Org, url.Values{"user": {who}})
+		if body := string(file); !strings.Contains(body, ",Staff at "+trustA+",,") || strings.Contains(body, w.cara.Name) || strings.Contains(body, w.cara.ID.String()) {
 			t.Errorf("CSV %s", body)
 		}
 	})
