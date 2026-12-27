@@ -32,6 +32,8 @@ type S3Client interface {
 	GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 	DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, opts ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
 	CopyObject(ctx context.Context, in *s3.CopyObjectInput, opts ...func(*s3.Options)) (*s3.CopyObjectOutput, error)
+	PutObject(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error)
+	ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
 }
 
 // S3Presigner is the part of *s3.PresignClient S3 uses.
@@ -136,6 +138,35 @@ func escapeKey(key string) string {
 		parts[i] = url.PathEscape(p)
 	}
 	return strings.Join(parts, "/")
+}
+
+// Put writes the object with its length, so the SDK sends it as it reads it rather than holding
+// the whole export in memory (the audit log's export is written from a temporary file, S64).
+func (b *S3) Put(ctx context.Context, key, contentType string, size int64, body io.Reader) error {
+	_, err := b.Client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(b.Bucket), Key: aws.String(key),
+		ContentType: aws.String(contentType), ContentLength: aws.Int64(size), Body: body})
+	return err
+}
+
+// List pages the bucket with StartAfter, which is S3's own "after this key", so the housekeeping
+// walks it the same way whatever the store (S64).
+func (b *S3) List(ctx context.Context, prefix, after string, max int) ([]Entry, error) {
+	in := &s3.ListObjectsV2Input{Bucket: aws.String(b.Bucket), MaxKeys: aws.Int32(int32(max))}
+	if prefix != "" {
+		in.Prefix = aws.String(prefix)
+	}
+	if after != "" {
+		in.StartAfter = aws.String(after)
+	}
+	out, err := b.Client.ListObjectsV2(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Entry, 0, len(out.Contents))
+	for _, o := range out.Contents {
+		entries = append(entries, Entry{Key: aws.ToString(o.Key), Size: aws.ToInt64(o.Size), Modified: aws.ToTime(o.LastModified)})
+	}
+	return entries, nil
 }
 
 func (b *S3) Delete(ctx context.Context, key string) error {

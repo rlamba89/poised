@@ -455,7 +455,8 @@ func TestAddEpisodeInformation(t *testing.T) {
 	t.Run("a cancelled or archived episode can't be changed", func(t *testing.T) {
 		for _, status := range []string{"cancelled", "archived"} {
 			e := w.fx.Episode(t, w.hq, w.cara)
-			if _, err := w.db.Exec(t.Context(), `UPDATE episodes SET status = $2, archived_from = CASE WHEN $2 = 'archived' THEN status END WHERE id = $1`, e.ID, status); err != nil {
+			if _, err := w.db.Exec(t.Context(), `UPDATE episodes SET status = $2, archived_from = CASE WHEN $2 = 'archived' THEN status END,
+				archived_at = CASE WHEN $2 = 'archived' THEN now() END WHERE id = $1`, e.ID, status); err != nil {
 				t.Fatal(err)
 			}
 			refused(t, w.clinician.Do("POST", epPath(w.a, e, "/information"), item(w.leaflet)), http.StatusConflict)
@@ -508,7 +509,7 @@ func TestRemoveEpisodeInformation(t *testing.T) {
 	t.Run("an archived episode can't be changed", func(t *testing.T) {
 		e := w.fx.Episode(t, w.hq, w.cara)
 		w.addInfo(t, e.ID, w.video, true, 1)
-		if _, err := w.db.Exec(t.Context(), `UPDATE episodes SET status = 'archived', archived_from = status WHERE id = $1`, e.ID); err != nil {
+		if _, err := w.db.Exec(t.Context(), `UPDATE episodes SET status = 'archived', archived_from = status, archived_at = now() WHERE id = $1`, e.ID); err != nil {
 			t.Fatal(err)
 		}
 		refused(t, w.clinician.Do("DELETE", epPath(w.a, e, "/information/"+w.video.String()), nil), http.StatusConflict)

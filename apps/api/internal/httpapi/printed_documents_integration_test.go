@@ -306,11 +306,10 @@ func TestDocumentPrinted(t *testing.T) {
 		if i < 0 || log.Rows[i].ActionLabel != "Printed or downloaded “Full POA”" {
 			t.Errorf("audit log rows = %+v", log.Rows)
 		}
-		// So does the CSV.
-		csv := w.ada.Do("GET", orgPath(w.a1.Org, "/audit?format=csv"), nil)
-		csv.Want(t, http.StatusOK)
-		if !strings.Contains(csv.String(), "Printed or downloaded “Full POA”") {
-			t.Errorf("the CSV doesn't name the template: %s", csv)
+		// So does the export (S64: Go writes it to storage and answers with a link).
+		_, file, _ := exportAudit(t, w.c.Storage, w.ada, w.a1.Org, nil)
+		if !strings.Contains(string(file), "Printed or downloaded “Full POA”") {
+			t.Errorf("the CSV doesn't name the template: %.400s", file)
 		}
 	})
 	t.Run("the default document may be printed though the hospital has its own", func(t *testing.T) {

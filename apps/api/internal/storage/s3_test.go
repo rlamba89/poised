@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 )
 
@@ -103,6 +105,29 @@ type fakeS3 struct {
 	copies     []string
 	gone       bool
 	failDelete bool
+	// S64: what Put was asked to write, what List was asked for, and what it answers.
+	puts     []string
+	listed   []string
+	listArgs string
+}
+
+func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	body, err := io.ReadAll(in.Body)
+	if err != nil {
+		return nil, err
+	}
+	f.puts = append(f.puts, fmt.Sprintf("%s %s %d %s", aws.ToString(in.Key), aws.ToString(in.ContentType),
+		aws.ToInt64(in.ContentLength), body))
+	return &s3.PutObjectOutput{}, nil
+}
+
+func (f *fakeS3) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	f.listArgs = fmt.Sprintf("prefix %s after %s max %d", aws.ToString(in.Prefix), aws.ToString(in.StartAfter), aws.ToInt32(in.MaxKeys))
+	out := &s3.ListObjectsV2Output{}
+	for _, k := range f.listed {
+		out.Contents = append(out.Contents, types.Object{Key: aws.String(k), Size: aws.Int64(3), LastModified: aws.Time(time.Now())})
+	}
+	return out, nil
 }
 
 func (f *fakeS3) CopyObject(_ context.Context, in *s3.CopyObjectInput, _ ...func(*s3.Options)) (*s3.CopyObjectOutput, error) {

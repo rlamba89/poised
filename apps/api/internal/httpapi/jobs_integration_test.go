@@ -25,6 +25,9 @@ type jobsSummary struct {
 	AsOf                                   time.Time
 	Jobs, Reminders, NotResponding, Failed int
 	AutoArchives, Archived                 int // S22
+	// S64: the hospitals' retention jobs and the deployment's housekeeping, which a run from the
+	// testers' page runs too.
+	Retentions, Housekeepings int
 	// S58: the PROMs follow-ups opened with their message, reminded, Missed and closed.
 	PromsDue, PromsReminders, PromsMissed, PromsClosed int
 }
@@ -38,9 +41,10 @@ func runJobs(t *testing.T, c *apitest.Client, asOf time.Time) jobsSummary {
 	if !s.AsOf.Equal(asOf) {
 		t.Errorf("asOf %v, want %v", s.AsOf, asOf)
 	}
-	// A run from the testers' page runs every hospital's auto-archive too (S22); Jobs counts
-	// the follow-ups only, as these tests were written.
-	s.Jobs -= s.AutoArchives
+	// A run from the testers' page runs every hospital's auto-archive too (S22), and since S64 its
+	// retention and the deployment's housekeeping; Jobs counts the follow-ups only, as these tests
+	// were written.
+	s.Jobs -= s.AutoArchives + s.Retentions + s.Housekeepings
 	return s
 }
 

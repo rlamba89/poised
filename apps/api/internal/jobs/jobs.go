@@ -1,7 +1,10 @@
 // Package jobs runs the scheduled work (plan C2, session S16): each episode's follow-up, which
 // sends reminders on the hospital's days after the invite and marks it "not responding" on its
-// day (EPI-02; ORG-04's reminders.days and reminders.notRespondingDay); and each hospital's daily
-// auto-archive (S22, EPI-05), at 02:00 there, which archives what episode.ArchiveDue says is due.
+// day (EPI-02; ORG-04's reminders.days and reminders.notRespondingDay); each hospital's daily
+// auto-archive (S22, EPI-05), at 02:00 there, which archives what episode.ArchiveDue says is due;
+// each episode's care pathway (S58, widened in S60); each hospital's daily retention, at 03:00
+// there, which deletes what episode.DeleteDue says is due (S64, EPI-06); and one daily
+// housekeeping for the deployment (S64: orphan objects, old exports, dead staff sessions).
 //
 // Everything goes through one function, Runner.RunDue(ctx, now), which keeps nothing in memory
 // between calls and touches no local disk, so it runs the same anywhere:
@@ -34,6 +37,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
+	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
 
 // Runner runs the due jobs.
@@ -41,6 +45,10 @@ type Runner struct {
 	Pool        *pgxpool.Pool
 	Inviter     invite.Sender // sends the reminders, as invites are sent
 	DefaultZone string        // the deployment's time zone, for hospitals without their own (A-20)
+	// Storage is where the episodes' files are (S50): the retention job deletes a deleted
+	// episode's files, and the housekeeping clears what nothing names any more (S64). nil: neither
+	// runs, so a runner without the bucket never leaves a row with no files.
+	Storage storage.Storage
 }
 
 // Summary is what one RunDue did.
@@ -63,22 +71,47 @@ type Summary struct {
 	StepMessages int `json:"stepMessages"`
 	StepInvites  int `json:"stepInvites"`
 	StepFlags    int `json:"stepFlags"`
-	Failed       int `json:"failed"` // jobs that failed; each is tried again later
+	// S64 (EPI-06): the episodes deleted once the trust's years were up, the stored files that went
+	// with them, the patients' records and accounts that went with their last episode, and the
+	// daily housekeeping's orphan objects and dead staff sessions.
+	Retentions      int `json:"retentions"`    // hospitals' retention jobs run
+	Housekeepings   int `json:"housekeepings"` // the deployment's housekeeping runs
+	Deleted         int `json:"deleted"`
+	FilesDeleted    int `json:"filesDeleted"`
+	PatientsDeleted int `json:"patientsDeleted"`
+	AccountsDeleted int `json:"accountsDeleted"`
+	OrphanFiles     int `json:"orphanFiles"`
+	StaleSessions   int `json:"staleSessions"`
+	Failed          int `json:"failed"` // jobs that failed; each is tried again later
 }
 
 // maxPerRun bounds one RunDue, so a backlog can't run past a Lambda's time limit; the rest wait
 // for the next run.
 const maxPerRun = 500
 
-// RunDue runs every job due at now, one at a time. It returns an error only when
+// maxPerTestRun bounds the testers' "run the jobs as of" instead (MESSAGING=capture, local and QA
+// only, RunAllAsOf). Every hospital has a daily job of its own — two since S64 — so a local or QA
+// database with hundreds of hospitals (537 locally on 24 Dec, from the end-to-end runs) fills
+// maxPerRun with those alone and never reaches the episode's own job the tester is waiting for.
+// Nothing here runs on a schedule, so there is no time limit to keep to.
+const maxPerTestRun = 20_000
+
+// RunDue runs every job due at now, one at a time, up to maxPerRun. It returns an error only when
 // the jobs table itself can't be read or written; a job that fails is logged, counted in Failed
 // and tried again later.
 func (r Runner) RunDue(ctx context.Context, now time.Time) (Summary, error) {
+	return r.runDue(ctx, now, maxPerRun)
+}
+
+func (r Runner) runDue(ctx context.Context, now time.Time, most int) (Summary, error) {
 	sum := Summary{AsOf: now}
 	if err := r.addAutoArchives(ctx, now); err != nil {
 		return sum, err
 	}
-	for sum.Jobs < maxPerRun {
+	if err := r.addRetentions(ctx, now); err != nil {
+		return sum, err
+	}
+	for sum.Jobs < most {
 		ran, err := r.runOne(ctx, now, &sum)
 		if err != nil || !ran {
 			return sum, err
@@ -110,6 +143,12 @@ func (r Runner) runOne(ctx context.Context, now time.Time, sum *Summary) (bool, 
 	case "auto_archive":
 		sum.AutoArchives++
 		next, err = r.autoArchive(ctx, job.HospitalID.UUID, now, sum)
+	case "retention": // S64 (EPI-06): the trust's years are up
+		sum.Retentions++
+		next, err = r.retention(ctx, job.HospitalID.UUID, now, sum)
+	case "housekeeping": // S64: orphan objects, old exports, dead staff sessions
+		sum.Housekeepings++
+		next, err = r.housekeeping(ctx, now, sum)
 	default:
 		err = fmt.Errorf("unknown kind %q", job.Kind)
 	}
@@ -234,10 +273,17 @@ func (r Runner) RunAllAsOf(ctx context.Context, asOf time.Time) (Summary, error)
 	if err := r.addAutoArchives(ctx, asOf); err != nil {
 		return Summary{AsOf: asOf}, err
 	}
-	if err := db.New(r.Pool).MakeAutoArchivesDue(ctx, asOf); err != nil {
+	if err := r.addRetentions(ctx, asOf); err != nil {
 		return Summary{AsOf: asOf}, err
 	}
-	return r.RunDue(ctx, asOf)
+	q := db.New(r.Pool)
+	if err := q.MakeAutoArchivesDue(ctx, asOf); err != nil {
+		return Summary{AsOf: asOf}, err
+	}
+	if err := q.MakeRetentionDue(ctx, asOf); err != nil {
+		return Summary{AsOf: asOf}, err
+	}
+	return r.runDue(ctx, asOf, maxPerTestRun)
 }
 
 // autoArchive archives the hospital's episodes that are due (episode.ArchiveDue: N days after
@@ -313,7 +359,8 @@ func (r Runner) archive(ctx context.Context, e db.ListArchiveCandidatesRow, rule
 	}
 	defer tx.Rollback(ctx)
 	q := db.New(tx)
-	n, err := q.AutoArchiveEpisode(ctx, db.AutoArchiveEpisodeParams{ID: e.ID, Status: e.Status, LastActivityAt: e.LastActivityAt})
+	n, err := q.AutoArchiveEpisode(ctx, db.AutoArchiveEpisodeParams{ID: e.ID, Status: e.Status,
+		LastActivityAt: e.LastActivityAt, Now: now})
 	if err != nil || n == 0 {
 		return false, err
 	}

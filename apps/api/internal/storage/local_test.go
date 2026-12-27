@@ -281,8 +281,8 @@ func TestLocalMove(t *testing.T) {
 func TestRecorderMove(t *testing.T) {
 	var r Recorder
 	// OnMove runs just before a move, as a form posted again at that moment would (verification 2).
-	r.OnMove(func(from, to string) { r.Put(from, "image/png", []byte("swapped")) })
-	r.Put("uploads/m", "image/png", []byte("x"))
+	r.OnMove(func(from, to string) { r.Store(from, "image/png", []byte("swapped")) })
+	r.Store("uploads/m", "image/png", []byte("x"))
 	if err := r.Move(context.Background(), "uploads/m", "m"); err != nil {
 		t.Fatal(err)
 	}
@@ -290,14 +290,14 @@ func TestRecorderMove(t *testing.T) {
 		t.Errorf("OnMove's bytes weren't moved: %q", o.Head)
 	}
 	r.OnMove(nil)
-	r.Put("uploads/k", "image/png", []byte("x"))
+	r.Store("uploads/k", "image/png", []byte("x"))
 	if err := r.Move(context.Background(), "uploads/k", "k"); err != nil || r.Has("uploads/k") || !r.Has("k") {
 		t.Errorf("Move: %v", err)
 	}
 	if err := r.Move(context.Background(), "uploads/k", "k"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Move of nothing = %v", err)
 	}
-	r.Put("uploads/j", "image/png", []byte("y"))
+	r.Store("uploads/j", "image/png", []byte("y"))
 	if err := r.Move(context.Background(), "uploads/j", "k"); err == nil {
 		t.Error("moved over an object")
 	}

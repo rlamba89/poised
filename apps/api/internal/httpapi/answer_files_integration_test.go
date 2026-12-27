@@ -232,7 +232,7 @@ func TestHQFileOnBehalf(t *testing.T) {
 		}
 		var signed struct{ Key string }
 		r.Decode(t, &signed)
-		w.anon.Storage.Put(signed.Key, contentType, data)
+		w.anon.Storage.Store(signed.Key, contentType, data)
 		return c.Do("POST", form(h, ep, "/files"), map[string]any{"key": signed.Key, "name": name, "contentType": contentType, "size": len(data)})
 	}
 

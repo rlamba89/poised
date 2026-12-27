@@ -67,7 +67,7 @@ func recordReq(key, name, contentType string, size int, visibility string) map[s
 func addFile(t *testing.T, w *clinic, e apitest.Episode, name, contentType string, data []byte, visibility string) uuid.UUID {
 	t.Helper()
 	key := signUpload(t, w.clinician, w.a, e, name, contentType, len(data))
-	w.anon.Storage.Put(key, contentType, data)
+	w.anon.Storage.Store(key, contentType, data)
 	r := w.clinician.Do("POST", filesPath(w.a, e, ""), recordReq(key, name, contentType, len(data), visibility))
 	r.Want(t, http.StatusCreated)
 	var out struct{ ID uuid.UUID }
@@ -271,12 +271,12 @@ func TestRecordFile(t *testing.T) {
 		if !strings.HasPrefix(key, "uploads/") {
 			t.Fatalf("the form's key %s isn't a staging key", key)
 		}
-		w.anon.Storage.Put(key, pdfType, pdfBytes)
+		w.anon.Storage.Store(key, pdfType, pdfBytes)
 		body := recordReq(key, "ECG.pdf", pdfType, len(pdfBytes), "hospital")
 		w.clinician.Do("POST", filesPath(w.a, e, ""), body).Want(t, http.StatusCreated)
 		final := filesOf(t, w, e.ID)[0].Key
 		// The still-valid form posted again, with other bytes: it lands in staging, never on the recorded file.
-		w.anon.Storage.Put(key, pdfType, []byte("swapped text"))
+		w.anon.Storage.Store(key, pdfType, []byte("swapped text"))
 		refused(t, w.clinician.Do("POST", filesPath(w.a, e, ""), body), http.StatusConflict)
 		if len(filesOf(t, w, e.ID)) != 1 || !w.anon.Storage.Has(final) || w.anon.Storage.Has(key) {
 			t.Error("want one file, still in storage, and the second upload deleted")
@@ -285,11 +285,11 @@ func TestRecordFile(t *testing.T) {
 	t.Run("a form posted again while the record runs: the bytes moved are checked again, refused, nothing kept", func(t *testing.T) {
 		e := w.fx.Episode(t, w.hq, w.cara)
 		key := signUpload(t, w.clinician, w.a, e, "ECG.pdf", pdfType, len(pdfBytes))
-		w.anon.Storage.Put(key, pdfType, pdfBytes)
+		w.anon.Storage.Store(key, pdfType, pdfBytes)
 		// Between the first check and the move, the same form posted again with other bytes of the
 		// same size (verification 2, finding 1).
 		swapped := []byte("not a pdf, swap!!" + strings.Repeat("x", len(pdfBytes)-17))
-		w.anon.Storage.OnMove(func(from, to string) { w.anon.Storage.Put(from, pdfType, swapped) })
+		w.anon.Storage.OnMove(func(from, to string) { w.anon.Storage.Store(from, pdfType, swapped) })
 		defer w.anon.Storage.OnMove(nil)
 		r := w.clinician.Do("POST", filesPath(w.a, e, ""), recordReq(key, "ECG.pdf", pdfType, len(pdfBytes), "hospital"))
 		refused(t, r, http.StatusBadRequest)
@@ -308,7 +308,7 @@ func TestRecordFile(t *testing.T) {
 	t.Run("the move's reply lost after the copy: 500, and the copy is deleted too (no object without its row)", func(t *testing.T) {
 		e := w.fx.Episode(t, w.hq, w.cara)
 		key := signUpload(t, w.clinician, w.a, e, "ECG.pdf", pdfType, len(pdfBytes))
-		w.anon.Storage.Put(key, pdfType, pdfBytes)
+		w.anon.Storage.Store(key, pdfType, pdfBytes)
 		// S3's CopyObject made the copy, then its answer never came (S50 verification 3).
 		w.anon.Storage.FailAfterMove(context.Canceled)
 		defer w.anon.Storage.FailAfterMove(nil)
@@ -323,7 +323,7 @@ func TestRecordFile(t *testing.T) {
 	// uploaded is a signed and uploaded PDF on e, not yet recorded.
 	uploaded := func(t *testing.T, e apitest.Episode) string {
 		key := signUpload(t, w.clinician, w.a, e, "ECG.pdf", pdfType, len(pdfBytes))
-		w.anon.Storage.Put(key, pdfType, pdfBytes)
+		w.anon.Storage.Store(key, pdfType, pdfBytes)
 		return key
 	}
 	t.Run("no sign-in: 401", func(t *testing.T) {
@@ -380,7 +380,7 @@ func TestRecordFile(t *testing.T) {
 			{"ECG.pdf", pdfType, pdfBytes, "text/html"}, // stored as another type than declared
 		} {
 			key := signUpload(t, w.clinician, w.a, e, c.name, c.contentType, len(c.data))
-			w.anon.Storage.Put(key, c.stored, c.data)
+			w.anon.Storage.Store(key, c.stored, c.data)
 			r := w.clinician.Do("POST", filesPath(w.a, e, ""), recordReq(key, c.name, c.contentType, len(c.data), "hospital"))
 			refused(t, r, http.StatusBadRequest)
 			if !strings.Contains(r.Message(), "what's inside doesn't match its name") {
@@ -420,7 +420,7 @@ func TestRecordFile(t *testing.T) {
 		w := newClinic(t)
 		e := w.fx.Episode(t, w.hq, w.cara)
 		key := signUpload(t, w.clinician, w.a, e, "ECG.pdf", pdfType, len(pdfBytes))
-		w.anon.Storage.Put(key, pdfType, pdfBytes)
+		w.anon.Storage.Store(key, pdfType, pdfBytes)
 		turnFilesOff(t, w)
 		refused(t, w.clinician.Do("POST", filesPath(w.a, e, ""), recordReq(key, "ECG.pdf", pdfType, len(pdfBytes), "hospital")), http.StatusForbidden)
 		noFiles(t, w, e)
@@ -816,7 +816,7 @@ func TestFilesAudited(t *testing.T) {
 			var out struct{ Key string }
 			r.Decode(t, &out)
 			key = out.Key
-			w.anon.Storage.Put(key, pdfType, pdfBytes)
+			w.anon.Storage.Store(key, pdfType, pdfBytes)
 			return r
 		}, http.StatusOK},
 		{"file.upload", func() *apitest.Resp {

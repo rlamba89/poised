@@ -65,7 +65,7 @@ func patientUpload(t *testing.T, w *clinic, p *apitest.Client, e apitest.Episode
 	r.Want(t, http.StatusOK)
 	var form struct{ Key string }
 	r.Decode(t, &form)
-	w.anon.Storage.Put(form.Key, contentType, data)
+	w.anon.Storage.Store(form.Key, contentType, data)
 	return p.Do("POST", patientPath(e, "/files"), map[string]any{"key": form.Key, "name": name, "contentType": contentType, "size": len(data)})
 }
 
@@ -204,7 +204,7 @@ func TestPatientFiles(t *testing.T) {
 		r.Want(t, http.StatusOK)
 		var form struct{ Key string }
 		r.Decode(t, &form)
-		w.anon.Storage.Put(form.Key, "image/jpeg", jpgBytes)
+		w.anon.Storage.Store(form.Key, "image/jpeg", jpgBytes)
 		p.Do("POST", patientPath(e, "/files"), map[string]any{"key": form.Key, "name": "IMG_2041.jpg", "contentType": "image/jpeg",
 			"size": len(jpgBytes), "visibility": "hospital"}).Want(t, http.StatusCreated)
 		rows := filesOf(t, w, e.ID)
@@ -254,7 +254,7 @@ func TestPatientFiles(t *testing.T) {
 		}
 		// A key signed for another episode can't be recorded on this one.
 		key := signUpload(t, w.clinician, w.a, other, "Theirs2.pdf", pdfType, len(pdfBytes))
-		w.anon.Storage.Put(key, pdfType, pdfBytes)
+		w.anon.Storage.Store(key, pdfType, pdfBytes)
 		refused(t, p.Do("POST", patientPath(e, "/files"), map[string]any{"key": key, "name": "Theirs2.pdf", "contentType": pdfType, "size": len(pdfBytes)}),
 			http.StatusBadRequest)
 		if !w.anon.Storage.Has(key) {
@@ -420,7 +420,7 @@ func TestFileSharedMessage(t *testing.T) {
 		e := episode("Fails", "07700 900504", "fails@example.org")
 		msgs.FailWith(errors.New("made-up outage"))
 		key := signUpload(t, w.clinician, w.a, e, "A.pdf", pdfType, len(pdfBytes))
-		w.anon.Storage.Put(key, pdfType, pdfBytes)
+		w.anon.Storage.Store(key, pdfType, pdfBytes)
 		w.clinician.Do("POST", filesPath(w.a, e, ""), recordReq(key, "A.pdf", pdfType, len(pdfBytes), "shared")).Want(t, http.StatusCreated)
 		msgs.FailWith(nil)
 		if n := lastNote(t, w, e.ID); n != `"File shared" message not sent. The text message couldn't be sent. The email couldn't be sent.` {

@@ -16,7 +16,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -43,8 +45,10 @@ type Local struct {
 const LocalPrefix = "/api/dev/storage"
 
 // keyRe is a files.Key, or its staging key (files.StagingKey: uploads/ first): three lower-case
-// uuids. Nothing else is ever a path here.
-var keyRe = regexp.MustCompile(`^(uploads/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){2}$`)
+// uuids; or an export's key (ExportKey: exports/ and two). Nothing else is ever a path here.
+const uuidRe = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
+
+var keyRe = regexp.MustCompile(`^((uploads/)?` + uuidRe + `(/` + uuidRe + `){2}|` + ExportPrefix + uuidRe + `/` + uuidRe + `)$`)
 
 var errBadKey = errors.New("storage: not a file key")
 
@@ -168,6 +172,72 @@ func (l *Local) Move(_ context.Context, from, to string) error {
 		return err
 	}
 	return nil
+}
+
+// Put writes the object, replacing anything at the key: into a temporary file first, so a body
+// that doesn't match its size leaves nothing behind.
+func (l *Local) Put(_ context.Context, key, contentType string, size int64, body io.Reader) error {
+	dest, err := l.path(key)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".put-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // gone once renamed, or on an error
+	n, err := io.Copy(tmp, io.LimitReader(body, size+1))
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if n != size {
+		return fmt.Errorf("storage: %s got %d bytes, not the %d its size says", key, n, size)
+	}
+	if err := os.WriteFile(dest+".type", []byte(contentType), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dest)
+}
+
+// List walks the folder. The type kept beside each object (".type") is never an object itself.
+func (l *Local) List(_ context.Context, prefix, after string, max int) ([]Entry, error) {
+	var out []Entry
+	err := filepath.WalkDir(l.Dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || strings.HasSuffix(path, ".type") || strings.Contains(d.Name(), ".put-") || strings.Contains(d.Name(), ".upload-") {
+			return nil
+		}
+		rel, err := filepath.Rel(l.Dir, path)
+		if err != nil {
+			return err
+		}
+		key := filepath.ToSlash(rel)
+		if !strings.HasPrefix(key, prefix) || key <= after {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		out = append(out, Entry{Key: key, Size: info.Size(), Modified: info.ModTime()})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(a.Key, b.Key) })
+	if len(out) > max {
+		out = out[:max]
+	}
+	return out, nil
 }
 
 func (l *Local) Delete(_ context.Context, key string) error {
