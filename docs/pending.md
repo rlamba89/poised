@@ -57,6 +57,63 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S64's build (24–27 Dec; [build notes](sessions/S64-retention/build-notes.md); none blocking)
+
+- **The retention period is one number for the whole trust, and the clock doesn't know the
+  patient's age.** The NHS Records Management Code keeps **children's and young people's records
+  until their 25th birthday (26th if they were 17 when treatment ended)**, and records involving an
+  implant or a medical device for 10 years — neither of which `retentionYears` can express. A trust
+  that treats children would have to set the longer number for everyone. **Rahul and the clinical
+  safety officer to decide** before a trust with children's records goes live (S68).
+- **The jobs Lambda can't yet delete from the files bucket** (§3, S53's own item): the retention
+  job's file deletions and the orphan sweep will fail on AWS until FilesStack grants it. S70.
+- **A whole trust's audit export is capped at 400 MB** (§4, the audit log's item): the local
+  database's Trust A log is 3.25 GB, almost all of it "Listed episodes" rows naming every episode.
+  Narrower filters work; a whole-log export of that size needs the jobs Lambda to make the file.
+- **The deletion writes no audit row:** no request makes it, so the `episode_tombstones` row is its
+  only record. If the DPO wants deletions in the audit log too, that is a small addition.
+- **Nothing is deleted while the trust or the hospital is suspended** (as nothing is archived,
+  ORG-03). A trust suspended for years keeps its records past its own retention period; the "Due for
+  deletion" screen would show them overdue.
+- **The housekeeping job looks at up to 5,000 objects a run, and starts at the beginning of the key
+  space every time** (S64 verification 2): `sweepStorage` resets its cursor to `""` on each run, so a
+  bucket holding 5,000 recorded files would have the same first 5,000 keys examined daily and
+  `uploads/` and `exports/` never reached at all. It costs nothing today — on AWS both prefixes have
+  their own one-day S3 lifecycle rule, and a local store is dev-only — but the sweep's unique job
+  (an object whose `files` row has gone) would not get done on a big bucket. The fix is to carry
+  `after` across runs, or to list only the prefixes that can hold an orphan.
+- **The stored files are deleted before the episode is re-read under its lock** (S64 verification 2,
+  `internal/jobs/retention.go`). `deleteEpisode` deletes the objects, then takes
+  `LockEpisodeForDelete` and re-checks the status and the hold, while the decision itself came from
+  a snapshot taken at the start of the run — so a **Keep this record** or an un-archive in the
+  seconds between the two keeps the record and loses its files. Once a day, at 03:00 at the
+  hospital, so nobody will hit it; but the hold is there to stop exactly that kind of irreversible
+  loss. The fix is to take the lock and re-check **before** deleting the objects, which keeps the
+  crash-safety the order was chosen for (a run that dies mid-way leaves the episode still due, and
+  the next run deletes it, a missing object being no error). Worth folding into S70, which has to go
+  back to this job for the Lambda's bucket rights anyway.
+- **Three comments in the retention code say the opposite of what it does** (S64 verification 2),
+  left over from verification 1's F-2 fix: `apps/web/src/features/retention/retention.ts` and
+  `retention.test.ts` say only "Show every archived episode" is capped, and
+  `apps/api/internal/httpapi/retention_integration_test.go` says "the 90-day list is never cut", when
+  `capRetention` deliberately caps both. `internal/storage/storage.go`'s `ExportPrefix` comment also
+  says the prefix stops the housekeeping taking an export for an orphan, while the job treats it as
+  one on purpose, under one rule. Comments only.
+- **The cut-off note's count has no thousands separator** (S64 test report 4, exploring): "Showing
+  the 200 most recently archived of 10206." A trust with tens of thousands of archived episodes
+  reads a long run of digits. Cosmetic. If it is ever grouped, it must use the locale from
+  `GET /api/config` (A-20), never a literal, and the words are asserted word for word by
+  `apps/web/src/features/retention/retention.test.ts`.
+- **The default (90-day) list's own cut-off wording has never been seen on screen** (S64 test
+  report 4, T-18 step 5): the local database's round-1 run as of 2034 archived everything with
+  `archived_at` in 2034, so with 8 years nothing at all falls due inside the next 90 days and no
+  setting can change that. The sentence is unit-tested (`moreWords`) and shares its code with the
+  ticked list's, which was checked in the browser.
+- **Running the jobs "as of" a later date sweeps that day's audit exports early** (S64 test reports
+  3 and 4). Deliberate: `housekeeping` reads the **real** clock only for `staff_sessions`, so a
+  tester's "run as of 2035" can't sign everyone out, while the orphan-object sweep reads the as-of
+  clock like every other job — on a real deployment the jobs only ever run on the real clock.
+
 ### From S61's build (21 Dec; [build notes](sessions/S61-pathway-messages/build-notes.md); none blocking)
 
 - **An un-archived episode's waiting invite isn't sent by the pathway.** Cancelling or archiving ends every one of the episode's jobs (S22), and un-archive doesn't start them again — which is S22's own rule for the invite and its reminders. So an episode un-archived before its HQ step's day needs staff to press **Send invite now**; the card still offers it. Starting the pathway job again on un-archive is a small change if it ever matters.
@@ -91,7 +148,7 @@ docker compose up -d --force-recreate db
 
 ### From S59's verification (13 Dec, verification 1; neither blocking, neither a fault today)
 
-- **`tasks.created_by_proms`'s `ON DELETE SET NULL` can never run** (migration 00049). Setting it to NULL leaves a review task with none of its three creator columns set, which `tasks_creator_check` (`num_nonnulls(...) = 1`) refuses, so deleting the follow-up form raises a check violation rather than keeping the task, as the migration's comment says it would. Nothing can reach it today (only unstarted follow-ups are ever deleted, and a review task exists only for a submitted one, and no episode is ever deleted), but **C10's retention deletion will**: either delete the task with the form, or let the check allow a task with no creator at all.
+- ~~**`tasks.created_by_proms`'s `ON DELETE SET NULL` can never run** (migration 00049).~~ **Done in S64** (migration 00053): the key is now `ON DELETE CASCADE`, so a PROMs review task goes with the form it came from and with its episode. Tried with the old key put back: an episode's delete does **not** hit it on Postgres 17, because a statement's cascades are queued first in, first out and the task row has already gone when the SET NULL fires — but that order holds only while the `episode_forms` foreign key is older than the `tasks` one, which nothing promises ([S64 build notes](sessions/S64-retention/build-notes.md)).
 - **The report's "Patients" counts episodes, not people**, so a patient with two episodes for the same procedure at the same hospital counts twice, and that is what the fewer-than-5 suppression is decided on. Suppression also looks only at the group's size, so an unsuppressed group whose "Scores compared" is 1 shows that one patient's baseline and follow-up as the averages. Neither leaks anything the reader can't already open (the report is only for the trust's own whole-trust super clinicians and admins), and both follow the brief's own wording, but a tighter rule — distinct patients, and suppress the averages under the same minimum — is worth a thought if the report is ever shared more widely.
 - **The report reads one row per follow-up form and groups them in Go.** Fine for a trust's procedure over a date range (hundreds to low thousands of rows), and it keeps the measure — which number is compared, and how it is rounded — in `internal/proms` instead of in SQL. If a very large trust ever makes this slow, move the counts into the query and keep only the averages in Go.
 
@@ -244,14 +301,14 @@ docker compose up -d --force-recreate db
 
 ### From S53's build (18 Nov; [build notes](sessions/S53-files-bucket-aws/build-notes.md); none blocking)
 
-- **The jobs Lambda has `FILES_BUCKET` but no right to it** (Go's strict config needs it to start). C10's retention job, which must delete a removed episode's objects, will need `s3:DeleteObject` on the bucket for the jobs Lambda (FilesStack's policy).
+- **The jobs Lambda has `FILES_BUCKET` but no right to it** (Go's strict config needs it to start). **S64 built the retention job that needs it** (it deletes a deleted episode's objects and sweeps orphans), so on AWS the jobs Lambda needs `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and `s3:ListBucket` on the bucket (FilesStack's `ApiFilesAccess` policy, which today names staff-api and patient-api only). **Until then the retention job on AWS will fail its storage calls and be tried again**, which is why it deletes the files before the row. S70.
 - **The presigned links last as long as the Lambda's own credentials at most**: a form (15 minutes) or a link (5 minutes) signed just before the function's role credentials are renewed stops working when they expire. AWS renews them well ahead, so it hasn't been seen; a "Try again" covers it.
 - **J12 fails when run against QA from the Mac** (6 tests, every time; they pass locally and in the pipeline, which runs inside AWS): its `add` helper (`e2e/journeys/test_j12_observations.py`) clicks **Save reading** and doesn't wait for the save, so with a slow network the next reading's clicks are lost. Fix: wait for the save to finish in `add` (e.g. the new row, or the form ready again). Not S53's (test-only, before S53).
 - **Emptying QA's bucket before `make destroy-stacks`** is a hand step (infra/README.md): no auto-delete function, so nothing but the two APIs can delete files.
 
 ### From S53's verification (19 Nov; [verify.md](sessions/S53-files-bucket-aws/verify.md); none blocking)
 
-- **A Lambda timeout between the copy and the commit leaves an object with no row** at its final key, where no lifecycle rule applies (`httpapi/files.go` `keepUpload`: the cleanup is a deferred function, which doesn't run when Lambda stops the function). Narrow. C10: a retention job that compares the bucket's objects with the `files` rows.
+- ~~**A Lambda timeout between the copy and the commit leaves an object with no row** at its final key, where no lifecycle rule applies.~~ **Done in S64:** the daily housekeeping job removes any object over a day old that no `files` row names (`internal/jobs/retention.go` `sweepStorage`).
 - **The move has no time limit while it holds the episode's lock** (`context.WithoutCancel` drops the deadline too). Lambda's 25 s limit bounds it today; wrap it in `context.WithTimeout`.
 - **A copy the SDK sends again answers 412** (`storage/s3.go` `Move`, `If-None-Match: *`), so the record is a 500, both objects are deleted and the user uploads again. To do better: on 412, check the object at the final key and carry on if it's this upload's.
 - **C10: versioning on the files bucket.** Both APIs may delete any object, and a wrong delete of a recorded file can't be undone. Decide with retention and KMS.
@@ -279,7 +336,7 @@ docker compose up -d --force-recreate db
 
 - ~~**Don't push S50 before S53 is ready (QA would stop starting).** With `CONFIG_STRICT` (AWS) the API now needs `STORAGE=s3` and `FILES_BUCKET`, and refuses the local store; QA's stacks don't set them until S53 adds the bucket. Push S50–S52 together with S53, or have S53's infra change first.~~ *S53 (18 Nov): QA's stacks set them; push S50–S53 together.*
 - **C10, the hazard and security logs: A-14 (no virus scan).** Record the accepted risk and its mitigations as built: the type list (PDF, JPG, PNG, HEIC, DOC, DOCX) checked by extension and declared type before an upload is signed, the upload's policy pinning the type and 25 MB, the first bytes checked against the type's signature when the file is recorded (a mismatch is deleted and refused); every download an attachment (`Content-Disposition: attachment`, `nosniff`), never shown inside our site, served from S3's domain on AWS (S53). Known limit: a DOCX is only checked to be a zip, and a PDF's or Word file's insides aren't scanned (macros, scripts).
-- **C10, retention:** a removed file stays in storage (S50 answers 2); the retention job must delete the storage objects with the episode's rows (the `files` rows go with the episode; their objects don't, on their own). Every recorded object has its row (a refused record deletes its upload, S50 verification 1).
+- ~~**C10, retention:** a removed file stays in storage (S50 answers 2); the retention job must delete the storage objects with the episode's rows.~~ **Done in S64:** the retention job deletes the episode's objects **before** its rows, so a run that dies half-way is safe to run again.
 - ~~**S53: a lifecycle rule on the bucket's `uploads/` prefix**~~ *Built in S53 (Rahul, 18 Nov: `uploads/` only, 1 day).* (S50 verification 1): an upload form writes only under `uploads/` (the staging key); recording moves the file to its final key. An upload posted but never recorded (the tab closed) stays under `uploads/`, so expire it there after a day. Locally such files stay in `apps/api/local-files/uploads/` (harmless; delete the folder at will).
 - ~~**S53: the patient-api Lambda needs the bucket too**~~ *Done in S53: both APIs, J13's patient half passed on QA (18 Nov); the real iPhone is S53's hand check H-2.* (S51): the patient's routes (`/api/p/episodes/{eid}/files…`) sign uploads and downloads and move and read the uploads, so give the patient-api function `STORAGE=s3`, `FILES_BUCKET` and the same S3 permissions as staff-api, and check a patient's upload and download on QA on a real iPhone (Take a photo, a HEIC, the download).
 - **S53: check S3's own error page in the download frame** (S50 verification 1): Download loads the signed link in a hidden frame; an attachment loads nothing, an error page loads and the card says "The file couldn't be downloaded. Try again." Proven on Chromium locally (J13); check an expired S3 link on QA, and on Safari. *S53: J13 now matches S3's link too, but the answer is still the test's own 403, and the expired-link checks on QA used `curl`; S3's real error page in the frame is S53's hand check H-2, in Safari and Chrome (S53 verification 1, finding 1).*
@@ -991,14 +1048,14 @@ docker compose up -d --force-recreate db
     - **The journeys assume the seeded Sam Superadmin is staff of no trust.** Test report 3 left him admin of QA Trust Seven, so his sign-in went to that hospital and two J6 journeys failed until `make seed` (which resets the demo users' memberships) was run. Run `make seed` before `make e2e` after a manual test round.
   - **Email subjects and per-status messages (EPI-08)** aren't settings yet; add them with the sessions that send them (S14–S16, C3).
 - **The audit log (S11)** ([build notes](sessions/S11-audit-log/build-notes.md)):
-  - **The CSV export has no size limit and is buffered twice** (`writeAuditCSV`, then the "no row, no data" hold in `heldResponse`). The full local export is already **5.6 MB**; on AWS it will pass **Lambda's 6 MB response limit**. Before the AWS phase (S06/S17): export to S3 and return a pre-signed link, or stream it (writing the export's row first). (S11 verification 1, finding 5.) **It happened on QA, 22 Dec** (Trust A's whole log; a 500): S64 fixes it ([brief](sessions/S64-retention/brief.md)).
+  - ~~**The CSV export has no size limit and is buffered twice**~~ **Done in S64 (NFR-07):** Go writes the CSV to the private file storage a page of rows at a time and answers with a five-minute download link, so nothing holds the whole log. **What is left:** an export is capped at 400 MB (under a Lambda's `/tmp`), past which the caller is asked to narrow the filters. A trust whose **whole** log is bigger than that — the local database's Trust A is 3.25 GB, almost all of it "Listed episodes" rows naming every episode (S49a) — can only be exported in parts. Making the file in the jobs Lambda, with a streaming multipart upload, and having the page wait for it is the fix if a real trust ever needs it ([S64 build notes](sessions/S64-retention/build-notes.md) has the measurements).
   - **Export CSV is a plain download link** (`AuditPage.tsx`): a 400, 403 or 500 is saved as a file holding `{"error": …}`, and the page says nothing. Fetch it and show the error instead, when convenient (finding 6).
   - **The audit insert is a separate statement after the handler's own write** (`audited`): if it fails after a POST saved, the user gets a 500 for a change that happened and a retry duplicates the patient, episode or note; if a handler panics after saving, `recoverPanics` answers 500 and no row is written. Rare; the root fix is writing the row in the handler's transaction when handlers move to transactions, and a deferred status-500 row would close the panic case (finding 7).
   - **`heldResponse` hides the real writer** from `http.MaxBytesReader`, so an oversized body doesn't mark the connection to close. Harmless today; add an `Unwrap` or pass the real writer to the reader (finding 8).
   - **The screen shows the newest 500 rows** with no paging; the CSV has them all.
   - **Rows don't record the IP address or browser.** Add them if a trust or the DSPT asks.
   - **The "Who" filter's list is a `DISTINCT` over the trust's whole log** (`ListAuditUsers`); add an index or read it from memberships plus removed staff when the log is large.
-  - **Retention isn't built:** nothing is deleted (Rahul, 12 Oct). Deleting rows past the trust's retention period needs a deliberate change to the append-only trigger.
+  - **The audit log is never deleted**, and S64's retention doesn't touch it: it holds ids only and has no foreign key to a patient or an episode, so a deleted episode's rows stay (with a test). Whether a trust's log should itself be trimmed one day is Rahul's and the DPO's.
   - **Found by S11's test report 1** (cosmetic; [test-report-1.md](sessions/S11-audit-log/test-report-1.md)):
     - **The CSV's Patients column has names only,** while the screen shows "Name (hospital number)". The record IDs have their own column; add the hospital number to the CSV if admins want it (`writeAuditCSV` in `audit.go`).
     - **The Audit screen's Who dropdown is as narrow as its field,** so "Name (email)" options wrap onto two lines (`AuditPage.tsx`; e.g. Mantine `comboboxProps={{ width: "target" }}` → a wider dropdown).

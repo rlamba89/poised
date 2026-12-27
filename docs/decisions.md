@@ -33,6 +33,92 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 24 Dec 2026: S64 built and tested, deleting old records and the audit log's export
+
+**Tested 27 Dec** ([test report 4](sessions/S64-retention/test-report-4.md), all 19 cases run passed
+after four rounds, nothing to fix and no hand checks; five destructive or storage-breaking cases were
+not re-run because nothing under them had changed). **Verification 1 (26 Dec) found two problems on
+the Due for deletion screen** ([verify.md](sessions/S64-retention/verify.md)), both fixed the same day
+(the last two bullets below) and both re-proved in the browser by report 4 (T-17 and T-18).
+**Verified 27 Dec** ([verification 2](sessions/S64-retention/verify.md), **no findings**: both
+findings re-proved fixed in Chrome, the five cases of all three routes and of the export run against
+the live API, and three things recorded in [pending.md](pending.md) as notes — the orphan sweep
+restarting at the beginning of the key space each run, the files going before the episode is re-read
+under its lock, and three comments left contradicting the code after the F-2 fix).
+[Build notes](sessions/S64-retention/build-notes.md).
+
+- **The retention clock is a column, `episodes.archived_at`**, set exactly while the episode is
+  archived (a check constraint), not a read of the status history: a deletion can't be undone, so
+  one value the database checks is worth more than a derived one. Un-archiving clears it, which is
+  how "un-archiving stops the clock" is kept honest.
+- **Files first, then the row, then the tombstone.** A run that dies half-way is safe to run again,
+  because a missing object is no error, while a row deleted before its files would leave files
+  nothing names. The tombstone (`episode_tombstones`, migration 00053) holds ids and dates only, is
+  frozen by a trigger, and its `patient_id` has **no foreign key**, because the patient's record goes
+  with their last episode at the trust.
+- **`tasks.created_by_proms` is now `ON DELETE CASCADE`** (pending.md's own item, S59's
+  verification). Tried with the old `SET NULL` put back: an episode's delete does **not** hit the
+  creator check on Postgres 17, because a statement's cascades are queued first in, first out and
+  the task row has already gone when the SET NULL fires. That order holds only while the
+  `episode_forms` foreign key is older than the `tasks` one, which nothing promises. Two other keys
+  really did refuse the delete: `login_links.episode_id` and `login_links.patient_id` had no action,
+  and `patient_sessions.link_id` followed them.
+- **The daily housekeeping is one job for the deployment** (orphan objects over a day old with no
+  `files` row, the audit log's exports past their day, and the `staff_sessions` rows nothing would
+  accept any more, which S63 left for ever). **The staff-session sweep uses the real clock, not a
+  run's "as of" time**, because `requireUser` judges a session by the real clock too and a tester's
+  "run the jobs as of 2035" would otherwise sign them out of a live session.
+- **The audit log's export is written to the private file storage and answered as a five-minute
+  download link** (NFR-07), a page of rows at a time, with its own key prefix (`exports/…`) and a
+  day's life (an S3 lifecycle rule; the housekeeping job for a local store). It used to be built in
+  memory and returned, which a Lambda refuses over 6 MB (QA, 22 Dec).
+  - **The index is what makes paging work:** `audit_log (org_id, at DESC, id DESC)` and a whole-row
+    comparison. The first version filtered instead of seeking and was quadratic — 87 ms a page
+    150,000 rows in, 156 pages.
+  - **Measured** (local, 24 Dec): ordinary rows go at about **80,000 a second** (57,841 rows and
+    12.6 MB in 0.7 s; Trust B's whole log, 12,877 rows and 28.4 MB, in 0.3 s), so a real trust's
+    whole log is seconds, well inside API Gateway's 30. **The local database's Trust A log is
+    311,179 rows and 3.25 GB and takes 52 s**, almost all of it "Listed episodes" rows naming every
+    one of 3,600 episodes (S49a keeps every id, Rahul 14 Nov) — which no design would answer in 30
+    seconds, and which wouldn't fit a Lambda's 512 MB `/tmp` either. So the export is **capped at
+    400 MB** and asks for narrower filters past it, rather than timing out. *Builder's decision,
+    24 Dec; Rahul to confirm.*
+- **A refusal belongs to the row that caused it, not the top of the page** (test report 2). **Keep
+  this record** put its 422 in a page-level alert; with hundreds of archived episodes listed, an
+  admin who had scrolled or searched to a row saw nothing happen at all. The page now keeps the
+  load error and the change error apart, and draws the change error inside the Keep cell of the one
+  row it belongs to. Worth copying anywhere a table's rows each have their own action.
+- **A list that reloads from several triggers needs a request counter.** Ticking "Show every
+  archived episode" and pressing **Show** while the first request was in flight left whichever
+  answer came back last on screen, so the searched episode was simply absent until the admin pressed
+  **Show** again. One `useRef` counter, incremented when a request starts and compared before the
+  answer is written, fixes it: the Go equivalent of dropping a reply with a stale sequence number.
+- **The words have to say the rule.** The over-long keep reason was refused with "under 1000
+  characters" while exactly 1,000 is accepted (test report 3, found while exploring). The message is
+  now "Keep the reason to 1000 characters or fewer." and the integration test asserts it word for
+  word beside both statuses, so the limit and its words can't drift apart.
+- **A trust-wide list links through `hospitalBase(trust.id, row.hospitalId)`, never the page's own
+  `base`** (verification 1, F-1). Due for deletion lists the whole trust's archived episodes and has
+  a Hospital column, but each patient's name linked to the hospital in the address bar, so every row
+  from another hospital opened "Episode not found." — the episode's route is hospital-scoped. The
+  episode list's All hospitals rows already did it the right way (`EpisodeList.tsx`). **Test it from
+  the other hospital:** every test and every manual case had put the episode at Hospital A1 while
+  looking from Hospital A1, which is why three rounds missed it.
+- **Both retention lists are capped at 200, and the page is told how many matched** (verification 1,
+  F-2). The cut-off note used to describe the "Show every archived episode" list whichever list it
+  sat above, telling an admin of the 90-day list to untick a box that wasn't ticked. The 90-day list
+  is **not** bounded by its 90 days — eight years of archives at a busy trust is tens of thousands of
+  episodes, and hundreds can fall due in one quarter — so uncapping it would send them all in one
+  response and name every patient in one audit row. Instead `matched` comes with the page and each
+  list has its own words, the 90-day one pointing at the Patient box. *Builder's decision, 26 Dec.*
+- **The NHS Records Management Code** (NHS England; checked 24 Dec, from search summaries — the
+  pages themselves are blocked to this machine, so **confirm before go-live**): **8 years** for adult
+  health records not covered elsewhere, counted from when the record stops being in use; **10 years**
+  with an implant or a medical device; **until the 25th birthday (26th if they were 17 when
+  treatment ended)** for children's and young people's records; the periods are **minimums** and the
+  organisation holding the record decides. Our default of 8 and "the trust sets it" match it; **one
+  number per trust can't express the children's rule**, which is now in [pending.md](pending.md).
+
 ### 24 Dec 2026: S64 answered, deleting old records
 
 - **Deleted automatically once the trust's years are up, counted from the day the episode was archived** ([answers](sessions/S64-retention/answers.md)). The patient's record goes with their last episode at the trust; a whole-trust admin sees what's due in the next 90 days and can keep a record, with a reason. *Rahul.* Why delete at all: personal data mustn't be kept for longer than it's needed (UK GDPR's storage limitation), and the Settings page already says it happens. Turned down: an admin approving every deletion, because records would stay too long if nobody looked at the list.
