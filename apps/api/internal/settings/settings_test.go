@@ -562,3 +562,24 @@ func TestReviewTeamIsOneOfTheThreeTeams(t *testing.T) {
 		t.Errorf("the refusal names the teams: %q", msg)
 	}
 }
+
+// S64 test report 1, F1: the help text sat right above the new "See what's due for deletion" link
+// and still described the pre-S64 rule — "from the end of an episode", and a confirmation step
+// that doesn't exist (Rahul, 24 Dec: no one approves each deletion).
+func TestRetentionYearsHelpSaysTheS64Rule(t *testing.T) {
+	d, ok := Lookup("retentionYears")
+	if !ok {
+		t.Fatal("retentionYears is missing")
+	}
+	if !strings.Contains(d.Help, "archived") {
+		t.Errorf("the years are counted from the day the episode was archived: %q", d.Help)
+	}
+	if !strings.Contains(d.Help, "automatically") {
+		t.Errorf("the deletion is automatic, and the help should say so: %q", d.Help)
+	}
+	for _, wrong := range []string{"from the end of an episode", "confirms it"} {
+		if strings.Contains(d.Help, wrong) {
+			t.Errorf("the help still says %q: %q", wrong, d.Help)
+		}
+	}
+}

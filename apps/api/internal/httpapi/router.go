@@ -76,7 +76,7 @@ func newServer(d Deps) *server {
 		AppURL: d.Config.Country.AppURL, PhoneCountry: d.Config.Country.PhoneCountry}
 	s := &server{pool: d.Pool, q: db.New(d.Pool), secret: []byte(d.Config.TokenSecret), cfg: d.Config,
 		cognito: d.Cognito, clock: d.Clock, sms: d.SMS, email: d.Email, eval: d.Evaluator, storage: d.Storage, inviter: inviter,
-		jobs: jobs.Runner{Pool: d.Pool, Inviter: inviter, DefaultZone: d.Config.Country.TimeZone}}
+		jobs: jobs.Runner{Pool: d.Pool, Inviter: inviter, DefaultZone: d.Config.Country.TimeZone, Storage: d.Storage}}
 	if pool := d.Config.Cognito; pool.Enabled() {
 		keys := d.CognitoKeys
 		if keys == nil {
@@ -181,6 +181,13 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/o/{oid}/staff/{uid}/access/{scope}", org(s.removeStaffAccess))
 	// S63: end every session the person has open, wherever they are signed in (NFR-04).
 	mux.HandleFunc("POST /api/o/{oid}/staff/{uid}/sign-out", org(s.audited("session.end_all", s.signOutStaffEverywhere)))
+
+	// Due for deletion (S64, EPI-06): whole-trust admins only; reading it and keeping a record are
+	// audited, because both name patients. The deletion itself is the job's, and its record is the
+	// tombstone.
+	mux.HandleFunc("GET /api/o/{oid}/retention", org(retentionAdmin(s.audited("retention.list", s.listRetention))))
+	mux.HandleFunc("POST /api/o/{oid}/retention/{eid}/hold", org(retentionAdmin(s.audited("retention.hold", s.holdRetention))))
+	mux.HandleFunc("DELETE /api/o/{oid}/retention/{eid}/hold", org(retentionAdmin(s.audited("retention.release", s.releaseRetention))))
 
 	// The audit log (S11): whole-trust admins only; ?format=csv exports it. Reading it is audited too.
 	mux.HandleFunc("GET /api/o/{oid}/audit", org(auditAdmin(s.audited("audit.view", s.listAudit))))

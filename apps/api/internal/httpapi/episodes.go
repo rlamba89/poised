@@ -258,7 +258,13 @@ func (s *server) loadEpisode(w http.ResponseWriter, r *http.Request) (db.GetEpis
 	}
 	row, err := s.q.GetEpisode(r.Context(), db.GetEpisodeParams{ID: eid, HospitalID: hospitalID(r)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, episodeNotFound)
+		// It may have been deleted once the trust's retention period was up (S64, EPI-06): the
+		// tombstone says so, which is more use than "not found".
+		msg := episodeNotFound
+		if deleted := s.deletedMessage(r, eid); deleted != "" {
+			msg = deleted
+		}
+		writeError(w, http.StatusNotFound, msg)
 		return row, false
 	}
 	if err != nil {

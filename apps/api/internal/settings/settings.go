@@ -161,7 +161,9 @@ const (
 // Defs is every setting, in the order screens show them.
 var Defs = []Def{
 	{Key: "retentionYears", Label: "Keep episode data for (years)", Group: gTrust, Level: TrustOnly, Kind: Int,
-		Help:    "After this many years from the end of an episode, its data is deleted (EPI-06). The trust, as controller, confirms it.",
+		// S64 (Rahul, 24 Dec): the clock starts the day the episode was archived, and no one
+		// approves each deletion. The old wording promised a confirmation step that never comes.
+		Help:    "An episode's data is deleted automatically once this many years have passed since the day it was archived (EPI-06). The trust, as controller, chooses the number; to stop one record going, keep it on the Due for deletion screen.",
 		Default: j(8), Min: 1, Max: 100},
 
 	// S46 answers 1: the platform's ranges until the trust's admins set their own (hospitals follow).
