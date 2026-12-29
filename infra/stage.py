@@ -53,13 +53,15 @@ class PoisedStage(cdk.Stage):
             **own,
         )
         # The files bucket (S53), after WebStack: its CORS allows the web address only. It grants
-        # staff-api and patient-api its use here, so ApiStack names the bucket only (no cycle).
+        # staff-api and patient-api its use here, and the jobs Lambda the right to list and delete
+        # (S64), so ApiStack names the bucket only (no cycle).
         self.files = FilesStack(
             self,
             "files",
             env=env,
             app_url=self.web.app_url,
             roles=[self.api.functions[fn].role for fn in ("staff-api", "patient-api")],
+            jobs_role=self.api.functions["jobs"].role,
             stack_name=f"poised-{env.name}-files",
             **own,
         )

@@ -4,8 +4,9 @@ presigned POST the browser uploads with (its policy pins the key, the type and 1
 a 5-minute presigned GET that downloads as an attachment from S3's own address, never ours
 (apps/api/internal/storage, S3).
 
-It comes after WebStack (the CORS rule allows the web address only) and grants staff-api and
-patient-api the bucket's use here, so ApiStack only names it (FILES_BUCKET) and there's no cycle."""
+It comes after WebStack (the CORS rule allows the web address only) and grants the functions the
+bucket's use here (staff-api and patient-api; the jobs Lambda to list and delete only, S64), so
+ApiStack only names it (FILES_BUCKET) and there's no cycle."""
 
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ class FilesStack(cdk.Stack):
         env: Environment,
         app_url: str,
         roles: Sequence[iam.IRole],
+        jobs_role: iam.IRole,
         **kwargs,
     ) -> None:
         super().__init__(scope, id, **kwargs)
@@ -89,6 +91,18 @@ class FilesStack(cdk.Stack):
                     actions=["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
                     resources=[self.bucket.arn_for_objects("*")],
                 ),
+                iam.PolicyStatement(actions=["s3:ListBucket"], resources=[self.bucket.bucket_arn]),
+            ],
+        )
+
+        # The jobs Lambda (S64): retention deletes a deleted episode's files, and housekeeping lists
+        # the bucket and deletes what nothing names. It never reads or writes a file.
+        iam.Policy(
+            self,
+            "JobsFilesAccess",
+            roles=[jobs_role],
+            statements=[
+                iam.PolicyStatement(actions=["s3:DeleteObject"], resources=[self.bucket.arn_for_objects("*")]),
                 iam.PolicyStatement(actions=["s3:ListBucket"], resources=[self.bucket.bucket_arn]),
             ],
         )

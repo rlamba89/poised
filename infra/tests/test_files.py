@@ -1,7 +1,7 @@
 """The files bucket (plan C8, session S53; FIL-03, A-14, A-15, A-20), written first: one private
 bucket per country deployment, named in countries.py; the browser posts uploads to it from the web
 app's address only and downloads from it with a signed link; only staff-api and patient-api may
-put, read and delete its objects. No AWS account is needed."""
+put and read its objects, and only they and the jobs Lambda (S64) delete them. No AWS account is needed."""
 
 import dataclasses
 import json
@@ -110,7 +110,7 @@ def test_qa_deletes_its_bucket_with_the_stack_and_a_real_stage_keeps_it(lambda_c
 
 def test_the_go_functions_are_told_the_bucket(lambda_code):
     t = synth(CA_QA, lambda_code)
-    # The jobs Lambda too: Go's strict config needs it to start (it never touches a file).
+    # The jobs Lambda too: its retention and housekeeping jobs delete files (S64).
     for fn in ("staff-api", "patient-api", "jobs"):
         env = lambda_env(t, f"poised-ca-qa-{fn}")["Environment"]["Variables"]
         assert env["STORAGE"] == "s3"
@@ -131,27 +131,27 @@ def s3_grants(t: dict[str, Template]) -> list[tuple[str, list[str], str, dict]]:
     return out
 
 
-def test_only_staff_api_and_patient_api_may_use_the_bucket(lambda_code):
+def test_each_function_may_do_only_what_it_needs_with_the_bucket(lambda_code):
     t = synth(CA_QA, lambda_code)
-    grants = s3_grants(t)
-    assert grants, "no function may use the bucket"
-    for stack, roles, actions, resources in grants:
+    allowed: dict[str, set[str]] = {}
+    for stack, roles, actions, resources in s3_grants(t):
         assert stack == "files", f"{stack} grants s3"
-        names = " ".join(roles).lower().replace("-", "")
-        assert "staffapi" in names and "patientapi" in names and len(roles) == 2, roles
-        assert "jobs" not in names and "evaluate" not in names
-    actions = sorted(a for _, _, acts, _ in grants for a in acts)
-    # Put (the presigned POST and the move's copy), get (Head, the first bytes, the signed
-    # download), delete (a refused upload, the move); ListBucket only so a missing object is a
-    # 404, not a 403 (S3 hides whether a key exists from a caller who can't list).
-    assert actions == ["s3:DeleteObject", "s3:GetObject", "s3:ListBucket", "s3:PutObject"]
-    for _, _, acts, resources in grants:
+        for role in roles:
+            [fn] = [f for f in ("staffapi", "patientapi", "jobs") if f in role.lower().replace("-", "")]
+            allowed.setdefault(fn, set()).update(actions)
         r = json.dumps(resources)
         assert "*" not in r.replace('/*"', '"'), r  # the bucket and its objects, nothing wider
-        if acts == ["s3:ListBucket"]:
+        if actions == ["s3:ListBucket"]:
             assert "/*" not in r
         else:
             assert r.count("/*") == 1
+    # The APIs: put (the presigned POST and the move's copy), get (Head, the first bytes, the signed
+    # download), delete (a refused upload, the move); ListBucket only so a missing object is a 404,
+    # not a 403 (S3 hides whether a key exists from a caller who can't list).
+    api = {"s3:DeleteObject", "s3:GetObject", "s3:ListBucket", "s3:PutObject"}
+    # The jobs (S64): retention deletes a deleted episode's files, housekeeping lists the bucket and
+    # deletes what nothing names. They never read or write a file.
+    assert allowed == {"staffapi": api, "patientapi": api, "jobs": {"s3:DeleteObject", "s3:ListBucket"}}
 
 
 def test_nothing_else_names_the_bucket(lambda_code):
