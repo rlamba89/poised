@@ -1452,3 +1452,49 @@ docker compose up -d --force-recreate db
   17/06/2027". The card can't simply read the claim row instead (a pathway send that **failed**, then
   staff's Resend invite weeks later, would then name the failed day), so putting it right means
   S14's invite path taking the clock. Cosmetic, and local only.
+
+### From S65's test report 1 (29 Dec; none of them S65's own, which were fixed in the session)
+
+- **Due for deletion spins for ever if Show is pressed straight after ticking "Show every archived
+  episode".** S64's screen. Ticking the box fetches by itself, so pressing Show as well leaves the
+  page loading for ever, while `GET …/retention?all=true` answers 200 in 282 ms. Reproduced twice,
+  no console error. Ticking the box alone works, which is the order the test plan uses, so it was
+  found only while exploring. A stale-request or in-flight guard like the one S64 added for the
+  search is the likely fix.
+- **A support read of the patient's form is recorded in the trust's log as "Opened the patient's HQ
+  to fill in for them"** (S28's words for the action). Nothing is filled in — every save is refused
+  and the GET pre-fills nothing — and S65 fixed the words the *page* shows, but a trust reading its
+  own log still reads that Preopsis typed into their patient's questionnaire. The action's own words
+  would have to say what was done, not what the route is for.
+- **Preopsis support can't open a trust's document templates.** `canBuildTemplates` is S54's admin
+  check for *building* them, so the page answers "Only admins can build document templates." Every
+  other trust-level screen is readable to support. The templates hold no patient data and a document
+  made from one is readable on the episode, so this was left as it is; making the list readable
+  (read-only) is a small follow-up if Rahul wants it.
+- **Cosmetic, from the same report:** the Episode status card is empty for support (the status is in
+  the title badge and the history, but the card itself has only its heading); a suspended trust looks
+  the same to support as an active one (the console's red notice doesn't follow you in); and the HQ
+  card's button still reads **Validate** for support although it opens read-only, where an
+  auto-triaged set says **View**.
+
+### From S65's verification 1 (29 Dec; all minor, none fixed in the session)
+
+- **A `HEAD` of a page Preopsis support may read is refused, and logged as an attempted change.**
+  `httpapi/middleware.go`'s `inPlace` refuses on `r.Method != http.MethodGet`, and Go's `ServeMux`
+  routes `HEAD` to a `GET` pattern, so `curl -I …/episodes/{eid}` as support answers 403 **and**
+  writes a `support.refused` row ("Preopsis support tried to change something"). Nothing leaks — a
+  refused read is the safe side, and no browser sends HEAD — but the trust's own log says we tried
+  to change something when we only looked. Widening the condition to allow HEAD is a one-liner.
+- **The patient's form still says "Answers are saved as you go" one line under the card that says
+  nothing is saved** (`features/patient/PatientHQ.tsx`, S14's dimmed sub-line), and **Send the
+  answers** is still offered, though its POST is refused. S65 fixed the card above it
+  (`onBehalfWords`); this belongs with the rough edge already recorded — the form is still the
+  patient's own component and still typeable for support.
+- **A platform admin with a *hospital-only* membership of a trust loses support at that trust's own
+  screens, while the browser still offers them.** `requireOrg` falls back to support only when
+  `ListOrgMemberships` is empty, so one hospital-level row makes the trust routes use that
+  (hospital-scoped) role: proved live with Sam made a clinician at Hospital A1 —
+  `…/h/{A2}/episodes` 200 as support, but `…/audit`, `…/settings` and `…/staff` 403 — while
+  `features/support/support.ts`'s `supportNeeded`, which is per **hospital**, marks the page
+  support and draws those links. The brief reads either way ("everything in it" against "a member
+  keeps that role there") and no seeded user is in this position, so it is a question for Rahul.

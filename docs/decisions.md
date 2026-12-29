@@ -33,6 +33,20 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 29 Dec 2026: S65 built and tested, Preopsis support reads every trust
+
+- **One place decides: the access check.** `requireOrg`/`requireHospital` let a platform admin with no membership of the trust in as **support** (a whole-trust admin's reach, `Place.Support`), and `inPlace` **refuses every request that isn't a GET** — one 403, "Preopsis support can look but not change anything.", and a `support.refused` audit row. *Reason:* the brief's "view only, enforced once, on the server": no route has to remember, and `TestSupportIsRefusedEveryChange` walks `router.go`'s own list, so a route added later is covered. The membership rows are read first, so a platform admin who **is** a member keeps that role there, changes included.
+- **The audit row keeps `actor = 'staff'` and gains a flag,** `audit_log.support` (migration 00054), rather than a third actor value. *Reason:* the row must still name the person (`user_id`), which is what the trust needs, and no existing actor check had to be reworked. The page, the CSV and the **Who** filter (`?user=support`) show "Preopsis support: <name>".
+- **A read must change nothing but the audit log.** The two GETs that used to write — S28's account join and S25/S57's pre-fill, both on `…/patient-form` — are skipped for support; `TestSupportReadChangesNoRow` hashes every table before and after seventeen reads. *Reason:* "view only" has to mean the database too, not only the HTTP verb.
+- **Two-step sign-in can't be turned off unnoticed** (`infra/tests/test_stacks.py`, every country and stage, plus a made-up second country). *Reason:* a stolen platform-admin sign-in now opens every trust.
+- **Tested at the first round, nothing to fix** ([test report 1](sessions/S65-support-access/test-report-1.md): 24 of 24 passed, 0 failed, 0 blocked, no hand checks). Two of its exploring notes were S65's own and were fixed anyway: **the header's name, badge and Sign out are now sticky at the right edge** (support has nine links and the longest badge, so Sign out sat at x = 1582 in a 1440 px window, with the header's sideways scroll showing no scrollbar — the journey now measures Sign out's own box), and **the patient's form no longer tells support it is filling it in** (`onBehalfWords`: a grape card saying nothing typed there is saved, since every save is refused and the GET pre-fills nothing).
+- **Left as it is, with the reason:** support can't open the trust's **document templates** (S54's `canBuildTemplates` is an admin check for *building* them; they hold no patient data and a document made from one is readable on the episode), the patient's form is still **typeable** for support (it is the patient's own component, used outside the hospital layout; every save is refused), and the audit action's own words for that read are still S28's "Opened the patient's HQ to fill in for them". All three, and S64's Due-for-deletion spinner the tester found, are in [pending.md](pending.md).
+
+### 29 Dec 2026: S65 verified
+
+- **Verified at the first verification** ([verify.md](sessions/S65-support-access/verify.md)), with **three minor findings recorded rather than fixed**, so the session's diff stays the one that was tested: a `HEAD` of a page support may read is refused and written to the trust's log as "Preopsis support tried to change something" (Go's `ServeMux` routes HEAD to a `GET` pattern, and `inPlace` tests `r.Method != http.MethodGet`); the patient's form still says "Answers are saved as you go" one line under the card saying nothing is saved; and **a platform admin with a *hospital-only* membership of a trust loses support at that trust's own screens** — `requireOrg` falls back to support only when `ListOrgMemberships` is empty, while the browser's `supportNeeded` is per hospital, so it would draw Settings, Staff and Audit links that answer 403. The last one is a question for Rahul: the brief says both "everything in it" and "a member keeps that role there". All three are in [pending.md](pending.md).
+- **What the verification re-proved itself,** rather than taking the build notes or the test report on trust: all 112 `/api/o` routes go through `requireOrg`/`requireHospital`; support's reads, refusals, the two export refusals and the audit rows against the **live** API; the pre-fill left unspent on a **fresh** episode (support read it, nothing was written, the trust's own admin then got it); Max Multi and Ada Admin gaining nothing; and the banner, the read-only episode, Validate, Settings and the patient's form in Chrome. `make lint`, `make test`, `make test-integration` all green; `make e2e` 150 passed, 5 skipped.
+
 ### 29 Dec 2026: S65 answered, Preopsis staff may view every trust
 
 - **Every platform admin may view every trust's data at any time, without asking or telling the trust** ([answers](sessions/S65-support-access/answers.md)). *Rahul:* most production problems are fixed without the trust doing anything; restrictions can come later. It replaces OPS-06's break-glass access and the rule since S10 that a platform admin sees no patient data.
@@ -2539,6 +2553,16 @@ Recorded in [plan.md](plan.md) (§2, §6, §10, §12) and the README's "Deviatio
   — while the patients, episodes and answers the earlier round made are all still there. A test
   plan whose setup switches features on or changes a plan must say to **check and redo that setup at
   the start of every round**, not only the first.
+
+- **Mantine's `Button component={Link}` is a link, not a button (29 Dec, S65).** In Playwright that
+  means `get_by_role("link", name=…)`; `get_by_role("button", …)` waits the whole 30 seconds and
+  times out. (And the Python API is `get_by_test_id`, not `get_by_testid`.)
+
+- **A `Group` with `overflowX: "auto"` hides whatever is past the right edge, with no scrollbar
+  (29 Dec, S65 test report 1).** macOS draws no scrollbar until something scrolls, so the header's
+  own sideways scroll gave no sign that Sign out was off the screen. Anything that must stay
+  reachable in that header goes in a group with `position: "sticky", right: 0` and the body's
+  background behind it, so the rest scrolls under it (`pages/hospital/HospitalLayout.tsx`).
 
 - **A tester's Chrome won't narrow to phone width (6 Dec, S58 reports 1–3).** Claude in Chrome's
   `resize_window` reports success while the viewport stays at the window's real width (about 1512 px
