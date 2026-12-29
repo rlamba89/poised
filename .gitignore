@@ -25,3 +25,6 @@ apps/api/local-files/
 
 # The script conductor (tools/conductor): state, logs and each agent's output
 .conductor/
+
+# The release check (S66, make logic-check): the last release's packages/clinical, unpacked and bundled
+.logic-check/

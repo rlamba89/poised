@@ -6,7 +6,7 @@ API := apps/api
 GOOSE := cd $(API) && go tool goose -dir db/migrations postgres "$(DATABASE_URL)"
 
 .PHONY: dev evaluate staff-api patient-api test test-integration e2e-setup e2e lint db-up migrate migrate-down seed sqlc platform-admin \
-	build-lambdas infra-test synth aws-setup deploy-stacks deploy-web aws-db deploy-qa destroy-stacks \
+	build-lambdas infra-test synth aws-setup deploy-stacks deploy-web aws-db deploy-qa destroy-stacks logic-check \
 	deploy-pipeline destroy-pipeline qa-users qa-code qa-password e2e-users aws-platform-admin \
 	test-recipients test-recipients-verify test-recipients-status test-recipients-off run-sessions
 
@@ -71,6 +71,7 @@ test: node_modules infra/.venv
 	npm test --workspaces --if-present
 	cd infra && .venv/bin/pytest -q
 	python3 -m unittest discover -s tools/conductor -q
+	node --test tools/logic-check/*.test.mjs
 
 # Runs work sessions with no one watching (tools/conductor): a fresh `claude -p` for every builder,
 # tester and verifier, the app restarted before each test round, stalls and crashes retried. It
@@ -79,6 +80,23 @@ test: node_modules infra/.venv
 #   make run-sessions FROM=S58 [TO=S59] [BROWSER=trk]
 run-sessions:
 	python3 tools/conductor/conductor.py $(FROM) $(TO) $(if $(BROWSER),--browser $(BROWSER))
+
+# The release check (S66; OPS-04, NFR-14): every published and draft HQ's saved test cases, and the
+# shared evaluate fixtures, run on the last release's build of packages/clinical and on this one. It
+# names every HQ whose result differs (trust, HQ, case, before, after) and exits non-zero on a
+# difference nobody has signed off in tools/logic-check/accepted.json. AGAINST names the build that
+# is live (a tag, a branch or a commit; the default is the last commit, so an uncommitted change to
+# a rule shows up at once):
+#   make logic-check                      this working tree against the last commit
+#   make logic-check AGAINST=v1.4.0       against the build that is live
+#   make logic-check ARGS=--json          the same, as JSON
+# It reads the database (DATABASE_URL, apps/api/cmd/logic-cases) and changes nothing.
+# The script exits 1 on a difference nobody signed off and 2 when it couldn't run, but make turns
+# any recipe failure into its own exit 2, so the last line says which it was (S66 test report 1).
+AGAINST ?= HEAD
+logic-check: node_modules .env
+	@AGAINST=$(AGAINST) node tools/logic-check/logic-check.mjs $(ARGS) || { c=$$?; \
+	  echo "logic-check exited $$c (1 = a difference nobody has signed off, 2 = it couldn't run)"; exit $$c; }
 
 # API → database tests (-tags integration, apps/api/internal/apitest). Each test gets its own
 # database, copied from a template that every migration is run into first.

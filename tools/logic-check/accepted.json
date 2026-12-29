@@ -1,0 +1,15 @@
+{
+  "about": [
+    "The differences `make logic-check` may find without failing (plan C10, session S66).",
+    "Every entry is a change of ours that gives a published or draft HQ a different result, and has",
+    "been through the hazard log and the clinical safety officer. Each says what changed, who",
+    "accepted it, when, why, and whether it is a safety change: `safety` is true only when one of our",
+    "own rules was found to be unsafe, which is the one change that reaches every live HQ at once",
+    "(Rahul, 29 Dec 2026). Every other change waits until the trust publishes again.",
+    "`cases` names the cases it covers, as the check prints them; a trailing * covers a whole HQ.",
+    "`id` is the same id as the change's entry in packages/clinical's LOGIC_CHANGES, where it has one.",
+    "Nothing is released until every difference the check finds is named here and in the release notes.",
+    "See README.md."
+  ],
+  "accepted": []
+}
