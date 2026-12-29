@@ -3,6 +3,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -313,6 +314,59 @@ func TestRetentionRunsAgainAfterAHalfDoneRun(t *testing.T) {
 	}
 }
 
+// A record that changes while the run is under way (Keep this record, or un-archived and archived
+// again) loses nothing, its files included: the job decides again under the episode's lock, before
+// it deletes the first file (S64 verification 2). The test holds the lock with the change not yet
+// committed, so the run has already read the episode as due.
+func TestRetentionDecidesAgainBeforeDeletingFiles(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]string{
+		"kept": `UPDATE episodes SET retention_hold_at = now(), retention_hold_by = $2, retention_hold_reason = 'A complaint'
+			WHERE id = $1`,
+		"archived again": `UPDATE episodes SET archived_at = '2035-04-09T12:00:00Z' WHERE id = $1 AND $2::uuid IS NOT NULL`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newClinic(t)
+			e := w.fx.Episode(t, w.hq, w.cara)
+			key := addStoredFile(t, w, w.a, e, w.cara)
+			archivedOn(t, w, e, "2027-04-10")
+
+			tx, err := w.db.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			if _, err := tx.Exec(t.Context(), change, e.ID, w.cara.ID); err != nil {
+				t.Fatal(err)
+			}
+			ran := make(chan map[string]any, 1)
+			go func() { defer close(ran); ran <- runJobsAsOf(t, w, "2035-04-10") }()
+			waiting := false
+			for i := 0; i < 200 && !waiting; i++ {
+				time.Sleep(50 * time.Millisecond)
+				waiting = count(t, w.db, `SELECT count(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0
+			}
+			if !waiting {
+				t.Fatal("the run never waited for the episode's lock")
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if sum := <-ran; sum["deleted"] != float64(0) {
+				t.Errorf("summary %+v", sum)
+			}
+			if !exists(t, w, "episodes", e.ID) {
+				t.Error("the episode was deleted")
+			}
+			if !w.anon.Storage.Has(key) {
+				t.Error("the episode's file was deleted")
+			}
+		})
+	}
+}
+
 // Nothing is deleted while the trust or the hospital is suspended (ORG-03), as nothing is archived.
 func TestRetentionWaitsForASuspendedTrust(t *testing.T) {
 	t.Parallel()
@@ -426,8 +480,8 @@ func TestRetentionScreen(t *testing.T) {
 			p.Rows[0].Overdue || p.Rows[0].HospitalName == "" || p.Rows[0].PatientName == "" {
 			t.Errorf("rows %+v", p.Rows)
 		}
-		// The 90-day list is never cut, so the page is never told to untick a box it hasn't
-		// ticked (verification 1, F-2); it is told how many matched either way.
+		// One row is under the cap, so the list isn't cut (TestCapRetention has the cap itself);
+		// it is told how many matched either way (verification 1, F-2).
 		if p.More || p.Matched != 1 {
 			t.Errorf("the default list: more %v, matched %d", p.More, p.Matched)
 		}

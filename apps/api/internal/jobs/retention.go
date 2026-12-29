@@ -129,7 +129,7 @@ func (r Runner) retention(ctx context.Context, hospitalID uuid.UUID, now time.Ti
 		if done == maxDeletesPerRun {
 			return now.Add(5 * time.Minute), nil // the rest on the next run, minutes away
 		}
-		if err := r.deleteEpisode(ctx, e.ID, years, reason, now, sum); err != nil {
+		if err := r.deleteEpisode(ctx, e.ID, f.ArchivedAt, years, reason, now, sum); err != nil {
 			return time.Time{}, fmt.Errorf("episode %s: %w", e.ID, err)
 		}
 		done++
@@ -140,21 +140,16 @@ func (r Runner) retention(ctx context.Context, hospitalID uuid.UUID, now time.Ti
 // deleteEpisode deletes one episode's files, then the episode, then writes its tombstone. The row
 // and the tombstone are one transaction, so a tombstone never names an episode that is still there
 // and an episode never goes without one.
-func (r Runner) deleteEpisode(ctx context.Context, id uuid.UUID, years int, reason string, now time.Time, sum *Summary) error {
+//
+// The lock comes first and is held throughout: the run read the episode as due a moment ago, and
+// Keep this record or an un-archive since then must save its files too, which no rollback could
+// bring back (S64 verification 2). archivedAt is what the run judged it by; an episode un-archived
+// and archived again has a new clock. A run that dies between the files and the commit leaves the
+// episode due, and the next run finishes it.
+func (r Runner) deleteEpisode(ctx context.Context, id uuid.UUID, archivedAt time.Time, years int, reason string, now time.Time, sum *Summary) error {
 	if r.Storage == nil {
 		return errors.New("jobs: no storage, so an episode's files can't be deleted")
 	}
-	q := db.New(r.Pool)
-	keys, err := q.EpisodeFileKeys(ctx, id)
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		if err := r.Storage.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-			return fmt.Errorf("file %s: %w", key, err)
-		}
-	}
-
 	tx, err := r.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -168,8 +163,17 @@ func (r Runner) deleteEpisode(ctx context.Context, id uuid.UUID, years int, reas
 	if err != nil {
 		return err
 	}
-	if e.Status != episode.Archived || e.RetentionHoldAt.Valid || !e.ArchivedAt.Valid {
+	if e.Status != episode.Archived || e.RetentionHoldAt.Valid || !e.ArchivedAt.Valid || !e.ArchivedAt.Time.Equal(archivedAt) {
 		return nil // it changed since it was read; the next run decides again
+	}
+	keys, err := qtx.EpisodeFileKeys(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if err := r.Storage.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return fmt.Errorf("file %s: %w", key, err)
+		}
 	}
 	rows, err := qtx.DeleteEpisode(ctx, db.DeleteEpisodeParams{ID: id, ArchivedAt: e.ArchivedAt})
 	if err != nil {
@@ -256,7 +260,7 @@ func (r Runner) housekeeping(ctx context.Context, now time.Time, sum *Summary) (
 // early only removes a file that had already been downloaded.
 func (r Runner) sweepStorage(ctx context.Context, now time.Time) (int, error) {
 	if r.Storage == nil {
-		return 0, nil // nothing to sweep (the jobs Lambda without the bucket, S70)
+		return 0, nil // nothing to sweep
 	}
 	q := db.New(r.Pool)
 	after, looked, gone := "", 0, 0

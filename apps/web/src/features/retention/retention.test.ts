@@ -19,8 +19,8 @@ describe("dueWords", () => {
   });
 });
 
-// Verification 1, F-2: only "Show every archived episode" is capped, and the note used to tell an
-// admin of the 90-day list to untick a box that wasn't ticked.
+// Verification 1, F-2: both lists are capped, and the note used to tell an admin of the 90-day list
+// to untick a box that wasn't ticked.
 describe("moreWords", () => {
   it("names the box only for the list the box asked for", () => {
     expect(moreWords(page({ all: true, more: true, matched: 1204 }))).toBe(

@@ -42,9 +42,9 @@ export function dueWords(row: RetentionRow): string {
 }
 
 /**
- * The note above the table when more matched than the page shows. Only "Show every archived
- * episode" is ever cut, so only that note names the box: the 90-day list used to be told to untick
- * a box that wasn't ticked (verification 1, F-2), and is sent to the Patient box instead.
+ * The note above the table when more matched than the page shows. Both lists can be cut,
+ * but only "Show every archived episode" names the box: the 90-day list used to be told to untick a
+ * box that wasn't ticked (verification 1, F-2), and is sent to the Patient box instead.
  */
 export function moreWords(page: RetentionPage): string {
   if (!page.more) return "";

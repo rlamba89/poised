@@ -55,9 +55,8 @@ type Entry struct {
 
 // ExportPrefix starts the key of every file the API writes for someone to download: the audit
 // log's export, exports/{org_id}/{uuid} (S64). It is its own prefix so an export never mixes with
-// an episode's files, the housekeeping doesn't take it for an orphan, and it can be cleared after a
-// day of its own (a lifecycle rule on S3, infra/files_stack.py; the housekeeping job for a local
-// store). It holds patients' names, so it is never kept longer.
+// an episode's files and can be cleared after a day (a lifecycle rule on S3, infra/files_stack.py;
+// the housekeeping job, which takes any object over a day old with no files row). It holds patients' names, so it is never kept longer.
 const ExportPrefix = "exports/"
 
 // ExportKey is where a trust's export is written: exports/{org_id}/{uuid}.
