@@ -24,13 +24,6 @@ const (
 	patientKey
 )
 
-// Memberships reads the caller's memberships, on every request so that removing one takes
-// effect at once (STF-04). *db.Queries satisfies it.
-type Memberships interface {
-	RolesAtHospital(ctx context.Context, arg db.RolesAtHospitalParams) ([]db.RolesAtHospitalRow, error)
-	ListOrgMemberships(ctx context.Context, arg db.ListOrgMembershipsParams) ([]db.ListOrgMembershipsRow, error)
-}
-
 // place is where a request works, and the caller's role there.
 type place struct {
 	Org      uuid.UUID
@@ -46,6 +39,11 @@ type place struct {
 	// HospitalRoles, on a trust route, is the caller's own role at each of those hospitals (S54: an
 	// admin of one hospital builds that hospital's document templates).
 	HospitalRoles map[uuid.UUID]role.Role
+	// Support: the caller is Preopsis support here (S65, OPS-06) — a platform admin with no
+	// membership of this trust. They see what a whole-trust admin sees (Role and TrustRole are
+	// role.Admin) and may change nothing: the access check itself refuses every request that
+	// isn't a read, so no handler has to remember.
+	Support bool
 }
 
 // recoverPanics answers a handler's panic with the plain-language 500 and logs it with its
@@ -126,11 +124,20 @@ func (s *server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// supportViewOnly is what Preopsis support is told when it tries to change something (S65,
+// OPS-06). The access check itself answers it, so no route can forget.
+const supportViewOnly = "Preopsis support can look but not change anything."
+
+// supportNoExport is what Preopsis support is told when it asks for a bulk export (S65): looking
+// into one hospital's problem doesn't need the whole audit log or the whole PROMs report.
+const supportNoExport = "Preopsis support can't download exports."
+
 // requireHospital puts the caller's place in the context for a route under
 // /api/o/{oid}/h/{hid}: they must be a member of the whole trust or of that hospital, and the
 // hospital must be in the trust. Anyone else gets 404, so trusts and hospitals can't be probed
-// (NFR-04). It must run inside requireUser.
-func requireHospital(m Memberships, next http.HandlerFunc) http.HandlerFunc {
+// (NFR-04) — except Preopsis support (S65), who gets in with a whole-trust admin's view.
+// It must run inside requireUser.
+func (s *server) requireHospital(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		oid, errO := uuid.Parse(r.PathValue("oid"))
 		hid, errH := uuid.Parse(r.PathValue("hid"))
@@ -138,7 +145,7 @@ func requireHospital(m Memberships, next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "Hospital not found.")
 			return
 		}
-		rows, err := m.RolesAtHospital(r.Context(), db.RolesAtHospitalParams{UserID: currentUser(r).ID, OrgID: oid, HospitalID: hid})
+		rows, err := s.q.RolesAtHospital(r.Context(), db.RolesAtHospitalParams{UserID: currentUser(r).ID, OrgID: oid, HospitalID: hid})
 		if err != nil {
 			serverError(w, "load roles", err)
 			return
@@ -152,32 +159,66 @@ func requireHospital(m Memberships, next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		if p.Role == role.None {
-			writeError(w, http.StatusNotFound, "Hospital not found.")
-			return
+			// S65: Preopsis support. RolesAtHospital answers nothing both for a hospital that
+			// isn't the trust's and for a caller with no membership, so the hospital is checked
+			// here for itself: a made-up id stays a 404.
+			support, err := s.isSupport(r)
+			if err != nil {
+				serverError(w, "support", err)
+				return
+			}
+			if support {
+				in, err := s.q.HospitalInOrg(r.Context(), db.HospitalInOrgParams{OrgID: oid, ID: hid})
+				if err != nil {
+					serverError(w, "hospital in trust", err)
+					return
+				}
+				support = in
+			}
+			if !support {
+				writeError(w, http.StatusNotFound, "Hospital not found.")
+				return
+			}
+			p.Support, p.Role, p.TrustRole = true, role.Admin, role.Admin
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), placeKey, p)))
+		s.inPlace(w, r, p, next)
 	}
 }
 
 // requireOrg is requireHospital for a trust route, /api/o/{oid}/…: the caller must be a member
-// of the trust or of one of its hospitals. Non-members get 404.
-func requireOrg(m Memberships, next http.HandlerFunc) http.HandlerFunc {
+// of the trust or of one of its hospitals. Non-members get 404, Preopsis support a whole-trust
+// admin's view (S65).
+func (s *server) requireOrg(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		oid, err := uuid.Parse(r.PathValue("oid"))
 		if err != nil {
-			writeError(w, http.StatusNotFound, "Trust not found.")
+			writeError(w, http.StatusNotFound, orgNotFound)
 			return
 		}
-		rows, err := m.ListOrgMemberships(r.Context(), db.ListOrgMembershipsParams{UserID: currentUser(r).ID, OrgID: oid})
+		rows, err := s.q.ListOrgMemberships(r.Context(), db.ListOrgMembershipsParams{UserID: currentUser(r).ID, OrgID: oid})
 		if err != nil {
 			serverError(w, "load memberships", err)
 			return
 		}
-		if len(rows) == 0 {
-			writeError(w, http.StatusNotFound, "Trust not found.")
-			return
-		}
 		p := place{Org: oid, HospitalRoles: map[uuid.UUID]role.Role{}}
+		if len(rows) == 0 {
+			support, err := s.isSupport(r) // S65
+			if err != nil {
+				serverError(w, "support", err)
+				return
+			}
+			if support {
+				if support, err = s.q.OrgExists(r.Context(), oid); err != nil {
+					serverError(w, "trust exists", err)
+					return
+				}
+			}
+			if !support {
+				writeError(w, http.StatusNotFound, orgNotFound)
+				return
+			}
+			p.Support, p.Role, p.TrustRole = true, role.Admin, role.Admin
+		}
 		for _, row := range rows {
 			if !row.HospitalID.Valid {
 				p.Role = max(p.Role, role.Highest(row.Role))
@@ -187,9 +228,48 @@ func requireOrg(m Memberships, next http.HandlerFunc) http.HandlerFunc {
 				p.HospitalRoles[row.HospitalID.UUID] = max(p.HospitalRoles[row.HospitalID.UUID], role.Highest(row.Role))
 			}
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), placeKey, p)))
+		s.inPlace(w, r, p, next)
 	}
 }
+
+// isSupport: the caller is a platform admin, read on every request, so losing the row takes
+// effect at their next click (as requirePlatformAdmin does, A-21).
+func (s *server) isSupport(r *http.Request) (bool, error) {
+	return s.q.IsPlatformAdmin(r.Context(), currentUser(r).ID)
+}
+
+// inPlace runs the handler with p in the context — unless p is Preopsis support and the request
+// would change something, which is refused here, in the access check, and nowhere else (S65).
+// The refusal is written to the trust's own log too: a trust must be able to see that we tried.
+func (s *server) inPlace(w http.ResponseWriter, r *http.Request, p place, next http.HandlerFunc) {
+	r = r.WithContext(context.WithValue(r.Context(), placeKey, p))
+	if p.Support && r.Method != http.MethodGet {
+		if err := s.writeAudit(r, &auditEntry{action: supportRefused, org: p.Org, hospital: p.Hospital},
+			http.StatusForbidden); err != nil {
+			serverError(w, "audit "+supportRefused, err)
+			return
+		}
+		writeError(w, http.StatusForbidden, supportViewOnly)
+		return
+	}
+	next(w, r)
+}
+
+// supportCannotExport refuses Preopsis support a bulk export, and says so in the trust's log
+// (the route is audited, so the refusal is a row of its own action). The handlers for the audit
+// log's CSV and the PROMs report's CSV ask it; everything else support reads is one record at a
+// time.
+func supportCannotExport(w http.ResponseWriter, r *http.Request) bool {
+	if !here(r).Support {
+		return false
+	}
+	writeError(w, http.StatusForbidden, supportNoExport)
+	return true
+}
+
+// isSupportHere: the request is Preopsis support's (S65). Handlers use it only to leave a read a
+// read — a first open that would pre-fill a form, say — never for access.
+func isSupportHere(r *http.Request) bool { return here(r).Support }
 
 func currentUser(r *http.Request) auth.User {
 	u, _ := r.Context().Value(userKey).(auth.User)

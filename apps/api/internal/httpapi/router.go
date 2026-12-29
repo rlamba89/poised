@@ -131,8 +131,8 @@ func mount(s *server, groups ...func(*server, *http.ServeMux)) http.Handler {
 func (s *server) staffRoutes(mux *http.ServeMux) {
 	user := s.requireUser
 	// Every trust's data is under /api/o/{oid}: a hospital's under /api/o/{oid}/h/{hid}.
-	hosp := func(h http.HandlerFunc) http.HandlerFunc { return s.requireUser(requireHospital(s.q, h)) }
-	org := func(h http.HandlerFunc) http.HandlerFunc { return s.requireUser(requireOrg(s.q, h)) }
+	hosp := func(h http.HandlerFunc) http.HandlerFunc { return s.requireUser(s.requireHospital(h)) }
+	org := func(h http.HandlerFunc) http.HandlerFunc { return s.requireUser(s.requireOrg(h)) }
 
 	if s.cfg.DevLogin { // the stub sign-in: local only (config refuses it on AWS, S12)
 		mux.HandleFunc("GET /api/dev/users", s.devUsers)
@@ -146,7 +146,8 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/codes", user(s.searchCodes))
 	mux.HandleFunc("GET /api/categories", user(s.listCategories))
 
-	// The superadmin console (S10): platform admins only (A-21). No patient data (OPS-06).
+	// The superadmin console (S10): platform admins only (A-21). Since S65 a platform admin may
+	// also view every trust's own data through the routes above, as Preopsis support (OPS-06).
 	admin := func(h http.HandlerFunc) http.HandlerFunc { return s.requireUser(requirePlatformAdmin(s.q, h)) }
 	mux.HandleFunc("GET /api/admin/opt-ins", admin(s.adminOptInDefs))
 	mux.HandleFunc("GET /api/admin/orgs", admin(s.adminListOrgs))

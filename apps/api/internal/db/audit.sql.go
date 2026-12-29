@@ -13,6 +13,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const auditHasSupport = `-- name: AuditHasSupport :one
+SELECT EXISTS (SELECT 1 FROM audit_log WHERE org_id = $1 AND support)
+`
+
+// Whether Preopsis support appears in a trust's log, for the "Who" filter's own option (S65).
+func (q *Queries) AuditHasSupport(ctx context.Context, orgID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, auditHasSupport, orgID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const auditPatientNames = `-- name: AuditPatientNames :many
 SELECT id, first_name, last_name, coalesce(national_id, '')::text AS national_id FROM patients
 WHERE org_id = $1 AND id = ANY ($2::uuid[])
@@ -59,10 +71,10 @@ func (q *Queries) AuditPatientNames(ctx context.Context, arg AuditPatientNamesPa
 const insertAudit = `-- name: InsertAudit :exec
 
 INSERT INTO audit_log (at, org_id, hospital_id, actor, user_id, actor_org_id, action, route, status, patient_ids, episode_ids,
-                       document_template_id)
+                       document_template_id, support)
 VALUES ($1, $2, $3, $4, $5, $6,
         $7, $8, $9, $10::uuid[], $11::uuid[],
-        $12)
+        $12, $13)
 `
 
 type InsertAuditParams struct {
@@ -78,11 +90,13 @@ type InsertAuditParams struct {
 	PatientIds         []uuid.UUID   `json:"patientIds"`
 	EpisodeIds         []uuid.UUID   `json:"episodeIds"`
 	DocumentTemplateID uuid.NullUUID `json:"documentTemplateId"`
+	Support            bool          `json:"support"`
 }
 
 // The audit log (plan C1, session S11; STF-06). Rows are only ever inserted (00009_audit_log.sql).
 // at is the server's clock (Deps.Clock), so tests can place rows in time. actor_org_id: staff of
-// another trust, named only by their trust (S28), with no user_id.
+// another trust, named only by their trust (S28), with no user_id. support: Preopsis support, a
+// platform admin who isn't a member of this trust (S65, OPS-06); the row still names them.
 func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error {
 	_, err := q.db.Exec(ctx, insertAudit,
 		arg.At,
@@ -97,6 +111,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 		arg.PatientIds,
 		arg.EpisodeIds,
 		arg.DocumentTemplateID,
+		arg.Support,
 	)
 	return err
 }
@@ -104,7 +119,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 const listAudit = `-- name: ListAudit :many
 SELECT a.id, a.at, a.hospital_id, h.name AS hospital_name, a.actor, a.user_id,
        u.name AS user_name, u.email AS user_email, a.actor_org_id, o.name AS actor_org_name,
-       a.action, a.route, a.status, a.patient_ids, a.episode_ids, dt.name AS template_name
+       a.action, a.route, a.status, a.patient_ids, a.episode_ids, dt.name AS template_name, a.support
 FROM audit_log a
 LEFT JOIN hospitals h ON h.id = a.hospital_id
 LEFT JOIN users u ON u.id = a.user_id
@@ -114,13 +129,14 @@ WHERE a.org_id = $1
   AND ($2::uuid IS NULL OR a.user_id = $2)
   AND ($3::uuid IS NULL OR a.actor_org_id = $3)
   AND (NOT $4::boolean OR a.actor = 'patient')
-  AND ($5::timestamptz IS NULL OR a.at >= $5)
-  AND ($6::timestamptz IS NULL OR a.at < $6)
-  AND (NOT $7::boolean OR a.patient_ids && $8::uuid[])
-  AND (a.at, a.id) < (coalesce($9::timestamptz, 'infinity'),
-                      coalesce($10::bigint, 9223372036854775807))
+  AND (NOT $5::boolean OR a.support)
+  AND ($6::timestamptz IS NULL OR a.at >= $6)
+  AND ($7::timestamptz IS NULL OR a.at < $7)
+  AND (NOT $8::boolean OR a.patient_ids && $9::uuid[])
+  AND (a.at, a.id) < (coalesce($10::timestamptz, 'infinity'),
+                      coalesce($11::bigint, 9223372036854775807))
 ORDER BY a.at DESC, a.id DESC
-LIMIT $11
+LIMIT $12
 `
 
 type ListAuditParams struct {
@@ -128,6 +144,7 @@ type ListAuditParams struct {
 	UserID       uuid.NullUUID      `json:"userId"`
 	ActorOrgID   uuid.NullUUID      `json:"actorOrgId"`
 	PatientsOnly bool               `json:"patientsOnly"`
+	SupportOnly  bool               `json:"supportOnly"`
 	FromAt       pgtype.Timestamptz `json:"fromAt"`
 	ToAt         pgtype.Timestamptz `json:"toAt"`
 	ByPatient    bool               `json:"byPatient"`
@@ -154,10 +171,12 @@ type ListAuditRow struct {
 	PatientIds   []uuid.UUID   `json:"patientIds"`
 	EpisodeIds   []uuid.UUID   `json:"episodeIds"`
 	TemplateName *string       `json:"templateName"`
+	Support      bool          `json:"support"`
 }
 
 // One trust's log, newest first, with the filters that are set: someone (a staff member, staff of
-// another trust (actor_org_id, S28), or patients_only for the patient's link), a time range
+// another trust (actor_org_id, S28), patients_only for the patient's link, or support_only for
+// Preopsis support (S65)), a time range
 // [from_at, to_at), and patients (any of patient_ids, when by_patient). template_name: the document
 // printed (S55), read now, as the log holds only its id.
 // after_at and after_id page it (S64): the rows after the one they name, in the same order, so the
@@ -171,6 +190,7 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAud
 		arg.UserID,
 		arg.ActorOrgID,
 		arg.PatientsOnly,
+		arg.SupportOnly,
 		arg.FromAt,
 		arg.ToAt,
 		arg.ByPatient,
@@ -203,6 +223,7 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAud
 			&i.PatientIds,
 			&i.EpisodeIds,
 			&i.TemplateName,
+			&i.Support,
 		); err != nil {
 			return nil, err
 		}

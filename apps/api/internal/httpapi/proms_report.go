@@ -92,6 +92,10 @@ func (s *server) getPromsReport(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.promsAccess(w, r); !ok {
 		return
 	}
+	// S65: Preopsis support reads the report on screen but doesn't download it.
+	if strings.HasSuffix(r.URL.Path, ".csv") && supportCannotExport(w, r) {
+		return
+	}
 	q := r.URL.Query()
 	procedure, err := uuid.Parse(q.Get("procedureId"))
 	if err != nil {

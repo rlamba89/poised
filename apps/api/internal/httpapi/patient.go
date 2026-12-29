@@ -434,23 +434,27 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 		serverError(w, "list chapters", err)
 		return
 	}
-	if f.Kind == "proms" { // S57: a baseline from this episode's HQ (PRM-02)
-		// Never a follow-up after discharge (S58, verification 1): it measures how the patient is
-		// now, so it opens empty however many keys it shares with the HQ — a trust's recovery
-		// check-in, built from the same starter library, shares them all.
-		if deref(f.PromsAt) == pathway.Baseline && !f.PatientSubmittedAt.Valid {
-			target := make([]prefill.Chapter, len(rows))
-			for i, c := range rows {
-				target[i] = prefill.Chapter{ID: c.ID.String(), Audience: c.Audience, Content: c.Content}
+	// S65: Preopsis support's read changes nothing, so it pre-fills nothing either; what it sees
+	// is what the patient's form holds now.
+	if !isSupportHere(r) {
+		if f.Kind == "proms" { // S57: a baseline from this episode's HQ (PRM-02)
+			// Never a follow-up after discharge (S58, verification 1): it measures how the patient
+			// is now, so it opens empty however many keys it shares with the HQ — a trust's
+			// recovery check-in, built from the same starter library, shares them all.
+			if deref(f.PromsAt) == pathway.Baseline && !f.PatientSubmittedAt.Valid {
+				target := make([]prefill.Chapter, len(rows))
+				for i, c := range rows {
+					target[i] = prefill.Chapter{ID: c.ID.String(), Audience: c.Audience, Content: c.Content}
+				}
+				if err := s.prefillProms(ctx, s.q, f, f.FormID, target); err != nil {
+					serverError(w, "pre-fill", err)
+					return
+				}
 			}
-			if err := s.prefillProms(ctx, s.q, f, f.FormID, target); err != nil {
-				serverError(w, "pre-fill", err)
-				return
-			}
+		} else if err := s.prefillForm(ctx, f, auditOf(r), rows); err != nil {
+			serverError(w, "pre-fill", err)
+			return
 		}
-	} else if err := s.prefillForm(ctx, f, auditOf(r), rows); err != nil {
-		serverError(w, "pre-fill", err)
-		return
 	}
 	// S57: the PROMs asked with the HQ, as its last sections (none for a PROMs form's own GET).
 	promsSets := []hqPromsForm{}
@@ -1026,7 +1030,9 @@ func (s *server) staffPatientForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if f.Kind == "hq" && !f.AccountID.Valid && !f.PatientSubmittedAt.Valid && !f.PrefilledAt.Valid {
+	// S65: Preopsis support's read leaves every row as it was, so it joins no account and (in
+	// writeForm) pre-fills nothing. Support changes nothing, not even by opening a page.
+	if f.Kind == "hq" && !isSupportHere(r) && !f.AccountID.Valid && !f.PatientSubmittedAt.Valid && !f.PrefilledAt.Valid {
 		account, err := s.joinOnBehalf(r, f)
 		if err != nil {
 			serverError(w, "join account", err)

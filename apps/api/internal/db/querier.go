@@ -101,6 +101,8 @@ type Querier interface {
 	// The assessment's questionnaire, made the first time it's needed, with the name Go has now: a
 	// renamed assessment's questionnaire takes its new name with its new version (S47 verification 4).
 	AssessmentQuestionnaire(ctx context.Context, arg AssessmentQuestionnaireParams) (uuid.UUID, error)
+	// Whether Preopsis support appears in a trust's log, for the "Who" filter's own option (S65).
+	AuditHasSupport(ctx context.Context, orgID uuid.UUID) (bool, error)
 	// The names of the trust's patients in a page of the log, read now (the log holds only IDs).
 	AuditPatientNames(ctx context.Context, arg AuditPatientNamesParams) ([]AuditPatientNamesRow, error)
 	// Archives the episode, if nothing has changed it since it was read (the same status, and no
@@ -459,7 +461,8 @@ type Querier interface {
 	HospitalsWithoutRetention(ctx context.Context) ([]HospitalsWithoutRetentionRow, error)
 	// The audit log (plan C1, session S11; STF-06). Rows are only ever inserted (00009_audit_log.sql).
 	// at is the server's clock (Deps.Clock), so tests can place rows in time. actor_org_id: staff of
-	// another trust, named only by their trust (S28), with no user_id.
+	// another trust, named only by their trust (S28), with no user_id. support: Preopsis support, a
+	// platform admin who isn't a member of this trust (S65, OPS-06); the row still names them.
 	InsertAudit(ctx context.Context, arg InsertAuditParams) error
 	// MESSAGING=capture: a message stored instead of sent.
 	InsertSentMessage(ctx context.Context, arg InsertSentMessageParams) (int64, error)
@@ -498,7 +501,8 @@ type Querier interface {
 	// only (S48 verification 1, Rahul 7 Nov).
 	ListAssessmentForms(ctx context.Context, episodeID uuid.UUID) ([]ListAssessmentFormsRow, error)
 	// One trust's log, newest first, with the filters that are set: someone (a staff member, staff of
-	// another trust (actor_org_id, S28), or patients_only for the patient's link), a time range
+	// another trust (actor_org_id, S28), patients_only for the patient's link, or support_only for
+	// Preopsis support (S65)), a time range
 	// [from_at, to_at), and patients (any of patient_ids, when by_patient). template_name: the document
 	// printed (S55), read now, as the log holds only its id.
 	// after_at and after_id page it (S64): the rows after the one they name, in the same order, so the
@@ -793,6 +797,9 @@ type Querier interface {
 	// The patient stops this episode's follow-ups (by NULL), or staff do for them with a reason.
 	// No row: they were already stopped.
 	OptOutEpisodeProms(ctx context.Context, arg OptOutEpisodePromsParams) (int64, error)
+	// S65: Preopsis support (a platform admin with no membership) opens a trust, so the access check
+	// has to say for itself that the trust is real; a made-up id must stay a 404.
+	OrgExists(ctx context.Context, id uuid.UUID) (bool, error)
 	// The trust's stored settings, read (LockOrgSettings takes a row lock, which a screen needn't).
 	OrgSettings(ctx context.Context, id uuid.UUID) (json.RawMessage, error)
 	// The right date of birth on an invite link: the episode's count starts again. No row: the link

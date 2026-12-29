@@ -328,8 +328,8 @@ func TestTrustContent(t *testing.T) {
 			refused(t, c.Do("POST", contentPath(w.a1.Org, ""), video("X", ytLink, 10)), http.StatusForbidden)
 			refused(t, c.Do("PATCH", contentPath(w.a1.Org, "/"+own.String()), map[string]any{"status": "retired"}), http.StatusForbidden)
 		}
-		// A platform admin has no membership of the trust (OPS-06).
-		refused(t, w.sam.Do("POST", contentPath(w.a1.Org, ""), video("X", ytLink, 10)), http.StatusNotFound)
+		// A platform admin reads the trust as Preopsis support but changes nothing (S65, OPS-06).
+		refused(t, w.sam.Do("POST", contentPath(w.a1.Org, ""), video("X", ytLink, 10)), http.StatusForbidden)
 		// A trust admin can't change Preopsis's items.
 		refused(t, w.ada.Do("PATCH", contentPath(w.a1.Org, "/"+platform.String()), map[string]any{"status": "retired"}), http.StatusForbidden)
 		if n := count(t, w.c.DB, `SELECT count(*) FROM content_items WHERE title = 'X' OR (id IN ($1, $2) AND status <> 'active')`, own, platform); n != 0 {

@@ -25,8 +25,10 @@ import (
 // platform admins only. They create trusts and hospitals, invite a trust's first admin (S09's
 // invite), suspend and re-activate, and set the opt-ins.
 //
-// Nothing here returns patient data (OPS-06): only trusts, hospitals and their admins. A platform
-// admin has no memberships, so the trust and hospital routes are 404 for them.
+// Nothing here returns patient data: only trusts, hospitals and their admins. Since S65 a platform
+// admin may read the trust routes themselves, as Preopsis support (OPS-06, Rahul 29 Dec 2026): view
+// only, and every view is in that trust's audit log (middleware.go's requireOrg/requireHospital).
+// The console's trust page is the way in — Open beside each hospital.
 
 // alreadyTrustMember is the console's refusal to invite someone who already has whole-trust
 // access: the console can't change it (S10 test report 1).

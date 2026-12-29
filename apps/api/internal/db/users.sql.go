@@ -207,6 +207,19 @@ func (q *Queries) ListUsers(ctx context.Context) ([]ListUsersRow, error) {
 	return items, nil
 }
 
+const orgExists = `-- name: OrgExists :one
+SELECT EXISTS (SELECT 1 FROM orgs WHERE id = $1)
+`
+
+// S65: Preopsis support (a platform admin with no membership) opens a trust, so the access check
+// has to say for itself that the trust is real; a made-up id must stay a 404.
+func (q *Queries) OrgExists(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, orgExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const rolesAtHospital = `-- name: RolesAtHospital :many
 SELECT m.hospital_id, m.role FROM memberships m
 JOIN orgs o ON o.id = m.org_id AND o.status = 'active'

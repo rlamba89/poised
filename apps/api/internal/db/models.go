@@ -38,6 +38,7 @@ type AuditLog struct {
 	EpisodeIds         []uuid.UUID   `json:"episodeIds"`
 	ActorOrgID         uuid.NullUUID `json:"actorOrgId"`
 	DocumentTemplateID uuid.NullUUID `json:"documentTemplateId"`
+	Support            bool          `json:"support"`
 }
 
 type Category struct {

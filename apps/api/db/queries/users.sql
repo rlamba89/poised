@@ -7,6 +7,11 @@ SELECT id, name, email FROM users WHERE id = $1;
 -- name: IsPlatformAdmin :one
 SELECT EXISTS (SELECT 1 FROM platform_admins WHERE user_id = $1);
 
+-- name: OrgExists :one
+-- S65: Preopsis support (a platform admin with no membership) opens a trust, so the access check
+-- has to say for itself that the trust is real; a made-up id must stay a 404.
+SELECT EXISTS (SELECT 1 FROM orgs WHERE id = $1);
+
 -- name: ListMyHospitals :many
 -- Every hospital the user can work in, once per membership that reaches it: a trust-wide one
 -- (hospital_id NULL) reaches every hospital of the trust, a hospital one only that hospital.

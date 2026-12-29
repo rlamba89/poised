@@ -17,8 +17,9 @@ import (
 )
 
 // The superadmin console (plan C1, session S10; ORG-01…05, A-21, OPS-06). Only platform admins
-// reach /api/admin/…: anyone else signed in gets 403, and nobody signed in 401. The platform admin
-// has no memberships, so no trust's patient data is reachable (OPS-06).
+// reach /api/admin/…: anyone else signed in gets 403, and nobody signed in 401. The console itself
+// shows no patient data; since S65 a platform admin reads a trust's own routes as Preopsis support
+// (support_integration_test.go).
 
 type adminWorld struct {
 	c      *apitest.Client // not signed in
@@ -493,7 +494,11 @@ func TestAdminSuspendTrust(t *testing.T) {
 		if strings.Contains(string(me.Body), w.a1.Org.String()) {
 			t.Errorf("the suspended trust is still in /api/me: %s", me.Body)
 		}
-		veraC.Do("GET", w.a1.Path("/episodes"), nil).Want(t, http.StatusNotFound)
+		// While the trust is suspended her membership gives her nothing (ORG-03), but since S65 she
+		// may still look as Preopsis support, which is often exactly when support is needed. Any
+		// change is refused, her own membership notwithstanding, because it is hidden too.
+		veraC.Do("GET", w.a1.Path("/episodes"), nil).Want(t, http.StatusOK)
+		veraC.Do("POST", w.a1.Path("/episodes"), map[string]any{"firstName": "No"}).Want(t, http.StatusForbidden)
 		veraC.Do("PATCH", adminOrgPath(w.a1.Org, ""), map[string]any{"status": "active"}).Want(t, http.StatusOK)
 		veraC.Do("GET", w.a1.Path("/episodes"), nil).Want(t, http.StatusOK)
 		if _, err := w.c.DB.Exec(t.Context(), `DELETE FROM memberships WHERE user_id = $1`, vera.ID); err != nil {
@@ -694,16 +699,20 @@ func TestAdminInviteTrustAdmin(t *testing.T) {
 	})
 }
 
-func TestPlatformAdminSeesNoPatientData(t *testing.T) {
+// Until S65 a platform admin was a stranger to every trust (OPS-06). Since 29 Dec 2026 they read
+// every trust as Preopsis support, view only, and the console itself still shows no patient data.
+// What support may and may not do is support_integration_test.go.
+func TestPlatformAdminBelongsToNoTrust(t *testing.T) {
 	w := newAdminWorld(t)
 	hq := w.fx.PublishedHQ(t, w.a1, w.ada, "basic.json")
 	ep := w.fx.Episode(t, hq, w.ada)
-	// OPS-06: the platform admin has no membership, so every trust and hospital route is a 404.
+	// They have no membership, so /api/me lists no trust and the console is where they start…
 	for _, p := range []string{
 		orgPath(w.a1.Org, "/episodes"), w.a1.Path("/episodes"), w.a1.Path("/episodes/" + ep.ID.String()),
-		w.a1.Path("/patients"), w.a1.Path("/questionnaires"), orgPath(w.a1.Org, "/staff"), orgPath(w.a1.Org, "/settings"),
+		w.a1.Path("/patients?q=Patient"), w.a1.Path("/questionnaires"), orgPath(w.a1.Org, "/staff"), orgPath(w.a1.Org, "/settings"),
 	} {
-		w.samC.Do("GET", p, nil).Want(t, http.StatusNotFound)
+		// …and yet each of those is open to them as support, because they are Preopsis's (S65).
+		w.samC.Do("GET", p, nil).Want(t, http.StatusOK)
 	}
 	r := w.samC.Do("GET", "/api/me", nil)
 	r.Want(t, http.StatusOK)

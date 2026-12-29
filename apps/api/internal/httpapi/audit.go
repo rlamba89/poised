@@ -129,6 +129,9 @@ var auditActions = map[string]string{
 	"retention.release":            "Stopped keeping a record past the retention period",
 	"audit.view":                   "Viewed the audit log",
 	"audit.export":                 "Exported the audit log",
+	// S65 (OPS-06): Preopsis support may look but not change, and a refused change is recorded
+	// too, so a trust can see that we tried. The route pattern on the row says what it was.
+	supportRefused: "Preopsis support tried to change something",
 
 	// S26: pre-fill from another trust. prefill.read is written under the trust whose answers
 	// were read (the source), beside the request's own row under the form's trust. It's a read:
@@ -139,6 +142,19 @@ var auditActions = map[string]string{
 	"prefill.read":         "Patient's answers read to pre-fill their HQ at another trust",
 }
 
+// supportRefused is the action of the row written when Preopsis support is refused a change
+// (S65): the access check writes it, so it names no handler's own action.
+const supportRefused = "support.refused"
+
+// supportLabel is how a trust reads a row of ours: Preopsis support, and who (S65). The person is
+// named because the trust must be able to say who opened a patient's record.
+func supportLabel(name string) string {
+	if name == "" {
+		return "Preopsis support"
+	}
+	return "Preopsis support: " + name
+}
+
 // printedLabel is a document.print row's action, naming the template (S55): its name now, as the
 // log holds only its id.
 func printedLabel(template string) string { return "Printed or downloaded “" + template + "”" }
@@ -146,6 +162,10 @@ func printedLabel(template string) string { return "Printed or downloaded “" +
 // The "Who" filter's value for staff of another trust (?user=trust:<id>), and how a row names them
 // (S28): the trust only, never the person.
 const auditTrustPrefix = "trust:"
+
+// auditSupportWho is the "Who" filter's value for Preopsis support (?user=support, S65): one
+// option for all of us, as "patient" is one for every patient's link.
+const auditSupportWho = "support"
 
 func staffAt(trust string) string { return "Staff at " + trust }
 
@@ -274,6 +294,8 @@ func (s *server) writeAudit(r *http.Request, e *auditEntry, status int) error {
 		Actor: "patient", Action: e.action, Route: r.Pattern, Status: int16(status),
 		PatientIds: e.patients.list(), EpisodeIds: e.episodes.list(),
 		DocumentTemplateID: uuid.NullUUID{UUID: e.template, Valid: e.template != uuid.Nil},
+		// S65: Preopsis support, in this trust's own log, under the trust it is looking at.
+		Support: here(r).Support && e.org == here(r).Org,
 	}
 	if u := currentUser(r); u.ID != uuid.Nil {
 		arg.Actor, arg.UserID = "staff", uuid.NullUUID{UUID: u.ID, Valid: true}
@@ -362,6 +384,8 @@ func (s *server) parseAuditFilter(r *http.Request) (auditFilter, string) {
 	case "":
 	case "patient":
 		f.params.PatientsOnly = true
+	case auditSupportWho: // S65: Preopsis support, whoever of us it was
+		f.params.SupportOnly = true
 	default:
 		if trust, ok := strings.CutPrefix(user, auditTrustPrefix); ok {
 			id, err := uuid.Parse(trust)
@@ -433,6 +457,7 @@ type auditListRow struct {
 	ActionLabel  string         `json:"actionLabel"`
 	Route        string         `json:"route"`
 	Status       int16          `json:"status"`
+	Support      bool           `json:"support"`      // Preopsis support's own row (S65)
 	Patients     []auditPatient `json:"patients"`     // on the screen, the first auditRowPatients
 	PatientCount int            `json:"patientCount"` // every patient the request touched
 	EpisodeIDs   []uuid.UUID    `json:"episodeIds"`   // on the screen, the first auditRowPatients
@@ -449,6 +474,9 @@ func (s *server) listAudit(w http.ResponseWriter, r *http.Request) {
 	// An export is logged as one even when its filters are refused (S11 test report 2).
 	if r.URL.Query().Get("format") == "csv" {
 		auditOf(r).action = "audit.export"
+		if supportCannotExport(w, r) { // S65: support reads the log, never downloads it
+			return
+		}
 	}
 	f, msg := s.parseAuditFilter(r)
 	if msg != "" {
@@ -514,6 +542,15 @@ func (s *server) listAudit(w http.ResponseWriter, r *http.Request) {
 	for _, t := range trusts { // after the people: "Staff at Trust A", with no name or email (S28)
 		users = append(users, who{ID: auditTrustPrefix + t.ID.String(), Name: staffAt(t.Name)})
 	}
+	// S65: one option for Preopsis support, offered only once we have looked at this trust.
+	hasSupport, err := s.q.AuditHasSupport(ctx, orgID(r))
+	if err != nil {
+		serverError(w, "audit support", err)
+		return
+	}
+	if hasSupport {
+		users = append(users, who{ID: auditSupportWho, Name: supportLabel("")})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"rows": list, "more": more, "limit": auditPageSize, "users": users})
 }
 
@@ -547,6 +584,7 @@ func (s *server) auditListRows(ctx context.Context, org uuid.UUID, rows []db.Lis
 		l := auditListRow{
 			ID: row.ID, At: row.At, Actor: row.Actor, UserID: row.UserID, HospitalID: row.HospitalID,
 			Action: row.Action, ActionLabel: auditActions[row.Action], Route: row.Route, Status: row.Status,
+			Support:  row.Support,
 			Patients: []auditPatient{}, PatientCount: len(row.PatientIds),
 			EpisodeIDs: row.EpisodeIds, EpisodeCount: len(row.EpisodeIds),
 		}
@@ -561,6 +599,9 @@ func (s *server) auditListRows(ctx context.Context, org uuid.UUID, rows []db.Lis
 		}
 		if row.UserName != nil {
 			l.UserName, l.UserEmail = *row.UserName, *row.UserEmail
+		}
+		if row.Support { // S65: who, and that it was us, in the one column the CSV has too
+			l.UserName = supportLabel(l.UserName)
 		}
 		if row.ActorOrgName != nil {
 			l.ActorTrust, l.UserName = *row.ActorOrgName, staffAt(*row.ActorOrgName)
