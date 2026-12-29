@@ -7,6 +7,7 @@ export * from "./doc";
 export * from "./questionTypes";
 export * from "./summary";
 export * from "./logic";
+export * from "./logicVersion";
 export * from "./fields";
 export * from "./testcases";
 export * from "./translations";

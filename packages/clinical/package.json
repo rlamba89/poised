@@ -11,6 +11,7 @@
     "lint": "tsc --noEmit",
     "assessments": "node scripts/assessments.mjs",
     "documents": "node scripts/documents.mjs",
+    "logic": "node scripts/logic.mjs",
     "proms": "node scripts/proms.mjs"
   },
   "devDependencies": {
