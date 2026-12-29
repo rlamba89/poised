@@ -18,7 +18,7 @@
 
 - **The hazard log** (`docs/safety/hazard-log.md`): one row per hazard: what could go wrong, the cause, the harm, what the product does about it (with the test that proves it), what the hospital must do, what's left. It covers auto-triage with no clinician, a wrong grade or score, pre-fill, one patient mistaken for another, a message that doesn't arrive, the evaluate service failing, files with no virus scan, a change to our logic, a wrong translation, deleted records.
 - **The clinician's checklist** (`docs/safety/clinician-checklist.md`): everything made up, on one list to tick, in plain words: the library's answers (S62: "any regular medicine holds auto-triage"), the ASA guide, the default rules, the PROMs "much worse" figures, the document templates, the assessments' wording and bands, the observation ranges, the seed's example videos.
-- **Drafts for a specialist to check, each marked DRAFT:** the clinical safety case report's outline, the DPIA template, the data processing agreement's list of what we hold and who else touches it, and the procedures for a patient asking to see or delete their data and for a trust leaving.
+- **Drafts for a specialist to check, each marked DRAFT:** the clinical safety case report's outline, the DPIA template, the data processing agreement's list of what we hold and who else touches it (**it and the DPIA must say that Preopsis staff can view any trust's patient data without asking first**, view only and audited: S65, Rahul, 29 Dec), and the procedures for a patient asking to see or delete their data and for a trust leaving.
 - **Check the current official versions first** (DCB0129, DSPT, Cyber Essentials Plus); don't write them from memory.
 
 ## Not in this session

@@ -85,7 +85,7 @@ Drafted 2 Oct 2026 with Rahul and revised the same day after his answers. Status
 
 | Actor | Scope | Can do (*Proposed*) |
 | --- | --- | --- |
-| **Platform admin** (us) | All trusts | Create trusts and hospitals. Invite the first trust admin. Manage platform content: videos, question and score library, default ASA rules, templates. No routine access to patient data (OPS-06). |
+| **Platform admin** (us) | All trusts | Create trusts and hospitals. Invite the first trust admin. Manage platform content: videos, question and score library, default ASA rules, templates. May view every trust's data, never change it, and each view is in the trust's audit log (OPS-06; Rahul, 29 Dec). |
 | **Clinician** | A trust, or one hospital | Patients and episodes (including the booking work), validating HQs, observations, assessments, nurse ASA, files, tasks. |
 | **Super clinician** | A trust, or one hospital | Everything a clinician does, plus:<ul><li>author, review and publish HQs, ASA rules and PROMs plans;</li><li>anaesthetist ASA;</li><li>re-open reviews and un-archive;</li><li>override auto-triage.</li></ul>Sign-off rule: the approver must not be the editor of that version (SGN). |
 | **Admin** | A trust, or one hospital | Everything a super clinician does, plus settings, staff and roles, procedures, the content library and document templates. |
@@ -490,7 +490,7 @@ In the incumbent, the eight assessments in the screenshot are hardcoded SurveyJS
 | OPS-03 | NHS DSPT, Cyber Essentials Plus, a DPIA template for customers, a data processing agreement (the trust is the controller, we are the processor), and a pen test (NFR-05). |
 | OPS-04 | Clinical safety: DCB0129 hazard log (NFR-01), extended to cover:<ul><li>patient identity linking;</li><li>pre-fill (old answers accepted without being read; answers never expire);</li><li>**auto-triage straight to Ready for admission, with no clinician involved**. The "Auto-triaged" worklist is the mitigation;</li><li>ASA rules;</li><li>notifications;</li><li>no virus scanning.</li></ul>Customers do DCB0160. |
 | OPS-05 | Alarms on errors, failed jobs and failed SMS/email deliveries. Undelivered invites are shown to the hospital. |
-| OPS-06 | Break-glass support access for platform staff: time-limited and audited. |
+| OPS-06 | Platform staff may view every trust's data, view only and audited as "Preopsis support" (Rahul, 29 Dec; it was break-glass access, time-limited). |
 | OPS-07 | Settled by D-1 (server-side evaluation on submit). |
 
 Billing is out of scope. A monthly episode count per trust is enough for invoicing.
@@ -613,7 +613,7 @@ A patient's home page is now one query over their records in every trust. Every 
 
 **Support access (*Proposed*):**
 - **The problem:** the strictest rules also stop *people* outside the country from seeing the data, and that includes support from the UK. Examples are Nova Scotia's "accessed only in Canada", Texas Medicaid contracts, and an HSE tender's "supported from within the EEA".
-- **The proposal:** support tooling shows IDs, statuses and errors, never patient answers. Anything more goes through break-glass access that the customer approves, which is time-limited and logged (OPS-06).
+- **Agreed for the UK (Rahul, 29 Dec):** platform admins may view every trust's data, view only, and each view is in the trust's audit log (OPS-06, S65). **A country or customer with the rules above needs more** (the customer's approval, a time limit, or support from inside the country): decide before that deployment.
 - Customers like these may also need someone in their country to do support.
 
 ### Database (D-2): plain Postgres, cheap before customers

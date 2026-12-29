@@ -33,6 +33,12 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 29 Dec 2026: S65 answered, Preopsis staff may view every trust
+
+- **Every platform admin may view every trust's data at any time, without asking or telling the trust** ([answers](sessions/S65-support-access/answers.md)). *Rahul:* most production problems are fixed without the trust doing anything; restrictions can come later. It replaces OPS-06's break-glass access and the rule since S10 that a platform admin sees no patient data.
+- **View only, and every view is in the trust's audit log as "Preopsis support".** *Rahul, as Claude recommended:* the trust is the controller and must be able to say who opened a patient's record.
+- **What follows from it:** the contract and the DPIA must say so (S68); a stolen platform admin's sign-in would open every trust, so two-step sign-in stays compulsory for them; a country that bars support from outside it needs its own rule first.
+
 ### 29 Dec 2026: three fixes after S64, before its push to QA
 
 - **The retention job locks the episode and checks it again before it deletes the first file** (`deleteEpisode`). It used to delete the files first, so a record kept in those seconds lost them; and one un-archived and archived again was deleted on its old date. The lock is held while the files go. *From S64's verification 2; `TestRetentionDecidesAgainBeforeDeletingFiles`.*

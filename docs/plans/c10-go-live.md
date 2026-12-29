@@ -20,7 +20,7 @@
 - **Alarms (OPS-05):** Lambda errors, failed jobs, failed SMS and email deliveries, the database, and spend.
 - **Undelivered invites** are shown to the hospital.
 - **Backups:** a restore is tested before go-live and then every quarter (NFR-10).
-- **Break-glass access** for platform staff: time-limited, and written to the audit log (OPS-06).
+- **Support access** for platform staff: they may view every trust's data, never change it, and each view is in the trust's audit log (OPS-06; Rahul, 29 Dec, in place of break-glass access).
 - **Runbooks:** deploying, rolling back, restoring the database, rotating secrets, and suspending a trust.
 
 ## Compliance (start well before the date)
