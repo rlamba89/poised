@@ -33,6 +33,10 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 29 Dec 2026: Back to the POA Summary holds the place
+
+- **Coming back to the POA Summary, the answer is held where it was for three seconds, or until the clinician scrolls, taps, clicks or types** (`hold` in `features/episodes/jump.ts`, shared with Validate's jump to a question). It used to be put back once; the Hospital BMI row then arrived above it and pushed it off a short screen. Found by QA's e2e on 29 Dec (one run in two), there since the late rows were added. **Gotcha:** the browser's own scroll anchoring hides this when the answer is mid-screen with the patient's details scrolled away, so the journey (`test_back_to_the_poa_summary_keeps_the_place_while_the_rest_loads`) puts the answer at the foot of a short window and slows the late requests.
+
 ### 29 Dec 2026: S66 built, a published HQ keeps the logic it was published with
 
 - **The clinical logic number.** `questionnaire_versions.logic` (migration 00055) is stamped at publish with the number of the logic the version was published with (`packages/clinical`'s `CURRENT_LOGIC`, 1 today; every version that existed got 1), and Go sends it to the evaluate service and to the browser, so every view of one HQ works it out with the same rules. **One helper decides who a change of ours reaches:** `logicApplies` (`packages/clinical/src/logicVersion.ts`) — a number means "the HQs published from that number on", and `"every"` means every live HQ at once, which is the **safety** exception agreed on 29 Dec. `LOGIC_CHANGES` is **empty**: nothing is forked today, and the example of both kinds is in the test. *Reason:* the brief's "keep one small helper and one example test; don't build a plug-in system".

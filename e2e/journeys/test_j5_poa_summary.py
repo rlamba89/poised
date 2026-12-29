@@ -169,6 +169,38 @@ def test_poa_summary_answers_open_validate_at_their_question_and_back_returns(pa
     expect(page.get_by_role("tab", name="Patient answers")).to_have_attribute("aria-selected", "true")
 
 
+def test_back_to_the_poa_summary_keeps_the_place_while_the_rest_loads(page: Page, as_user, patient_link):
+    """QA, 29 Dec: the summary put the answer back at the foot of the screen, then the Hospital BMI
+    row arrived above it and pushed it off. (With the patient's details on the screen the browser
+    doesn't make up for a row added to them.) The late parts are slow here on purpose."""
+    hq = as_user("Alex Author").published_hq("workflow-hq.json", f"E2E J5c {unique()}")
+    cara = as_user("Cara Clinician")
+    episode = cara.episode(hq, f"J5c {unique()}")
+    patient = patient_link(episode)
+    for set_name, answers in PATIENT_ANSWERS.items():
+        patient.answer(set_name, answers)
+    patient.submit()
+    cara.validate(episode, "About you", {**PATIENT_ANSWERS["About you"], "q_smokes": "o_no"})
+
+    page.set_viewport_size({"width": 1280, "height": 420})
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes/{episode['id']}/poa")
+    link = page.get_by_role("region", name="About you").get_by_role("link", name="Non-smoker", exact=True)
+    expect(page.get_by_text("Hospital BMI")).to_be_visible()
+    link.evaluate("el => window.scrollBy(0, el.getBoundingClientRect().bottom - window.innerHeight + 4)")
+    before = link.bounding_box()["y"]
+    link.click()
+    expect(page.get_by_test_id("back-to-poa")).to_be_visible()
+
+    late = re.compile(rf"/episodes/{episode['id']}/(observations|assessments|files)$")
+    page.route(late, lambda route: (page.wait_for_timeout(500), route.continue_()))
+    page.go_back()
+    expect(link).to_be_visible()
+    expect(page.get_by_text("Hospital BMI")).to_be_visible()  # the late row is in
+    expect(link).to_be_in_viewport()
+    assert abs(link.bounding_box()["y"] - before) <= 2
+
+
 def test_a_set_started_fresh_says_so_and_the_bmi_comes_from_the_patients_answers(page: Page, as_user, patient_link):
     _, second, cara, _ = trust_b_then_trust_a(as_user, patient_link, {"Your health": {"q_diabetes": "o_no", "snoring": "yes"}})
     # Cara fills in for the patient: Your health holds Trust B's answers, and is started fresh;

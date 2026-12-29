@@ -37,7 +37,10 @@ describe("saveSpot and takeSpot (where the clinician was on the POA Summary)", (
 
 // S28 (S27 verification 3): leaving the POA Summary stops the way back trying to scroll.
 describe("restoreSpot", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
   // A screen where the answer isn't drawn yet: each try asks for another frame, run by hand here.
   const screen = (drawn: () => boolean) => {
     const frames = new Map<number, () => void>();
@@ -46,14 +49,29 @@ describe("restoreSpot", () => {
     vi.stubGlobal("requestAnimationFrame", (cb: () => void) => (frames.set(++next, cb), next));
     vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
     vi.stubGlobal("CSS", { escape: (s: string) => s });
-    vi.stubGlobal("document", { querySelector: () => (drawn() ? { getBoundingClientRect: () => ({ top: 500 }) } : null) });
-    vi.stubGlobal("window", { scrollBy });
+    let top = 500;
+    let resized = () => {}; // what the page's own size change calls, while the place is held
+    let held = false;
+    const acts = new Map<string, () => void>();
+    vi.stubGlobal("document", { body: {}, querySelector: () => (drawn() ? { getBoundingClientRect: () => ({ top }) } : null) });
+    vi.stubGlobal("window", {
+      scrollBy: (x: number, y: number) => { top -= y; scrollBy(x, y); },
+      addEventListener: (e: string, f: () => void) => void acts.set(e, f),
+      removeEventListener: (e: string) => void acts.delete(e),
+    });
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(f: () => void) { resized = f; }
+      observe() { held = true; }
+      disconnect() { held = false; }
+    });
+    /** Something arrives above the answer and pushes it down. */
+    const push = (px: number) => { top += px; if (held) resized(); };
     const run = () => {
       const due = [...frames.entries()];
       frames.clear();
       for (const [, cb] of due) cb();
     };
-    return { frames, run, scrollBy };
+    return { frames, run, scrollBy, push, acts, top: () => top };
   };
   it("scrolls the answer back to where it was, once it's drawn", () => {
     let drawn = false;
@@ -65,6 +83,34 @@ describe("restoreSpot", () => {
     s.run();
     expect(s.scrollBy).toHaveBeenCalledWith(0, 300);
     expect(s.frames.size).toBe(0);
+  });
+  it("keeps it there while the rest of the page arrives, for a few seconds (QA, 29 Dec)", () => {
+    vi.useFakeTimers();
+    const s = screen(() => true);
+    restoreSpot({ anchor: "a", top: 200 });
+    s.run();
+    s.push(47);
+    expect(s.top()).toBe(200);
+    vi.advanceTimersByTime(3000);
+    s.push(47);
+    expect(s.top()).toBe(247);
+  });
+  it.each(["wheel", "touchstart", "keydown", "mousedown"])("lets go as soon as the clinician acts (%s)", (act) => {
+    const s = screen(() => true);
+    restoreSpot({ anchor: "a", top: 200 });
+    s.run();
+    s.acts.get(act)!();
+    s.push(47);
+    expect(s.top()).toBe(247);
+  });
+  it("lets go once the page is left", () => {
+    const s = screen(() => true);
+    const stop = restoreSpot({ anchor: "a", top: 200 });
+    s.run();
+    stop();
+    s.push(47);
+    expect(s.top()).toBe(247);
+    expect(s.acts.size).toBe(0);
   });
   it("stops trying once cleaned up, so the next page isn't scrolled", () => {
     let drawn = false;

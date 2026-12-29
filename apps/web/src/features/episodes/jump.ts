@@ -44,24 +44,54 @@ export function takeSpot(store: Store | null, episodeId: string): Spot | null {
 }
 
 /**
+ * Runs `place` now and again each time the page changes size, for `ms` or until the clinician
+ * scrolls, taps, clicks or types: what arrives late mustn't move what they came to see. Returns
+ * the clean-up.
+ */
+function hold(place: () => void, ms: number): () => void {
+  place();
+  const settle = new ResizeObserver(place);
+  settle.observe(document.body);
+  const userEvents = ["wheel", "touchstart", "keydown", "mousedown"] as const;
+  const letGo = () => {
+    clearTimeout(timer);
+    settle.disconnect();
+    for (const e of userEvents) window.removeEventListener(e, letGo);
+  };
+  for (const e of userEvents) window.addEventListener(e, letGo, { passive: true });
+  const timer = setTimeout(letGo, ms);
+  return letGo;
+}
+
+/** How long the POA Summary keeps the answer in place: its observations and files load after it. */
+const SETTLE_MS = 3000;
+
+/**
  * Puts the element back where it was on the screen (`top` px from the top), once it's drawn;
- * the POA Summary's sets load after the page, so it tries for a second at most. Returns the
- * clean-up, which stops it trying: leaving the POA Summary within that second mustn't scroll the
- * next page (S28).
+ * the POA Summary's sets load after the page, so it tries for a second at most, then holds it there
+ * while the rest arrives (the Hospital BMI row used to push it off a short screen: QA, 29 Dec).
+ * Returns the clean-up, which stops both: leaving the POA Summary mustn't scroll the next page (S28).
  */
 export function restoreSpot(spot: Spot): () => void {
   let frames = 0;
   let frame = 0;
+  let letGo = () => {};
+  const find = () => document.querySelector<HTMLElement>(`[data-poa-anchor="${CSS.escape(spot.anchor)}"]`);
   const tryIt = () => {
-    const el = document.querySelector<HTMLElement>(`[data-poa-anchor="${CSS.escape(spot.anchor)}"]`);
-    if (!el) {
+    if (!find()) {
       if (frames++ < 60) frame = requestAnimationFrame(tryIt);
       return;
     }
-    window.scrollBy(0, el.getBoundingClientRect().top - spot.top);
+    letGo = hold(() => {
+      const el = find();
+      if (el) window.scrollBy(0, el.getBoundingClientRect().top - spot.top);
+    }, SETTLE_MS);
   };
   frame = requestAnimationFrame(tryIt);
-  return () => cancelAnimationFrame(frame);
+  return () => {
+    cancelAnimationFrame(frame);
+    letGo();
+  };
 }
 
 /**
@@ -90,20 +120,10 @@ export function highlightQuestion(model: SurveyModel, name: string): () => void 
       if (frames++ < 60) requestAnimationFrame(tryIt);
       return;
     }
-    const pin = () => el.scrollIntoView({ block: "center" });
-    pin();
+    const unpin = hold(() => el.scrollIntoView({ block: "center" }), 1000);
     el.dataset.jumped = "true";
     const unmark = setTimeout(() => delete el.dataset.jumped, 3000);
-    const settle = new ResizeObserver(pin);
-    settle.observe(document.body);
-    const userEvents = ["wheel", "touchstart", "keydown", "mousedown"] as const;
-    const unpin = () => {
-      settle.disconnect();
-      for (const e of userEvents) window.removeEventListener(e, unpin);
-    };
-    for (const e of userEvents) window.addEventListener(e, unpin, { passive: true });
-    const timer = setTimeout(unpin, 1000);
-    cleanups.push(unpin, () => clearTimeout(timer), () => clearTimeout(unmark), () => delete el.dataset.jumped);
+    cleanups.push(unpin, () => clearTimeout(unmark), () => delete el.dataset.jumped);
   };
   requestAnimationFrame(tryIt);
   return stop;
