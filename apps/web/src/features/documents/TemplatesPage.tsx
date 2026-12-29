@@ -19,7 +19,7 @@ const STARTER: TemplateBlock[] = [newBlock("header"), newBlock("patientDetails")
 
 type Form = { name: string; hospital: string; blocks: TemplateBlock[]; from: string };
 
-export function TemplatesPage({ apiPath, pagePath, platform }: { apiPath: string; pagePath: string; platform: boolean }) {
+export function TemplatesPage({ apiPath, pagePath, platform, support }: { apiPath: string; pagePath: string; platform: boolean; support?: boolean }) {
   const navigate = useNavigate();
   const [list, setList] = useState<TemplateList | null>(null);
   const [error, setError] = useState("");
@@ -78,7 +78,7 @@ export function TemplatesPage({ apiPath, pagePath, platform }: { apiPath: string
     <Stack maw={960} mx="auto">
       <Group justify="space-between">
         <Title order={3}>Document templates</Title>
-        {!form && (
+        {!form && !support && (
           <Button leftSection={<IconPlus size={16} />} onClick={() => openForm(STARTER, "", "")}>New template</Button>
         )}
       </Group>
@@ -112,15 +112,15 @@ export function TemplatesPage({ apiPath, pagePath, platform }: { apiPath: string
           {platform ? "No templates yet." : "No templates of your own yet. Until there is one, clinicians are offered Preopsis's templates below."}
         </Text>
       ) : (
-        <TemplateTable templates={own} pagePath={pagePath} showFor={!platform} names={list.templates.map((t) => t.name)}
+        <TemplateTable support={support} templates={own} pagePath={pagePath} showFor={!platform} names={list.templates.map((t) => t.name)}
           onCopy={(t, name) => openForm(t.blocks, name, t.name)} onRetire={setRetired} />
       )}
 
       {others.length > 0 && (
         <>
           <Title order={4} mt="md">Preopsis&apos;s templates</Title>
-          <Text size="sm" c="dimmed">Ready-made. Clinicians at a hospital are offered these only while it has no template of its own. Copy one to change it.</Text>
-          <TemplateTable templates={others} pagePath={pagePath} showFor={false} names={list.templates.map((t) => t.name)}
+          <Text size="sm" c="dimmed">Ready-made. Clinicians at a hospital are offered these only while it has no template of its own.{support ? "" : " Copy one to change it."}</Text>
+          <TemplateTable support={support} templates={others} pagePath={pagePath} showFor={false} names={list.templates.map((t) => t.name)}
             onCopy={(t, name) => openForm(t.blocks, name, t.name)} onRetire={setRetired} />
         </>
       )}
@@ -128,8 +128,8 @@ export function TemplatesPage({ apiPath, pagePath, platform }: { apiPath: string
   );
 }
 
-function TemplateTable({ templates, pagePath, showFor, names, onCopy, onRetire }: {
-  templates: Template[]; pagePath: string; showFor: boolean; names: string[];
+function TemplateTable({ support, templates, pagePath, showFor, names, onCopy, onRetire }: {
+  support?: boolean; templates: Template[]; pagePath: string; showFor: boolean; names: string[];
   onCopy: (t: Template, name: string) => void; onRetire: (t: Template, retired: boolean) => void;
 }) {
   return (
@@ -160,7 +160,7 @@ function TemplateTable({ templates, pagePath, showFor, names, onCopy, onRetire }
             <Table.Td>
               <Group gap={6} justify="flex-end" wrap="nowrap">
                 <Button component={Link} to={`${pagePath}/${t.id}`} size="compact-sm" variant="default">{t.editable && !t.retired ? "Edit" : "View"}</Button>
-                <Button size="compact-sm" variant="default" onClick={() => onCopy(t, copyName(t.name, names))}>Copy</Button>
+                {!support && <Button size="compact-sm" variant="default" onClick={() => onCopy(t, copyName(t.name, names))}>Copy</Button>}
                 {t.editable && (
                   <Button size="compact-sm" variant="default" color={t.retired ? undefined : "red"} onClick={() => onRetire(t, !t.retired)}>
                     {t.retired ? "Offer again" : "Retire"}

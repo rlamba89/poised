@@ -5,7 +5,7 @@ import { Logo } from "@/features/brand/Logo";
 import { signOut as signOutStaff } from "@/lib/signin";
 import { SupportBanner } from "@/features/support/SupportBanner";
 import { supportNeeded, useSupport } from "@/features/support/support";
-import { AuthProvider, HospitalContext, canBuildTemplates, canManageProcedures, canSeeProms, canManageSettings, canManageStaff, canSeeAudit, canSeeContent, findHospital, hospitalBase, roleLabel, switchPath, useMe, type Here, type Trust } from "@/lib/auth";
+import { AuthProvider, HospitalContext, canSeeTemplates, canManageProcedures, canSeeProms, canManageSettings, canManageStaff, canSeeAudit, canSeeContent, findHospital, hospitalBase, roleLabel, switchPath, useMe, type Here, type Trust } from "@/lib/auth";
 
 function NoAccess() {
   return (
@@ -93,7 +93,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               {here && canManageProcedures(here.trust) && nav(`${here.base}/pathways`, "Care pathways")}
               {here && canSeeContent(here.trust) && nav(`${here.base}/content`, "Content library")}
               {here && canSeeProms(here.trust) && nav(`${here.base}/proms`, "PROMs")}
-              {here && canBuildTemplates(here) && nav(`${here.base}/document-templates`, "Templates")}
+              {here && canSeeTemplates(here) && nav(`${here.base}/document-templates`, "Templates")}
               {here && canManageStaff(here.trust) && nav(`${here.base}/staff`, "Staff")}
               {here && canManageSettings(here.trust) && nav(`${here.base}/settings`, "Settings")}
               {here && canSeeAudit(here.trust) && nav(`${here.base}/audit`, "Audit")}

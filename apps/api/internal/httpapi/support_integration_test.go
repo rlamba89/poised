@@ -425,6 +425,83 @@ func TestSupportInTheTrustsAuditLog(t *testing.T) {
 	})
 }
 
+// The trust's log says what was done (test report 1, finding 3): support opening the patient's form
+// read it, and filled nothing in. The trust's own staff opening the same form keep S14's words.
+func TestSupportOpeningThePatientsFormIsARead(t *testing.T) {
+	w := newSupportWorld(t)
+	form := at(w.a1, "/episodes/"+w.ep.ID.String()+"/patient-form")
+	w.samC.Do("GET", form, nil).Want(t, http.StatusOK)
+	w.caraC.Do("GET", form, nil).Want(t, http.StatusOK)
+
+	r := w.adaC.Do("GET", orgPath(w.a1.Org, "/audit"), nil)
+	r.Want(t, http.StatusOK)
+	var p struct {
+		Rows []struct {
+			Action, ActionLabel string
+			Support             bool
+		}
+	}
+	r.Decode(t, &p)
+	got := map[bool]string{}
+	for _, row := range p.Rows {
+		if row.Action == "behalf.view" {
+			got[row.Support] = row.ActionLabel
+		}
+	}
+	if want := "Looked at the patient's HQ"; got[true] != want {
+		t.Errorf("support's row says %q, want %q", got[true], want)
+	}
+	if want := "Opened the patient's HQ to fill in for them"; got[false] != want {
+		t.Errorf("the clinician's row says %q, want %q", got[false], want)
+	}
+}
+
+// Support reads every one of the trust's document templates, each hospital's own too, and is told
+// it may change none and make none (test report 1, finding 4). The trust's admin still may.
+func TestSupportReadsDocumentTemplates(t *testing.T) {
+	w := newSupportWorld(t)
+	path := orgPath(w.a1.Org, "/document-templates")
+	blocks := []map[string]any{{"kind": "header"}}
+	for _, b := range []map[string]any{
+		{"name": "Every hospital's", "blocks": blocks},
+		{"name": "One hospital's", "blocks": blocks, "hospitalId": w.a2.ID},
+	} {
+		w.adaC.Do("POST", path, b).Want(t, http.StatusCreated)
+	}
+	type list struct {
+		Templates []struct {
+			Name     string
+			Platform bool
+			Editable bool
+		}
+		Hospitals     []struct{ ID string }
+		EveryHospital bool
+	}
+	read := func(c *apitest.Client) (out list, own int, editable int) {
+		t.Helper()
+		r := c.Do("GET", path, nil)
+		r.Want(t, http.StatusOK)
+		r.Decode(t, &out)
+		for _, x := range out.Templates {
+			if !x.Platform {
+				own++
+			}
+			if x.Editable {
+				editable++
+			}
+		}
+		return
+	}
+	if got, own, editable := read(w.samC); own != 2 || editable != 0 || got.EveryHospital || len(got.Hospitals) != 0 {
+		t.Errorf("support: %d of the trust's own, %d editable, everyHospital %v, %d hospitals; want 2, 0, false, 0",
+			own, editable, got.EveryHospital, len(got.Hospitals))
+	}
+	if got, own, editable := read(w.adaC); own != 2 || editable != 2 || !got.EveryHospital || len(got.Hospitals) != 2 {
+		t.Errorf("the trust's admin: %d own, %d editable, everyHospital %v, %d hospitals; want 2, 2, true, 2",
+			own, editable, got.EveryHospital, len(got.Hospitals))
+	}
+}
+
 // No patient-data read of support's goes unrecorded: every audited route support reached has a row
 // (the brief, "Check that no patient-data read goes unrecorded").
 func TestSupportsReadsAreAllRecorded(t *testing.T) {

@@ -48,7 +48,7 @@ export function switchPath(pathname: string, t: Trust, h: Hospital): string {
   if (pathname.endsWith("/procedures") && canManageProcedures(t)) return `${base}/procedures`;
   if (pathname.endsWith("/pathways") && canManageProcedures(t)) return `${base}/pathways`; // S60: the same people
   if (pathname.endsWith("/content") && canSeeContent(t)) return `${base}/content`;
-  if (/\/document-templates(\/|$)/.test(pathname) && canBuildTemplates(h)) return `${base}/document-templates`;
+  if (/\/document-templates(\/|$)/.test(pathname) && canSeeTemplates(h)) return `${base}/document-templates`;
   if (/\/(episodes|patients)/.test(pathname)) return `${base}/episodes`; // a patient's page is under Episodes
   if (/\/(questionnaires|chapters)/.test(pathname)) return `${base}/questionnaires`;
   return homePath(t, h);
@@ -160,10 +160,11 @@ export const canSeeContent = (trust: Trust) => atLeast(trust.role, "super_clinic
 export const canManageContent = (trust: Trust) => !trust.support && atLeast(trust.role, "admin");
 
 /**
- * Whether the user builds document templates here (S54 answers 1): an admin of the whole trust (for
- * every hospital or one) or of this hospital (its own). The API checks the same.
+ * Whether the user opens the document templates here (S54 answers 1): an admin of the whole trust
+ * (for every hospital or one) or of this hospital (its own), who build them; and Preopsis support,
+ * who only reads them (S65). What may be changed or made comes with the list, from the API.
  */
-export const canBuildTemplates = (here: Pick<Here, "role" | "support">) => !here.support && atLeast(here.role, "admin");
+export const canSeeTemplates = (here: Pick<Here, "role">) => atLeast(here.role, "admin");
 
 /**
  * Whether the user opens the trust's PROMs page and makes check-ins (S56): a super clinician or

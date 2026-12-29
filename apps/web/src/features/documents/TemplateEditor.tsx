@@ -19,7 +19,7 @@ import { isStale, SaveError } from "@/features/episodes/StatusControl";
 import { DocumentView } from "./DocumentView";
 import { forLabel, moveBlock, sameTemplate, setOption, toggleListValue, type Template, type TemplateList } from "./templates";
 
-export function TemplateEditor({ apiPath, pagePath, templateId }: { apiPath: string; pagePath: string; templateId: string }) {
+export function TemplateEditor({ apiPath, pagePath, templateId, support }: { apiPath: string; pagePath: string; templateId: string; support?: boolean }) {
   const [loaded, setLoaded] = useState<Template | "gone" | null>(null);
   const [loadError, setLoadError] = useState("");
   const [name, setName] = useState("");
@@ -112,7 +112,9 @@ export function TemplateEditor({ apiPath, pagePath, templateId }: { apiPath: str
       </Group>
       {readOnly && (
         <Alert color="gray" data-testid="template-read-only">
-          {loaded.retired
+          {support
+            ? "Preopsis support can read this template but not change it."
+            : loaded.retired
             ? "This template is retired, so it can't be changed. Offer it again from the list to change it."
             : "You can look at this template but not change it. Copy it from the list to make your own."}
         </Alert>

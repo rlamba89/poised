@@ -142,6 +142,13 @@ var auditActions = map[string]string{
 	"prefill.read":         "Patient's answers read to pre-fill their HQ at another trust",
 }
 
+// supportActions are the reads whose usual words would tell a trust that Preopsis support did more
+// than look (S65 test report 1, finding 3): support fills nothing in.
+var supportActions = map[string]string{
+	"behalf.view":       "Looked at the patient's HQ",
+	"behalf.proms_view": "Looked at a PROMs questionnaire of the patient's",
+}
+
 // supportRefused is the action of the row written when Preopsis support is refused a change
 // (S65): the access check writes it, so it names no handler's own action.
 const supportRefused = "support.refused"
@@ -602,6 +609,9 @@ func (s *server) auditListRows(ctx context.Context, org uuid.UUID, rows []db.Lis
 		}
 		if row.Support { // S65: who, and that it was us, in the one column the CSV has too
 			l.UserName = supportLabel(l.UserName)
+			if did, ok := supportActions[row.Action]; ok {
+				l.ActionLabel = did
+			}
 		}
 		if row.ActorOrgName != nil {
 			l.ActorTrust, l.UserName = *row.ActorOrgName, staffAt(*row.ActorOrgName)

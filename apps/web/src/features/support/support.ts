@@ -19,6 +19,10 @@ export const onBehalfWords = (patient: string, formName: string, support: boolea
     ? `Preopsis support can read ${patient}'s ${formName} but not change it. Nothing typed here is saved.`
     : `You're filling in ${patient}'s ${formName} for them. The answers are saved as theirs, marked as entered by you.`;
 
+/** The line under the form's title when staff, or support, have it open. */
+export const onBehalfIntro = (patient: string, support: boolean) =>
+  support ? `For ${patient}.` : `For ${patient}. Complete each section with them. Answers are saved as you go.`;
+
 /** Where the trust page a support visit came from lives, for the way back. */
 export const consoleTrustPath = (orgId: string) => `/admin/trusts/${orgId}`;
 

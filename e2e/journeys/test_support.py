@@ -52,6 +52,11 @@ def test_support_reads_a_trust_and_the_trust_sees_it_in_the_audit_log(page: Page
     page.get_by_role("link", name="View the patient's form").click()
     expect(page.get_by_test_id("on-behalf-banner")).to_contain_text("Preopsis support can read")
     expect(page.get_by_test_id("on-behalf-banner")).not_to_contain_text("filling in")
+    expect(page.get_by_text("saved as you go")).to_have_count(0)
+    expect(page.get_by_role("button", name="Send the answers")).to_have_count(0)
+    page.get_by_role("button", name=re.compile("^(Start|Check|Review|Continue)$")).first.click()
+    expect(page.get_by_test_id("patient-save-status")).to_have_text("View only")  # never "Saved"
+    page.get_by_role("button", name="All sections").click()
     page.go_back()
     expect(page.get_by_role("heading", name=f"Sam {surname}")).to_be_visible()
 
@@ -59,6 +64,19 @@ def test_support_reads_a_trust_and_the_trust_sees_it_in_the_audit_log(page: Page
     page.get_by_role("link", name="POA Summary").click()
     expect(page.get_by_role("heading", name="POA Summary")).to_be_visible()
     expect(page.get_by_role("button", name="Print")).to_have_count(0)
+
+    # The trust's document templates are read too: opened with View, and nothing to make or change
+    # (test report 1, finding 4).
+    episode_url = page.url
+    page.get_by_role("link", name="Templates", exact=True).click()
+    expect(page.get_by_role("heading", name="Document templates")).to_be_visible()
+    expect(page.get_by_role("link", name="View").first).to_be_visible()
+    for change in ("New template", "Copy", "Retire", "Offer again"):
+        expect(page.get_by_role("button", name=change, exact=True)).to_have_count(0)
+    page.get_by_role("link", name="View").first.click()
+    expect(page.get_by_test_id("template-read-only")).to_contain_text("Preopsis support can read this template but not change it.")
+    expect(page.get_by_role("button", name="Save")).to_have_count(0)
+    page.goto(episode_url)
 
     # The server refuses a change even when it is asked for directly (the one that counts).
     api_base = re.match(r".*(/o/[^/]+/h/[^/]+)/", page.url).group(1)

@@ -106,7 +106,8 @@ func (s *server) adminListTemplates(w http.ResponseWriter, r *http.Request) {
 
 // listTrustTemplates is the trust's Templates page: for a whole-trust admin every template of the
 // trust; for an admin of some hospitals those hospitals' own (to change) and the trust's for every
-// hospital (to look at and copy). Preopsis's active ones come last, to copy.
+// hospital (to look at and copy). Preopsis's active ones come last, to copy. Preopsis support (S65)
+// sees what a whole-trust admin does, with nothing to change and nowhere to make one.
 func (s *server) listTrustTemplates(w http.ResponseWriter, r *http.Request) {
 	if !buildsTemplates(r) {
 		writeError(w, http.StatusForbidden, templateRole)
@@ -122,17 +123,19 @@ func (s *server) listTrustTemplates(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "list hospitals", err)
 		return
 	}
-	out := docTemplateList{Templates: []docTemplate{}, Hospitals: []hospitalRef{}, EveryHospital: canBuildTemplatesFor(r, uuid.NullUUID{})}
+	support := isSupportHere(r)
+	out := docTemplateList{Templates: []docTemplate{}, Hospitals: []hospitalRef{}, EveryHospital: !support && canBuildTemplatesFor(r, uuid.NullUUID{})}
 	for _, h := range hospitals {
-		if canBuildTemplatesFor(r, uuid.NullUUID{UUID: h.ID, Valid: true}) {
+		if !support && canBuildTemplatesFor(r, uuid.NullUUID{UUID: h.ID, Valid: true}) {
 			out.Hospitals = append(out.Hospitals, hospitalRef{ID: h.ID, Name: h.Name})
 		}
 	}
 	for _, t := range rows {
-		editable := !t.Platform && canBuildTemplatesFor(r, t.HospitalID)
-		if !t.Platform && t.HospitalID.Valid && !editable {
+		own := !t.Platform && canBuildTemplatesFor(r, t.HospitalID)
+		if !t.Platform && t.HospitalID.Valid && !own {
 			continue // another hospital's own
 		}
+		editable := own && !support
 		item := docTemplate{ID: t.ID, Platform: t.Platform, HospitalName: t.HospitalName, Name: t.Name, Blocks: t.Blocks, Revision: t.Revision,
 			Retired: t.Retired, Editable: editable, UpdatedAt: t.UpdatedAt, UpdatedByName: t.UpdatedByName}
 		if t.HospitalID.Valid {

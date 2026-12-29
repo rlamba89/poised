@@ -62,7 +62,7 @@ import { lostWork, type Lost } from "./signedOut";
 import { showUnits } from "@/features/preview/units";
 import { formatDay } from "@/lib/format";
 import { postUpload, uploadBody } from "@/features/episodes/files";
-import { onBehalfWords } from "@/features/support/support";
+import { onBehalfIntro, onBehalfWords } from "@/features/support/support";
 import { setFileHandler, type FileRules, type FileUploads } from "@/features/fileQuestion/handlers";
 import {
   awaitsCheck, cardText, errorBannerShown, firstUnfilled, focusQuestion, offersStartFresh, setStarted, showPrefillMarkers, shownPrefilled, type PrefillChoice, type SetPrefill,
@@ -459,6 +459,7 @@ export default function PatientHQ({ path, onBehalf, promsForm }: Props) {
             prefill={prefillOf(open.id)}
             proms={promsForm || !!promsOf(open.id)}
             whose={onBehalf ? hq.patient.firstName : undefined}
+            viewOnly={onBehalf?.support}
             uploads={uploads}
             onChoose={(choice) => choose(open.id, choice)}
             onNextSet={() => openNext(open.id)}
@@ -475,7 +476,7 @@ export default function PatientHQ({ path, onBehalf, promsForm }: Props) {
               <Title order={2}>{hq.questionnaireName}</Title>
               <Text c="dimmed">
                 {onBehalf
-                  ? `For ${hq.patient.name}. Complete each section with them. Answers are saved as you go.`
+                  ? onBehalfIntro(hq.patient.name, !!onBehalf.support)
                   : `Hello ${hq.patient.firstName}. Please complete each section. Your answers are saved as you go, so you can come back later.`}
               </Text>
             </div>
@@ -553,9 +554,9 @@ export default function PatientHQ({ path, onBehalf, promsForm }: Props) {
             )}
             <Group justify="flex-end">
               <Text size="sm" c="dimmed">{done.size} of {sets.length} {sets.length === 1 ? "section" : "sections"} complete</Text>
-              <Button size="md" disabled={done.size < sets.length || promsUnsaved.length > 0} onClick={() => setConfirming(true)}>
+              {!onBehalf?.support && <Button size="md" disabled={done.size < sets.length || promsUnsaved.length > 0} onClick={() => setConfirming(true)}>
                 {onBehalf ? "Send the answers" : "Send my answers"}
-              </Button>
+              </Button>}
             </Group>
           </Stack>
         )}
@@ -659,6 +660,8 @@ type SetFormProps = {
   prefill?: SetPrefill;
   /** The patient's first name when staff fill it in for them, for the card and the markers. */
   whose?: string;
+  /** Preopsis support is reading: every save is refused, so the page never says "Saved" (S65). */
+  viewOnly?: boolean;
   /** The file question's uploads (S52). */
   uploads?: FileUploads;
   /** Records the opening card's button; false if it couldn't be (the page shows why). */
@@ -670,7 +673,7 @@ type SetFormProps = {
 };
 
 /** One Question Set in the patient view. Answers save shortly after each change. */
-function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflict, onError, onClose, flushRef, prefill, whose, uploads, onChoose, onNextSet, proms }: SetFormProps) {
+function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflict, onError, onClose, flushRef, prefill, whose, viewOnly, uploads, onChoose, onNextSet, proms }: SetFormProps) {
   // "Not saved" while what's on screen differs from what the server has (e.g. after a failed save).
   const [status, setStatus] = useState<"saving" | "saved" | "unsaved">(() => (sameAnswer(data, saver.confirmed ?? {}) ? "saved" : "unsaved"));
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -838,7 +841,7 @@ function SetForm({ set, data, saver, vars, earlier, onChange, onSaved, onConflic
       <Group justify="space-between">
         <Button variant="subtle" leftSection={<IconArrowLeft size={16} />} onClick={back}>All sections</Button>
         <Text size="sm" c={status === "unsaved" ? "red" : "dimmed"} data-testid="patient-save-status">
-          {status === "saving" ? "Saving…" : status === "unsaved" ? "Not saved" : "Saved"}
+          {status === "saving" ? "Saving…" : status === "unsaved" ? "Not saved" : viewOnly ? "View only" : "Saved"}
         </Text>
       </Group>
       <Title order={3}>{set.name}</Title>

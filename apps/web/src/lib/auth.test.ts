@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allHospitals, atLeast, canBuildTemplates, canChange, canManageContent, canManageProcedures, canSeeContent, canManageSettings, canManageStaff, canSeeAudit, findHospital, homePath, startPath, switchPath, type Here, type Hospital, type Me, type Trust } from "./auth";
+import { allHospitals, atLeast, canSeeTemplates, canChange, canManageContent, canManageProcedures, canSeeContent, canManageSettings, canManageStaff, canSeeAudit, findHospital, homePath, startPath, switchPath, type Here, type Hospital, type Me, type Trust } from "./auth";
 
 const hospital = (id: string, role: Hospital["role"]): Hospital => ({ id, name: `Hospital ${id}`, timeZone: "UTC", role });
 const trustA: Trust = { id: "ta", name: "Trust A", code: "TA", role: "super_clinician", hospitals: [hospital("a1", "super_clinician"), hospital("a2", "admin")] };
@@ -143,9 +143,9 @@ describe("who sees and changes the trust's content library (S33)", () => {
 
 describe("document templates (S54 answers 1)", () => {
   it("an admin of the whole trust or of this hospital builds them; nobody else", () => {
-    expect(canBuildTemplates({ role: "admin" })).toBe(true);
-    expect(canBuildTemplates({ role: "super_clinician" })).toBe(false);
-    expect(canBuildTemplates({ role: "clinician" })).toBe(false);
+    expect(canSeeTemplates({ role: "admin" })).toBe(true);
+    expect(canSeeTemplates({ role: "super_clinician" })).toBe(false);
+    expect(canSeeTemplates({ role: "clinician" })).toBe(false);
   });
   it("switching hospital stays on Document templates where the user is an admin, from the editor too", () => {
     expect(switchPath("/o/ta/h/a1/document-templates/t1", trustA, trustA.hospitals[1])).toBe("/o/ta/h/a2/document-templates");

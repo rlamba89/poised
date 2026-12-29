@@ -1,9 +1,9 @@
 // Preopsis support's own rules in the browser (S65, OPS-06): when a page is a support visit, what
 // the page's place looks like, and that nothing on it may be changed. The server decides for real.
 import { describe, expect, it } from "vitest";
-import { canChange, canEdit, canManageContent, canBuildTemplates, type Here, type Me } from "@/lib/auth";
+import { canChange, canEdit, canManageContent, canSeeTemplates, switchPath, type Here, type Me } from "@/lib/auth";
 import type { AdminTrust } from "@/features/admin/types";
-import { consoleTrustPath, onBehalfWords, supportHere, supportNeeded } from "./support";
+import { consoleTrustPath, onBehalfIntro, onBehalfWords, supportHere, supportNeeded } from "./support";
 import { supportWords } from "./SupportBanner";
 
 const me = (platformAdmin: boolean, trustIds: string[]): Me => ({
@@ -65,13 +65,17 @@ describe("what support may change", () => {
     expect(canChange(here, null, "super_clinician")).toBe(false); // the trust's shared questionnaires
     expect(canChange(here, "h1", "super_clinician")).toBe(false); // the hospital's own
     expect(canManageContent(here.trust)).toBe(false);
-    expect(canBuildTemplates(here)).toBe(false);
+  });
+  it("but it reads the trust's document templates (test report 1, finding 4)", () => {
+    expect(canSeeTemplates(here)).toBe(true);
+    expect(canSeeTemplates({ role: "admin" })).toBe(true);
+    expect(canSeeTemplates({ role: "super_clinician" })).toBe(false);
+    expect(switchPath("/o/t/h/h1/document-templates", here.trust, here.hospital)).toMatch(/\/document-templates$/);
   });
   it("while the trust's own admin is unchanged", () => {
     expect(canEdit(member)).toBe(true);
     expect(canChange(member, null, "super_clinician")).toBe(true);
     expect(canManageContent(member.trust)).toBe(true);
-    expect(canBuildTemplates(member)).toBe(true);
   });
 });
 
@@ -84,6 +88,15 @@ describe("the words over the patient's own form", () => {
   it("while the trust's own staff are filling it in for the patient (S14)", () => {
     expect(onBehalfWords("Pat Patient", "health questionnaire", false)).toBe(
       "You're filling in Pat Patient's health questionnaire for them. The answers are saved as theirs, marked as entered by you.",
+    );
+  });
+});
+
+describe("the line under the form's title", () => {
+  it("doesn't tell support that answers are saved", () => {
+    expect(onBehalfIntro("Pat Patient", true)).toBe("For Pat Patient.");
+    expect(onBehalfIntro("Pat Patient", false)).toBe(
+      "For Pat Patient. Complete each section with them. Answers are saved as you go.",
     );
   });
 });
