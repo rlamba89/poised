@@ -13,6 +13,8 @@ export type Trust = {
   id: string; name: string; code: string; role: Role | null; hospitals: Hospital[];
   /** PROMs are on for the trust or one of its hospitals, and the user may see its PROMs page (S56); false otherwise. */
   promsOn?: boolean;
+  /** Preopsis support (S65): a platform admin viewing a trust they aren't a member of. Never from /api/me. */
+  support?: boolean;
 };
 export type Me = { user: { id: string; name: string; email: string }; platformAdmin: boolean; trusts: Trust[] };
 
@@ -109,7 +111,18 @@ export function useMe(): Me {
 }
 
 /** The page's trust and hospital, the user's role there, and the URL base, set by the hospital layout. */
-export type Here = { trust: Trust; hospital: Hospital; role: Role; base: string };
+export type Here = {
+  trust: Trust; hospital: Hospital; role: Role; base: string;
+  /** Preopsis support (S65, OPS-06): they see a whole-trust admin's pages and may change nothing. */
+  support?: boolean;
+};
+
+/**
+ * Whether the page may change anything here: no, for Preopsis support (S65). One check for every
+ * screen, so a button that changes something is hidden or disabled. The server refuses support
+ * every request that isn't a read, in its access check, and that refusal is what counts.
+ */
+export const canEdit = (here: Pick<Here, "support">) => !here.support;
 
 export const HospitalContext = createContext<Here | null>(null);
 
@@ -119,6 +132,7 @@ export const HospitalContext = createContext<Here | null>(null);
  * needs the role at this hospital (S08 answers, 5: Rahul, 12 Oct). The API checks the same.
  */
 export function canChange(here: Here, ownerHospitalId: string | null | undefined, need: Role): boolean {
+  if (!canEdit(here)) return false; // S65: Preopsis support changes nothing, here or anywhere
   return ownerHospitalId ? atLeast(here.role, need) : atLeast(here.trust.role, need);
 }
 
@@ -143,13 +157,13 @@ export const canManageProcedures = (trust: Trust) => atLeast(trust.role, "super_
  * checks the same.
  */
 export const canSeeContent = (trust: Trust) => atLeast(trust.role, "super_clinician");
-export const canManageContent = (trust: Trust) => atLeast(trust.role, "admin");
+export const canManageContent = (trust: Trust) => !trust.support && atLeast(trust.role, "admin");
 
 /**
  * Whether the user builds document templates here (S54 answers 1): an admin of the whole trust (for
  * every hospital or one) or of this hospital (its own). The API checks the same.
  */
-export const canBuildTemplates = (here: Pick<Here, "role">) => atLeast(here.role, "admin");
+export const canBuildTemplates = (here: Pick<Here, "role" | "support">) => !here.support && atLeast(here.role, "admin");
 
 /**
  * Whether the user opens the trust's PROMs page and makes check-ins (S56): a super clinician or

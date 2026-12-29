@@ -9,6 +9,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, Card, Group, NativeSelect, Stack, Text, TextInput, Title } from "@mantine/core";
 import { api } from "@/lib/api";
+import { useReadOnly } from "./readOnly";
 import type { Episode } from "./types";
 import { SaveError, isStale } from "./StatusControl";
 import { MAX_TASK_TITLE, TEAMS, openFirst, openTaskCount, taskHistory, teamLabel, type Task, type Team } from "./tasks";
@@ -22,7 +23,7 @@ export function TasksPanel({ path, episode, onChanged }: { path: string; episode
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(""); // "add", or the id of the task being changed
-  const readOnly = episode.status === "cancelled" || episode.status === "archived";
+  const readOnly = useReadOnly(episode.status); // cancelled or archived (S22), or Preopsis support (S65)
 
   // Loaded again whenever the episode changes (its revision), so after any change, here or by
   // someone else, the list is the server's.
@@ -84,7 +85,9 @@ export function TasksPanel({ path, episode, onChanged }: { path: string; episode
         )}
       </Group>
       {loadError && <Text size="sm" c="red">{loadError}</Text>}
-      {readOnly && <Text size="sm" c="dimmed" mb="xs">This episode is {episode.status === "archived" ? "archived" : "cancelled"}, so its tasks can&apos;t be changed.</Text>}
+      {readOnly && (episode.status === "archived" || episode.status === "cancelled") && (
+        <Text size="sm" c="dimmed" mb="xs">This episode is {episode.status === "archived" ? "archived" : "cancelled"}, so its tasks can&apos;t be changed.</Text>
+      )}
       {tasks && tasks.length === 0 && !adding && <Text size="sm" c="dimmed">No tasks yet.</Text>}
 
       <Stack gap="xs">

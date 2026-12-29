@@ -62,6 +62,7 @@ import { lostWork, type Lost } from "./signedOut";
 import { showUnits } from "@/features/preview/units";
 import { formatDay } from "@/lib/format";
 import { postUpload, uploadBody } from "@/features/episodes/files";
+import { onBehalfWords } from "@/features/support/support";
 import { setFileHandler, type FileRules, type FileUploads } from "@/features/fileQuestion/handlers";
 import {
   awaitsCheck, cardText, errorBannerShown, firstUnfilled, focusQuestion, offersStartFresh, setStarted, showPrefillMarkers, shownPrefilled, type PrefillChoice, type SetPrefill,
@@ -106,7 +107,7 @@ type Props = {
   /** The form's API path: `/p/episodes/<id>` for the patient, `<hospital>/episodes/<id>/patient-form` for staff. */
   path: string;
   /** Staff filling it in for the patient (PAT-09): where to go back to, the episode's page. */
-  onBehalf?: { back: string };
+  onBehalf?: { back: string; support?: boolean };
   /** A PROMs form on its own (S57): its words differ a little, and its number boxes say what's wrong at once. */
   promsForm?: boolean;
 };
@@ -412,8 +413,8 @@ export default function PatientHQ({ path, onBehalf, promsForm }: Props) {
   const body = (
     <>
         {onBehalf && !hq.submitted && (
-          <Alert color="blue" mb="md" data-testid="on-behalf-banner">
-            You&apos;re filling in {hq.patient.name}&apos;s {promsForm ? hq.questionnaireName : "health questionnaire"} for them. The answers are saved as theirs, marked as entered by you.
+          <Alert color={onBehalf.support ? "grape" : "blue"} mb="md" data-testid="on-behalf-banner">
+            {onBehalfWords(hq.patient.name, promsForm ? hq.questionnaireName : "health questionnaire", !!onBehalf.support)}
           </Alert>
         )}
         {/* The cleared card already says the page couldn't load: no network banner over it (S29, S30). */}

@@ -25,6 +25,7 @@ import { StatusBadge } from "./EpisodeList";
 import { SuggestedAsaBlock } from "./SuggestedAsa";
 import { useEpisode } from "./EpisodePage";
 import { GeneralNotes } from "./GeneralNotes";
+import { useEditable } from "./readOnly";
 import { useObservations } from "./ObservationsPanel";
 import { FilesList, useFiles } from "./FilesPanel";
 import { fileLink } from "./files";
@@ -43,6 +44,7 @@ import { patientName, type Episode, type EpisodeEvent } from "./types";
 type Tab = "validated" | "patient";
 
 export default function PoaSummary({ base, episodeId }: { base: string; episodeId: string }) {
+  const editable = useEditable(); // S65: Preopsis support reads the summary and changes nothing
   const { data, error, reload } = useEpisode(base, episodeId);
   const { hq, error: hqError } = useEpisodeHQ(base, episodeId);
   const path = `${base}/episodes/${episodeId}`;
@@ -98,9 +100,11 @@ export default function PoaSummary({ base, episodeId }: { base: string; episodeI
 
       <Card withBorder padding="lg">
         <Stack>
-          <div>
-            <StatusControl path={path} detail={data} onChanged={reload} />
-          </div>
+          {editable && ( // S65: Preopsis support moves no episode
+            <div>
+              <StatusControl path={path} detail={data} onChanged={reload} />
+            </div>
+          )}
           <Tabs value={tab} onChange={(v) => setTab((v as Tab) ?? "validated")}>
             <Tabs.List>
               <Tabs.Tab value="validated">Validated summary</Tabs.Tab>
@@ -125,6 +129,7 @@ type SummaryProps = {
 };
 
 function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episodeId, hospitalBmi, assessments, files }: SummaryProps) {
+  const editable = useEditable(); // S65: Preopsis support reads the summary and changes nothing
   const vars = useMemo(() => hqPatient(e), [e]);
   const validated = tab === "validated";
   const sets = useMemo(() => {
@@ -188,7 +193,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
         <Accordion.Item value="notes">
           <Accordion.Control><Title order={4} c="blue.9">General notes</Title></Accordion.Control>
           <Accordion.Panel>
-            <GeneralNotes path={path} events={events} onAdded={onChanged} readOnly={e.status === "archived"} />
+            <GeneralNotes path={path} events={events} onAdded={onChanged} readOnly={e.status === "archived" || !editable} />
           </Accordion.Panel>
         </Accordion.Item>
 
@@ -212,7 +217,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
                 link={(r) => (r.setId ? answerLink(path, episodeId, r.setId)(r.questionId, `asa-${r.text}`, r.text) : r.text)}
               />
               {validated && (
-                <AsaGrades episode={e} grades={grades} path={path} onSaved={onChanged} readOnly={e.status === "archived" || e.status === "cancelled"} />
+                <AsaGrades episode={e} grades={grades} path={path} onSaved={onChanged} readOnly={!editable || e.status === "archived" || e.status === "cancelled"} />
               )}
             </Stack>
           </Accordion.Panel>

@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Alert, Badge, Button, Card, FileInput, Group, Progress, Radio, Stack, Text, TextInput, Title } from "@mantine/core";
 import { api, ApiError } from "@/lib/api";
+import { useReadOnly } from "./readOnly";
 import type { Episode } from "./types";
 import {
   acceptList, addedLine, checkFile, DOWNLOAD_FAILED, fileLabel, postUpload, removedLine, startDownload, uploadBody, visibilityLabel, type FileRow, type FilesView,
@@ -50,7 +51,7 @@ export function FilesPanel({ path, episode, files, onChanged }: {
   path: string; episode: Episode; files: ReturnType<typeof useFiles>; onChanged: () => void;
 }) {
   const { view, error, load } = files;
-  const readOnly = episode.status === "cancelled" || episode.status === "archived";
+  const readOnly = useReadOnly(episode.status); // cancelled or archived (S22), or Preopsis support (S65)
   if (view === "off") return null;
   const changed = () => {
     load();

@@ -13,7 +13,7 @@ import {
 import { PROMS_MEASURES } from "@poised/clinical";
 import { api } from "@/lib/api";
 import { isStale, SaveError } from "@/features/episodes/StatusControl";
-import { canManageSettings, useHospital } from "@/lib/auth";
+import { canEdit, canManageSettings, useHospital } from "@/lib/auth";
 import type { SettingDef } from "@/features/admin/types";
 import { documentChoices, documentName, type DocumentTemplateChoice } from "./documentChoices";
 import { LIMITS, rangesDraft, rangesForSave, sameRanges, withLimit, type Limit, type RangesValue } from "./obsRanges";
@@ -120,7 +120,8 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onReload, onSav
   const parent = (d: SettingDef) => (hospital ? view.effective[d.key] : d.default);
   const editable = (d: SettingDef) => !d.optIn && (!hospital || d.level === "hospital");
   const choices: Choices = { questionnaires: view.questionnaires, documents: view.documentTemplates ?? [], hospitalId: hospital?.id ?? null };
-  const { base } = useHospital(); // for the link to what's due for deletion (S64)
+  const here = useHospital(); // the link to what's due for deletion (S64), and S65's read-only check
+  const { base } = here;
 
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
     Object.fromEntries(view.defs.map((d) => [d.key, { follow: !(d.key in own), value: initial(d, effective[d.key]) }])),
@@ -216,9 +217,12 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onReload, onSav
         <Alert color={notice === NOTHING ? "blue" : "green"} withCloseButton onClose={() => setNotice("")} role="status">{notice}</Alert>
       )}
       <SaveError error={error} stale={stale} onReload={onReload} />
-      <Group justify="flex-end">
-        <Button onClick={save} loading={saving}>Save {hospital ? hospital.name : "the trust"}'s settings</Button>
-      </Group>
+      {/* S65: Preopsis support reads the settings and saves nothing; the API refuses it too. */}
+      {canEdit(here) && (
+        <Group justify="flex-end">
+          <Button onClick={save} loading={saving}>Save {hospital ? hospital.name : "the trust"}'s settings</Button>
+        </Group>
+      )}
     </Stack>
   );
 }

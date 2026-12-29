@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import { formatDayOf } from "@/lib/format";
 import { WholeBadge } from "@/lib/WholeBadge";
 import type { Episode } from "@/features/episodes/types";
+import { useReadOnly } from "@/features/episodes/readOnly";
 import { addable, kindLabel, type EpisodeInfo } from "./info";
 
 export function EpisodeInformation({ path, episode, onChanged }: { path: string; episode: Episode; onChanged: () => void }) {
@@ -20,7 +21,7 @@ export function EpisodeInformation({ path, episode, onChanged }: { path: string;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [search, setSearch] = useState("");
-  const readOnly = episode.status === "cancelled" || episode.status === "archived";
+  const readOnly = useReadOnly(episode.status); // cancelled or archived (S36), or Preopsis support (S65)
 
   // Loaded again when the episode changes (its revision): a new procedure brings its own list.
   const load = useCallback(

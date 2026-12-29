@@ -30,6 +30,7 @@ type Row = {
   actionLabel: string;
   route: string;
   status: number;
+  support: boolean; // Preopsis support's own row (S65): userName already reads "Preopsis support: <name>"
   patients: { id: string; name: string; nationalId: string }[]; // the first ten
   patientCount: number; // every patient the request touched
   episodeIds: string[];
@@ -235,7 +236,8 @@ export function AuditPage() {
                     <Text size="sm">Patient (their link)</Text>
                   ) : (
                     <>
-                      <Text size="sm">{r.userName}</Text>
+                      {/* S65: ours stands out, so a trust reading its log can see us at a glance. */}
+                      <Text size="sm" c={r.support ? "grape.8" : undefined} fw={r.support ? 600 : undefined}>{r.userName}</Text>
                       {r.userEmail && <Text size="xs" c="dimmed">{r.userEmail}</Text>}
                     </>
                   )}

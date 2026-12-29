@@ -10,13 +10,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Anchor, Badge, Button, Checkbox, Group, Loader, Paper, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { Link } from "react-router";
 import { api } from "@/lib/api";
-import { canSeeAudit, hospitalBase, useHospital } from "@/lib/auth";
+import { canEdit, canSeeAudit, hospitalBase, useHospital } from "@/lib/auth";
 import { formatDay, formatDayOf } from "@/lib/format";
 import { dueWords, moreWords, type RetentionPage as Page, type RetentionRow } from "./retention";
 
 export function RetentionPage() {
-  const { trust, base } = useHospital();
+  const here = useHospital();
+  const { trust, base } = here;
   const allowed = canSeeAudit(trust); // whole-trust admins, as for the audit log and Settings
+  const editable = canEdit(here); // S65: Preopsis support reads the list and keeps no record
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState(""); // loading the list
   // A refusal from Keep this record or Stop keeping belongs beside the button that caused it: at
@@ -162,7 +164,9 @@ export function RetentionPage() {
                 </Table.Td>
                 <Table.Td><Text size="sm">{row.files || "—"}</Text></Table.Td>
                 <Table.Td>
-                  {row.held ? (
+                  {!editable ? ( // S65: Preopsis support reads the list and keeps no record
+                    row.held ? <Text size="sm" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{row.holdReason}</Text> : <Text size="sm" c="dimmed">—</Text>
+                  ) : row.held ? (
                     <Stack gap={4}>
                       <Text size="sm" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{row.holdReason}</Text>
                       <Text size="xs" c="dimmed">Kept by {row.heldBy || "a trust admin"}</Text>

@@ -7,9 +7,11 @@ import { useNavigate } from "react-router";
 import { Button, Stack, Text } from "@mantine/core";
 import { IconPrinter } from "@tabler/icons-react";
 import { api } from "@/lib/api";
+import { canEdit, useHospital } from "@/lib/auth";
 import type { OfferedTemplate } from "./templates";
 
 export function PrintButton({ base, path }: { base: string; path: string }) {
+  const editable = canEdit(useHospital()); // S65: support reads a document, never prints one
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,6 +30,7 @@ export function PrintButton({ base, path }: { base: string; path: string }) {
       setBusy(false);
     }
   };
+  if (!editable) return null;
   return (
     <Stack gap={4} align="flex-end">
       <Button leftSection={<IconPrinter size={16} />} onClick={open} loading={busy}>Print</Button>

@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 import { Alert, Badge, Button, Card, Group, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { assessmentAnswers, assessmentItems, assessmentResult, draftAfter, shownWithout, withDraft, type Answers, type AssessmentItem, type Reading } from "@poised/clinical";
 import { api } from "@/lib/api";
+import { useReadOnly } from "./readOnly";
 import { isStale, SaveError } from "./StatusControl";
 import {
   boxPlaceholder, boxTyped, numberInput, cardHints, cardNotes, changedItems, confirmText, filledText, withoutInvalid, scoreDay, prefillFrom, saveRequest, shownItems, sourceText, valueText, type AssessmentRow, type AssessmentsView, sinceConfirmed,
@@ -31,7 +32,7 @@ export function AssessmentsPanel({ path, episode, assessments, hq, readings, inp
   // The add's refusal (e.g. another tab added it meanwhile) is kept here, not in the menu, which
   // goes once nothing is left to add.
   const [addError, setAddError] = useState("");
-  const readOnly = episode.status === "cancelled" || episode.status === "archived";
+  const readOnly = useReadOnly(episode.status); // cancelled or archived (S22), or Preopsis support (S65)
   if (view === "off") return null;
   return (
     <Card withBorder data-testid="assessments">

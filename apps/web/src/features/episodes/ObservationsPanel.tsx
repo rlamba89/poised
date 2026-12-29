@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Alert, Badge, Button, Card, Group, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { counting, type Reading } from "@poised/clinical";
 import { api, ApiError } from "@/lib/api";
+import { useReadOnly } from "./readOnly";
 import { toLocalInput } from "@/lib/localTime";
 import type { Episode } from "./types";
 import {
@@ -46,7 +47,7 @@ export function useObservations(path: string, on: boolean | undefined) {
 /** "Hospital BMI: 28.5 (measured …)", or why there's none yet. `obs` is the page's useObservations. */
 export function ObservationsPanel({ path, episode, obs }: { path: string; episode: Episode; obs: ReturnType<typeof useObservations> }) {
   const { view, error, load } = obs;
-  const readOnly = episode.status === "cancelled" || episode.status === "archived";
+  const readOnly = useReadOnly(episode.status); // cancelled or archived (S22), or Preopsis support (S65)
   if (view === "off") return null;
   return (
     <Card withBorder data-testid="observations">

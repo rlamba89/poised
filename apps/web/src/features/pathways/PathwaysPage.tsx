@@ -48,7 +48,7 @@ import {
 } from "@poised/clinical";
 import { api } from "@/lib/api";
 import { WholeBadge } from "@/lib/WholeBadge";
-import { canManageProcedures, useHospital } from "@/lib/auth";
+import { canEdit, canManageProcedures, useHospital } from "@/lib/auth";
 import { addable, kindLabel, type LibraryItem } from "@/features/information/info";
 import type { PromsPageData } from "@/features/proms/proms";
 import { formFrom, formName, formValue, notAt, numberShown, questionnaireChoices, stepCount, stepName, typedNumber, type Pathway } from "./pathways";
@@ -57,8 +57,10 @@ type Form = { name: string; steps: Step[]; withHQ: boolean };
 const EMPTY: Form = { name: "", steps: [], withHQ: true };
 
 export function PathwaysPage() {
-  const { trust, base } = useHospital();
+  const here = useHospital();
+  const { trust, base } = here;
   const allowed = canManageProcedures(trust);
+  const editable = canEdit(here); // S65: Preopsis support reads the pathways and changes nothing
   const path = `/o/${trust.id}/pathways`;
   const [list, setList] = useState<Pathway[] | null>(null);
   const [library, setLibrary] = useState<LibraryItem[]>([]);
@@ -113,9 +115,11 @@ export function PathwaysPage() {
     <Stack>
       <Group justify="space-between">
         <Title order={2}>Care pathways</Title>
-        <Button leftSection={<IconPlus size={16} />} disabled={editing !== null} onClick={() => { setEditing("new"); setNotice(""); }}>
-          Add a pathway
-        </Button>
+        {editable && (
+          <Button leftSection={<IconPlus size={16} />} disabled={editing !== null} onClick={() => { setEditing("new"); setNotice(""); }}>
+            Add a pathway
+          </Button>
+        )}
       </Group>
       <Text size="sm" c="dimmed">
         What happens, and when, for the patients on a procedure. A procedure points at one pathway; an episode copies its steps when it&apos;s
@@ -159,13 +163,15 @@ export function PathwaysPage() {
                 <Table.Td data-testid="pathway-steps-summary">{stepCount(w.steps?.length ?? 0) || "—"}</Table.Td>
                 <Table.Td>{w.procedureNames?.length ? w.procedureNames.join(", ") : "—"}</Table.Td>
                 <Table.Td ta="right">
-                  <Group gap="xs" justify="flex-end" wrap="nowrap">
-                    <Button size="xs" variant="default" disabled={editing !== null} onClick={() => { setEditing(w); setNotice(""); }}>Edit</Button>
-                    <Button size="xs" variant="default" color={w.retired ? undefined : "red"} disabled={editing !== null}
-                      onClick={() => setRetired(w, !w.retired)}>
-                      {w.retired ? "Bring back" : "Retire"}
-                    </Button>
-                  </Group>
+                  {editable && (
+                    <Group gap="xs" justify="flex-end" wrap="nowrap">
+                      <Button size="xs" variant="default" disabled={editing !== null} onClick={() => { setEditing(w); setNotice(""); }}>Edit</Button>
+                      <Button size="xs" variant="default" color={w.retired ? undefined : "red"} disabled={editing !== null}
+                        onClick={() => setRetired(w, !w.retired)}>
+                        {w.retired ? "Bring back" : "Retire"}
+                      </Button>
+                    </Group>
+                  )}
                 </Table.Td>
               </Table.Tr>
             ))}

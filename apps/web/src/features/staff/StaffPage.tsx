@@ -9,7 +9,7 @@ import { useNavigate } from "react-router";
 import { Alert, Badge, Button, Group, Modal, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { api } from "@/lib/api";
-import { canManageStaff, roleLabel, useHospital, useMe, type Role, type Trust } from "@/lib/auth";
+import { canEdit, canManageStaff, roleLabel, useHospital, useMe, type Role, type Trust } from "@/lib/auth";
 import { formatShortDate } from "@/lib/format";
 
 /** One access: the whole trust (hospitalId null) or one hospital, with a role. */
@@ -53,7 +53,9 @@ type Dialog =
 
 export function StaffPage() {
   const me = useMe();
-  const { trust } = useHospital();
+  const here = useHospital();
+  const { trust } = here;
+  const editable = canEdit(here); // S65: Preopsis support reads the list and changes nobody's access
   const navigate = useNavigate();
   const path = `/o/${trust.id}/staff`;
   const allowed = canManageStaff(trust);
@@ -120,7 +122,7 @@ export function StaffPage() {
           <Title order={3}>Staff</Title>
           <Text size="sm" c="dimmed">Everyone with access to {trust.name}.</Text>
         </div>
-        <Button leftSection={<IconPlus size={16} />} onClick={() => open({ kind: "invite" })}>Invite</Button>
+        {editable && <Button leftSection={<IconPlus size={16} />} onClick={() => open({ kind: "invite" })}>Invite</Button>}
       </Group>
       {notice && (
         <Alert color="green" withCloseButton onClose={() => setNotice("")} role="status">
@@ -155,16 +157,18 @@ export function StaffPage() {
                       {p.access.map((a) => (
                         <Group key={scopeOf(a)} gap="xs" wrap="nowrap" justify="space-between">
                           <Text size="sm" style={{ whiteSpace: "nowrap" }}>{a.hospitalName ?? "Whole trust"} · {roleLabel[a.role]}</Text>
-                          <Group gap={4} wrap="nowrap">
-                            <Button size="compact-xs" variant="default" aria-label={`Change ${p.name}'s access at ${placeOf(a)}`}
-                              onClick={() => open({ kind: "change", person: p, access: a })}>
-                              Change
-                            </Button>
-                            <Button size="compact-xs" variant="subtle" color="red" aria-label={`Remove ${p.name}'s access at ${placeOf(a)}`}
-                              onClick={() => open({ kind: "removeAccess", person: p, access: a })}>
-                              Remove
-                            </Button>
-                          </Group>
+                          {editable && (
+                            <Group gap={4} wrap="nowrap">
+                              <Button size="compact-xs" variant="default" aria-label={`Change ${p.name}'s access at ${placeOf(a)}`}
+                                onClick={() => open({ kind: "change", person: p, access: a })}>
+                                Change
+                              </Button>
+                              <Button size="compact-xs" variant="subtle" color="red" aria-label={`Remove ${p.name}'s access at ${placeOf(a)}`}
+                                onClick={() => open({ kind: "removeAccess", person: p, access: a })}>
+                                Remove
+                              </Button>
+                            </Group>
+                          )}
                         </Group>
                       ))}
                     </Stack>
@@ -172,6 +176,8 @@ export function StaffPage() {
                   <Table.Td><StatusBadge person={p} /></Table.Td>
                   <Table.Td>
                     <Stack gap={4} align="flex-end">
+                      {!editable && <Text size="xs" c="dimmed">View only</Text>}
+                      {editable && <>
                       <Button size="compact-xs" variant="subtle" aria-label={`Give ${p.name} more access`} onClick={() => open({ kind: "add", person: p })}>
                         Add access
                       </Button>
@@ -190,6 +196,7 @@ export function StaffPage() {
                         onClick={() => open({ kind: "removePerson", person: p })}>
                         Remove from trust
                       </Button>
+                      </>}
                     </Stack>
                   </Table.Td>
                 </Table.Tr>

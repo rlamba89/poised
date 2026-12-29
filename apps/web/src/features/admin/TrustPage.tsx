@@ -1,7 +1,8 @@
 // One trust, for the platform admin (S10): its details and admins, its hospitals (add, suspend,
 // re-activate), and the opt-ins (ORG-05): the trust's default, and each hospital following it or
 // set on its own. Suspending (ORG-03) stops sign-in and patients' links; nothing is deleted.
-// No patient data here (OPS-06).
+// No patient data here: **Open** goes to the hospital's own pages as Preopsis support, where there
+// is (S65, OPS-06; Rahul, 29 Dec 2026: view only, and every view is in the trust's audit log).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {
@@ -11,6 +12,7 @@ import { IconPlus } from "@tabler/icons-react";
 import { api } from "@/lib/api";
 import { deploymentTimeZone } from "@/lib/config";
 import { formatDate, formatShortDate } from "@/lib/format";
+import { hospitalBase } from "@/lib/auth";
 import { StatusBadge } from "./TrustList";
 import type { AdminHospital, AdminTrust, LicenceNote } from "./types";
 
@@ -187,6 +189,11 @@ export function TrustPage({ orgId }: { orgId: string }) {
                   <Table.Td><StatusBadge status={h.status} /></Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap">
+                      {/* S65: the way in for Preopsis support. The banner there says what it is. */}
+                      <Button size="compact-sm" variant="subtle" component={Link} to={`${hospitalBase(trust.id, h.id)}/episodes`}
+                        aria-label={`Open ${h.name}`}>
+                        Open
+                      </Button>
                       <Button size="compact-sm" variant="subtle" aria-label={`Edit ${h.name}`} onClick={() => open({ kind: "editHospital", hospital: h })}>
                         Edit
                       </Button>

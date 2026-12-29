@@ -7,7 +7,7 @@ import { Alert, Anchor, Button, Card, Center, Group, Loader, SimpleGrid, Stack, 
 import { IconArrowLeft, IconPlus } from "@tabler/icons-react";
 import { ageFrom } from "@poised/clinical";
 import { api } from "@/lib/api";
-import { useHospital } from "@/lib/auth";
+import { canEdit, useHospital } from "@/lib/auth";
 import { nationalIdLabel } from "@/lib/config";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { StatusBadge } from "./EpisodeList";
@@ -25,7 +25,9 @@ type EpisodeHere = {
 
 export function PatientPage({ base, patientId }: { base: string; patientId: string }) {
   const navigate = useNavigate();
-  const { hospital } = useHospital();
+  const here = useHospital();
+  const { hospital } = here;
+  const editable = canEdit(here); // S65: Preopsis support creates no episode
   const [data, setData] = useState<{ patient: PatientRecord; episodes: EpisodeHere[] } | null>(null);
   const [error, setError] = useState("");
 
@@ -67,9 +69,11 @@ export function PatientPage({ base, patientId }: { base: string; patientId: stri
 
       <Group justify="space-between">
         <Title order={4}>Episodes at {hospital.name}</Title>
-        <Button leftSection={<IconPlus size={16} />} component={Link} to={`${base}/episodes/new?patient=${p.id}`}>
-          New episode
-        </Button>
+        {editable && (
+          <Button leftSection={<IconPlus size={16} />} component={Link} to={`${base}/episodes/new?patient=${p.id}`}>
+            New episode
+          </Button>
+        )}
       </Group>
       <Table highlightOnHover verticalSpacing="sm" aria-label="Episodes">
         <Table.Thead>

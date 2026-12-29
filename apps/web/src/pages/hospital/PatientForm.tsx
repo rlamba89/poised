@@ -5,13 +5,13 @@ import { PatientFormPage } from "@/features/episodes/PatientFormPage";
 // Staff filling in the patient's HQ for them (PAT-09, S14).
 export function PatientForm() {
   const { eid } = useParams() as { eid: string };
-  const { base } = useHospital();
-  return <PatientFormPage key={eid} base={base} episodeId={eid} />;
+  const here = useHospital();
+  return <PatientFormPage key={eid} base={here.base} episodeId={eid} support={here.support} />;
 }
 
 // Staff filling in one of the patient's PROMs forms for them (S57 answers 6).
 export function PatientPromsForm() {
   const { eid, pfid } = useParams() as { eid: string; pfid: string };
-  const { base } = useHospital();
-  return <PatientFormPage key={pfid} base={base} episodeId={eid} promsForm={pfid} />;
+  const here = useHospital();
+  return <PatientFormPage key={pfid} base={here.base} episodeId={eid} promsForm={pfid} support={here.support} />;
 }

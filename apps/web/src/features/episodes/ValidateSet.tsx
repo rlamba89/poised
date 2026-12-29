@@ -29,6 +29,7 @@ import { SuggestedAsaLine } from "./SuggestedAsa";
 import { showPrefillOrigins } from "./prefillOrigins";
 import { highlightQuestion, questionOf } from "./jump";
 import { useEpisode } from "./EpisodePage";
+import { useEditable } from "./readOnly";
 import { allCurrentAnswers, currentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ, type HQSet } from "./hq";
 import { patientName, type Episode } from "./types";
 import { setFileHandler } from "@/features/fileQuestion/handlers";
@@ -67,7 +68,9 @@ function Validate({ base, episode, hq, set, onReload }: ValidateProps) {
   const fromPoa = (location.state as { from?: string } | null)?.from === "poa";
   const back = `${base}/episodes/${episode.id}`;
   const path = `${base}/episodes/${episode.id}/answers/${set.id}`;
-  const editable = episode.status === "ready_for_review";
+  // S65: Preopsis support reads the answers and validates nothing, as on every other card.
+  const support = !useEditable();
+  const editable = !support && episode.status === "ready_for_review";
   const row = hq.clinician[set.id];
   const patient = hq.patient[set.id];
   const prefill = hq.prefill[set.id];
@@ -222,7 +225,7 @@ function Validate({ base, episode, hq, set, onReload }: ValidateProps) {
       </Group>
       {!editable && (
         <Alert color="gray">
-          {lockedText(episode)}
+          {support ? "Preopsis support can read these answers but not change them." : lockedText(episode)}
         </Alert>
       )}
       {editable && set.audience === "patient" && !patient && <Alert color="orange">The patient didn&apos;t answer this Question Set.</Alert>}

@@ -31,6 +31,7 @@ import { Alert, Badge, Button, Card, Group, Stack, Table, Text, Textarea, Title 
 import { Link } from "react-router";
 import { EQ5D5L_VALUE_SETS, inOrder, kindWords } from "@poised/clinical";
 import { ApiError, api } from "@/lib/api";
+import { useEditable } from "./readOnly";
 import { eq5d5lValueSet } from "@/lib/config";
 import { formatDay, formatDayOf } from "@/lib/format";
 import { resultLines } from "@/features/proms/proms";
@@ -63,6 +64,7 @@ export function usePromsPanel(path: string, on: boolean | undefined) {
 export function PromsPanel({ path, episode, proms, onChanged }: {
   path: string; episode: Episode; proms: ReturnType<typeof usePromsPanel>; onChanged: () => void;
 }) {
+  const editable = useEditable(); // S65: Preopsis support reads the card and changes nothing
   if (proms.view === "off") return null;
   if (!proms.view) return proms.error ? <Alert color="red">{proms.error}</Alert> : null;
   const v = proms.view;
@@ -71,7 +73,7 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
   const note = baselineNote(v.forms);
   const notUsed = notUsedText(v.steps, v.hospital);
   const later = laterText(v.steps);
-  const canFill = episode.status !== "cancelled" && episode.status !== "archived";
+  const canFill = editable && episode.status !== "cancelled" && episode.status !== "archived";
   const baselines = v.forms.filter((f) => f.at === "baseline");
   const followUps = v.forms.filter((f) => f.at !== "baseline");
   const row = (f: PanelForm) => (

@@ -15,7 +15,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { Alert, Badge, Button, Checkbox, Group, SegmentedControl, Select, Stack, Table, Tabs, Text, Title } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { api } from "@/lib/api";
-import { hospitalBase, useHospital } from "@/lib/auth";
+import { canEdit, hospitalBase, useHospital } from "@/lib/auth";
 import { formatDateTime, formatOptionalDate } from "@/lib/format";
 import { openTaskCount } from "./tasks";
 import { patientName, STATUS_COLORS, STATUS_LABELS, type EpisodeRow, type EpisodeStatus } from "./types";
@@ -31,7 +31,9 @@ type WorklistTab = { key: string; label: string; help: string; count: number };
 
 export function EpisodeList({ base }: { base: string }) {
   const navigate = useNavigate();
-  const { trust, hospital } = useHospital();
+  const here = useHospital();
+  const { trust, hospital } = here;
+  const editable = canEdit(here); // S65: Preopsis support creates no episode
   const [params, setParams] = useSearchParams();
   // "All hospitals" is for trust-wide staff only; anyone else gets this hospital's list.
   const trustWide = trust.role !== null;
@@ -70,7 +72,7 @@ export function EpisodeList({ base }: { base: string }) {
     <Stack>
       <Group justify="space-between">
         <Title order={3}>Episodes</Title>
-        <Button leftSection={<IconPlus size={16} />} component={Link} to={`${base}/episodes/new`}>New episode</Button>
+        {editable && <Button leftSection={<IconPlus size={16} />} component={Link} to={`${base}/episodes/new`}>New episode</Button>}
       </Group>
       {trustWide && (
         <SegmentedControl

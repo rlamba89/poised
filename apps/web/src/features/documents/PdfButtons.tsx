@@ -8,7 +8,7 @@ import { Button, Group, Stack, Text } from "@mantine/core";
 import { IconDownload, IconPrinter } from "@tabler/icons-react";
 import type { DocBlock } from "@poised/clinical";
 import { api } from "@/lib/api";
-import { useMe } from "@/lib/auth";
+import { canEdit, useHospital, useMe } from "@/lib/auth";
 import { nationalIdLabel, paperSize } from "@/lib/config";
 import { formatDate, formatDateTime, formatDay } from "@/lib/format";
 import { patientName, type Episode } from "@/features/episodes/types";
@@ -22,6 +22,9 @@ export function PdfButtons({ path, template, episode: e, blocks }: {
   path: string; template: OfferedTemplate; episode: Episode; blocks: DocBlock[];
 }) {
   const me = useMe();
+  // S65: each press records that the document was printed, which Preopsis support is refused, so
+  // support reads the document on screen and makes no paper copy of it.
+  const editable = canEdit(useHospital());
   const [busy, setBusy] = useState<How | null>(null);
   const [error, setError] = useState("");
 
@@ -67,6 +70,9 @@ export function PdfButtons({ path, template, episode: e, blocks }: {
     }
   };
 
+  if (!editable) {
+    return <Text size="xs" c="dimmed" ta="right" maw={420} data-testid="pdf-help">Preopsis support can read this document but not print or download it.</Text>;
+  }
   return (
     <Stack gap={4} align="flex-end" maw={420}>
       <Group gap="xs">

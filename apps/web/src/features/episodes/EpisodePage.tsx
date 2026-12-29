@@ -17,6 +17,7 @@ import { EpisodeInformation } from "@/features/information/EpisodeInformation";
 import { EditProcedure } from "./EditProcedure";
 import { FlagBadge, StatusBadge } from "./EpisodeList";
 import { GeneralNotes } from "./GeneralNotes";
+import { useEditable, useReadOnly } from "./readOnly";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
 import { awaitingCheck, editButton, flagAddedBy, historyWho, inviteWhenText, isAmberFlag, notResponding, pathwayCardOn, standingFlagNames, triageStamp, type StatusEvent, type StatusOption, type UndoOption } from "./status";
 import { StatusControl, StatusHistory } from "./StatusControl";
@@ -93,6 +94,7 @@ export function useEpisode(base: string, episodeId: string) {
 }
 
 export function EpisodePage({ base, episodeId }: { base: string; episodeId: string }) {
+  const editable = useEditable(); // S65: Preopsis support reads the episode and changes nothing
   const { data, error, reload } = useEpisode(base, episodeId);
   const [editing, setEditing] = useState(false);
   const path = `${base}/episodes/${episodeId}`;
@@ -190,7 +192,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
           {e.dischargedAt && <Detail label="Discharge date" value={formatOptionalDate(e.dischargedAt)} />}
         </SimpleGrid>
         {/* The procedure can be changed until the HQ review is complete (S19), its dates until admission (S62). */}
-        {editButton(e) && !editing && (
+        {editButton(e) && editable && !editing && (
           <Group justify="flex-end" mt="xs">
             <Button size="xs" variant="default" onClick={() => setEditing(true)}>{editButton(e)}</Button>
           </Group>
@@ -210,7 +212,8 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
       <Card withBorder>
         {/* A discharge schedules the PROMs follow-ups, and its undo removes them, so the PROMs
             card is read again too (test report 1, "found while exploring" 1). */}
-        <StatusControl path={path} detail={data} onChanged={reloadAll} />
+        {editable ? <StatusControl path={path} detail={data} onChanged={reloadAll} />
+          : <Title order={4}>Episode status</Title>}
         {statusFailed.length > 0 && (
           // S21 (EPI-08): a message about a status change that didn't reach the patient.
           <Alert color="red" mt="sm" title="Message not delivered" data-testid="status-undelivered">
@@ -246,7 +249,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
 
       <Card withBorder>
         <Title order={4} mb="xs">General notes</Title>
-        <GeneralNotes path={path} events={data.events} onAdded={reload} readOnly={archived} />
+        <GeneralNotes path={path} events={data.events} onAdded={reload} readOnly={archived || !editable} />
       </Card>
     </Stack>
   );
@@ -260,6 +263,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
 function Invite({ path, episode, invite, inviteStep, undelivered, onSent }: {
   path: string; episode: Episode; invite: EpisodeInvite; inviteStep: InviteStep; undelivered: Undelivered[]; onSent: () => void;
 }) {
+  const editable = useEditable(); // S65
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   // S61 answers 1: while the care pathway is still to send the invite, Send invite now is the
@@ -319,10 +323,16 @@ function Invite({ path, episode, invite, inviteStep, undelivered, onSent }: {
       )}
       {result && <Alert color={result.ok ? "green" : "red"} mb="xs">{result.text}</Alert>}
       <Group gap="xs">
-        <Button variant="default" onClick={resend} loading={sending} disabled={!episode.mobile && !episode.email}>
-          {waiting ? "Send invite now" : invite ? "Resend invite" : "Send invite"}
+        {/* S65: Preopsis support reads this card — it is where an invite problem shows — and sends
+            nothing. The patient's form itself is a read, so it stays, under its own words. */}
+        {editable && (
+          <Button variant="default" onClick={resend} loading={sending} disabled={!episode.mobile && !episode.email}>
+            {waiting ? "Send invite now" : invite ? "Resend invite" : "Send invite"}
+          </Button>
+        )}
+        <Button variant="default" component={Link} to={`${path}/patient-form`}>
+          {editable ? "Fill in for the patient" : "View the patient's form"}
         </Button>
-        <Button variant="default" component={Link} to={`${path}/patient-form`}>Fill in for the patient</Button>
       </Group>
     </Card>
   );
@@ -336,6 +346,7 @@ function Invite({ path, episode, invite, inviteStep, undelivered, onSent }: {
 function AutoTriage({ path, episode: e, history, onChecked }: { path: string; episode: Episode; history: StatusEvent[]; onChecked: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const editable = useEditable(); // S65
   const move = history.findLast((h) => h.move === "auto_triage");
   const waiting = awaitingCheck(e);
   const check = async () => {
@@ -370,7 +381,8 @@ function AutoTriage({ path, episode: e, history, onChecked }: { path: string; ep
           <Text size="sm">
             Not yet checked by a clinician.{e.triageMessagePending ? " The patient's message goes when you click Checked." : ""}
           </Text>
-          <Button size="xs" w="fit-content" onClick={check} loading={saving}>Checked</Button>
+          {/* S65: Preopsis support reads it; the check is the hospital's own clinician's. */}
+          {editable && <Button size="xs" w="fit-content" onClick={check} loading={saving}>Checked</Button>}
         </Stack>
       )}
     </Alert>
@@ -389,7 +401,7 @@ function RuleFlags({ path, episode: e, flags, onChanged }: { path: string; episo
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const [saving, setSaving] = useState(false);
-  const readOnly = e.status === "cancelled" || e.status === "archived";
+  const readOnly = useReadOnly(e.status); // cancelled or archived (S22), or Preopsis support (S65)
   // After a reload (e.g. Reload on a stale refusal), a form whose flag is no longer standing closes:
   // someone else cleared it (test report 1, F-1).
   const formFlag = flags.find((f) => f.id === clearing);

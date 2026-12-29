@@ -19,7 +19,7 @@ import type { Pathway } from "@/features/pathways/pathways";
 import { addable, infoSummary, kindLabel, type LibraryItem, type ProcedureInfoItem } from "@/features/information/info";
 import { api } from "@/lib/api";
 import { WholeBadge } from "@/lib/WholeBadge";
-import { canManageProcedures, useHospital } from "@/lib/auth";
+import { canEdit, canManageProcedures, useHospital } from "@/lib/auth";
 import { changedFields, type Procedure, type PublishedHQ } from "./procedures";
 
 const EVERY = "every"; // the hospital Select's value for "every hospital of the trust"
@@ -44,8 +44,10 @@ const bodyOf = (f: Form) => ({
 });
 
 export function ProceduresPage() {
-  const { trust, base } = useHospital();
+  const here = useHospital();
+  const { trust, base } = here;
   const allowed = canManageProcedures(trust);
+  const editable = canEdit(here); // S65: Preopsis support reads the list and changes nothing
   const path = `/o/${trust.id}/procedures`;
   const [list, setList] = useState<Procedure[] | null>(null);
   const [hqs, setHqs] = useState<PublishedHQ[]>([]);
@@ -106,7 +108,7 @@ export function ProceduresPage() {
             HQ. A retired procedure isn&apos;t offered for new episodes, but stays on the episodes that have it.
           </Text>
         </div>
-        {editing === null && (
+        {editing === null && editable && (
           <Button leftSection={<IconPlus size={16} />} onClick={() => { setEditing("new"); setNotice(""); }}>Add procedure</Button>
         )}
       </Group>
@@ -157,13 +159,15 @@ export function ProceduresPage() {
                 <Table.Td data-testid="procedure-info-summary">{infoSummary(p.infoItems ?? []) || "—"}</Table.Td>
                 <Table.Td data-testid="procedure-pathway-summary">{pathwayCell(p)}</Table.Td>
                 <Table.Td ta="right">
-                  <Group gap="xs" justify="flex-end" wrap="nowrap">
-                    <Button size="xs" variant="default" disabled={editing !== null} onClick={() => { setEditing(p); setNotice(""); }}>Edit</Button>
-                    <Button size="xs" variant="default" color={p.retired ? undefined : "red"} disabled={editing !== null}
-                      onClick={() => setRetired(p, !p.retired)}>
-                      {p.retired ? "Bring back" : "Retire"}
-                    </Button>
-                  </Group>
+                  {editable && (
+                    <Group gap="xs" justify="flex-end" wrap="nowrap">
+                      <Button size="xs" variant="default" disabled={editing !== null} onClick={() => { setEditing(p); setNotice(""); }}>Edit</Button>
+                      <Button size="xs" variant="default" color={p.retired ? undefined : "red"} disabled={editing !== null}
+                        onClick={() => setRetired(p, !p.retired)}>
+                        {p.retired ? "Bring back" : "Retire"}
+                      </Button>
+                    </Group>
+                  )}
                 </Table.Td>
               </Table.Tr>
             ))}
