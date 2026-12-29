@@ -33,6 +33,12 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 29 Dec 2026: three fixes after S64, before its push to QA
+
+- **The retention job locks the episode and checks it again before it deletes the first file** (`deleteEpisode`). It used to delete the files first, so a record kept in those seconds lost them; and one un-archived and archived again was deleted on its old date. The lock is held while the files go. *From S64's verification 2; `TestRetentionDecidesAgainBeforeDeletingFiles`.*
+- **The jobs Lambda may list the files bucket and delete its objects, and nothing else** (FilesStack's `JobsFilesAccess`). Brought forward from S70: S64's daily jobs would have failed on QA without it.
+- **The conductor waits for the network for as long as it takes** (it gave up after 3 hours, which stopped S64 on 25 and 26 Dec). An agent starts again only once Claude's API has answered five times in a row, 30 seconds apart, on a Mac that didn't sleep in between: with its lid closed a Mac wakes for seconds at a time, and an agent started then only loses the network again.
+
 ### 24 Dec 2026: S64 built and tested, deleting old records and the audit log's export
 
 **Tested 27 Dec** ([test report 4](sessions/S64-retention/test-report-4.md), all 19 cases run passed

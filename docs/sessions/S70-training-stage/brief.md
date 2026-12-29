@@ -23,7 +23,7 @@
 
 - **DataStack:** RDS for PostgreSQL, encrypted, point-in-time restore, no public address; the Lambdas in the VPC; endpoints or a NAT gateway, whichever is cheaper for what they call (Cognito, SES, SMS, S3, the evaluate Lambda). Check the docs and prices again on the day.
 - The domain and its certificates; staff emails through SES from our own address; the sign-in page in our colours.
-- Files: bucket versioning, the jobs Lambda's right to delete (S64), and a decision on our own encryption key, with its cost.
+- Files: bucket versioning (the jobs Lambda can already list and delete, 29 Dec; with versioning on, a deletion must remove the old versions too), and a decision on our own encryption key, with its cost.
 - **Alarms:** errors in every Lambda, the jobs, failed messages (exist), the database (space, connections, CPU), spend.
 - `make logic-check` (S66) as a pipeline step.
 - **A load check:** the patient journey at a trust's peak morning, and the Episodes list with 5,000 episodes.

@@ -65,8 +65,8 @@ docker compose up -d --force-recreate db
   implant or a medical device for 10 years — neither of which `retentionYears` can express. A trust
   that treats children would have to set the longer number for everyone. **Rahul and the clinical
   safety officer to decide** before a trust with children's records goes live (S68).
-- **The jobs Lambda can't yet delete from the files bucket** (§3, S53's own item): the retention
-  job's file deletions and the orphan sweep will fail on AWS until FilesStack grants it. S70.
+- ~~**The jobs Lambda can't yet delete from the files bucket**~~ **Done 29 Dec** (after S64): FilesStack
+  grants it list and delete, nothing else.
 - **A whole trust's audit export is capped at 400 MB** (§4, the audit log's item): the local
   database's Trust A log is 3.25 GB, almost all of it "Listed episodes" rows naming every episode.
   Narrower filters work; a whole-log export of that size needs the jobs Lambda to make the file.
@@ -82,23 +82,9 @@ docker compose up -d --force-recreate db
   their own one-day S3 lifecycle rule, and a local store is dev-only — but the sweep's unique job
   (an object whose `files` row has gone) would not get done on a big bucket. The fix is to carry
   `after` across runs, or to list only the prefixes that can hold an orphan.
-- **The stored files are deleted before the episode is re-read under its lock** (S64 verification 2,
-  `internal/jobs/retention.go`). `deleteEpisode` deletes the objects, then takes
-  `LockEpisodeForDelete` and re-checks the status and the hold, while the decision itself came from
-  a snapshot taken at the start of the run — so a **Keep this record** or an un-archive in the
-  seconds between the two keeps the record and loses its files. Once a day, at 03:00 at the
-  hospital, so nobody will hit it; but the hold is there to stop exactly that kind of irreversible
-  loss. The fix is to take the lock and re-check **before** deleting the objects, which keeps the
-  crash-safety the order was chosen for (a run that dies mid-way leaves the episode still due, and
-  the next run deletes it, a missing object being no error). Worth folding into S70, which has to go
-  back to this job for the Lambda's bucket rights anyway.
-- **Three comments in the retention code say the opposite of what it does** (S64 verification 2),
-  left over from verification 1's F-2 fix: `apps/web/src/features/retention/retention.ts` and
-  `retention.test.ts` say only "Show every archived episode" is capped, and
-  `apps/api/internal/httpapi/retention_integration_test.go` says "the 90-day list is never cut", when
-  `capRetention` deliberately caps both. `internal/storage/storage.go`'s `ExportPrefix` comment also
-  says the prefix stops the housekeeping taking an export for an orphan, while the job treats it as
-  one on purpose, under one rule. Comments only.
+- ~~**The stored files are deleted before the episode is re-read under its lock**~~ **Done 29 Dec**: the
+  lock and the check come first, so a record kept, or archived again, while the job runs keeps its files.
+- ~~**Three comments in the retention code say the opposite of what it does**~~ **Done 29 Dec.**
 - **The cut-off note's count has no thousands separator** (S64 test report 4, exploring): "Showing
   the 200 most recently archived of 10206." A trust with tens of thousands of archived episodes
   reads a long run of digits. Cosmetic. If it is ever grouped, it must use the locale from
@@ -301,7 +287,7 @@ docker compose up -d --force-recreate db
 
 ### From S53's build (18 Nov; [build notes](sessions/S53-files-bucket-aws/build-notes.md); none blocking)
 
-- **The jobs Lambda has `FILES_BUCKET` but no right to it** (Go's strict config needs it to start). **S64 built the retention job that needs it** (it deletes a deleted episode's objects and sweeps orphans), so on AWS the jobs Lambda needs `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and `s3:ListBucket` on the bucket (FilesStack's `ApiFilesAccess` policy, which today names staff-api and patient-api only). **Until then the retention job on AWS will fail its storage calls and be tried again**, which is why it deletes the files before the row. S70.
+- ~~**The jobs Lambda has `FILES_BUCKET` but no right to it.**~~ **Done 29 Dec** (after S64): it may list the bucket and delete objects (FilesStack's `JobsFilesAccess`); it never reads or writes one.
 - **The presigned links last as long as the Lambda's own credentials at most**: a form (15 minutes) or a link (5 minutes) signed just before the function's role credentials are renewed stops working when they expire. AWS renews them well ahead, so it hasn't been seen; a "Try again" covers it.
 - **J12 fails when run against QA from the Mac** (6 tests, every time; they pass locally and in the pipeline, which runs inside AWS): its `add` helper (`e2e/journeys/test_j12_observations.py`) clicks **Save reading** and doesn't wait for the save, so with a slow network the next reading's clicks are lost. Fix: wait for the save to finish in `add` (e.g. the new row, or the form ready again). Not S53's (test-only, before S53).
 - **Emptying QA's bucket before `make destroy-stacks`** is a hand step (infra/README.md): no auto-delete function, so nothing but the two APIs can delete files.
