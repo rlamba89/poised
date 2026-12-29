@@ -10,24 +10,21 @@
 - Each stored result names the build that made it (`form_outputs.evaluator_version`).
 - Every HQ can hold test cases (`testCases` in a set and in the version's rules), run in the browser and at Publish.
 
-**Ask Rahul first:**
-1. **Something in how we work out a score changes. A trust's live HQ was published before it. What should that HQ do?** You decided it keeps the old way until the trust publishes again. The one exception to settle: **we find our own rule is unsafe.**
-   - (a) **We can force the new way on everyone,** named in the release notes and told to each trust.
-   - (b) Never: each trust must publish again.
-
-   **Recommended: (a).** Otherwise a known unsafe rule keeps running in a hospital that hasn't got round to it.
+**Answered 29 Dec ([answers.md](answers.md)):** a published HQ keeps the logic it was published with until the trust publishes again, **except when we find our own rule is unsafe**: then the safe rule applies to every live HQ at once, is named in the release notes and each trust is told. For safety only.
 
 ## Build
 
 - **Test-first.** **The logic number:** `questionnaire_versions.logic` is set at publish to `packages/clinical`'s current number (existing versions get 1). Go sends it to the evaluate service and the web app, so every view uses the same one.
 - **Nothing is forked today.** The number is there so the next result-changing rule can say "from 2". Keep one small helper and one example test; don't build a plug-in system.
-- **The release check:** `make logic-check` runs every published and draft HQ's test cases, and the shared fixtures, with the last release's build and with this one, and lists each HQ whose result differs (trust, HQ, case, before, after). It exits non-zero on a difference nobody has signed off (a file in the repo names the ones accepted, by whom and why).
+- **The safety exception:** the same small helper must be able to say "for every number" as well as "from 2", with the reason written beside it in the code. An example test covers both. No setting, no switch in the app: a safety fix is a release.
+- **What is already stored doesn't change:** a safety fix never rewrites a result or a grade saved before it. The test proves it for `form_outputs`.
+- **The release check:** `make logic-check` runs every published and draft HQ's test cases, and the shared fixtures, with the last release's build and with this one, and lists each HQ whose result differs (trust, HQ, case, before, after). It exits non-zero on a difference nobody has signed off (a file in the repo names the ones accepted, by whom and why, and whether each is a **safety** change).
 - **Integration:** publish sets the number; a new version of an old HQ gets the new one; an old one keeps its own on send.
 
 ## Not in this session
 
 - Running it in the pipeline before Training and Production: S70.
-- Trusts being told in the app; the release notes do it.
+- Trusts being told in the app: the release notes do it, and for a safety change we contact each trust ourselves.
 
 ## Manual test focus
 

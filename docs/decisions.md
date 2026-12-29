@@ -33,6 +33,10 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 29 Dec 2026: S66 answered, an unsafe rule of ours is fixed everywhere at once
+
+- **When we find that one of our own clinical rules is unsafe, every live HQ gets the safe rule at once**, without its trust publishing again ([answers](sessions/S66-clinical-logic-releases/answers.md)); it is named in the release notes and each trust is told. Otherwise a hospital that hasn't got round to publishing would go on using a rule we know is unsafe. It is the one exception to 27 Oct's pinning, for safety only.
+
 ### 29 Dec 2026: S65 built and tested, Preopsis support reads every trust
 
 - **One place decides: the access check.** `requireOrg`/`requireHospital` let a platform admin with no membership of the trust in as **support** (a whole-trust admin's reach, `Place.Support`), and `inPlace` **refuses every request that isn't a GET** — one 403, "Preopsis support can look but not change anything.", and a `support.refused` audit row. *Reason:* the brief's "view only, enforced once, on the server": no route has to remember, and `TestSupportIsRefusedEveryChange` walks `router.go`'s own list, so a route added later is covered. The membership rows are read first, so a platform admin who **is** a member keeps that role there, changes included.
