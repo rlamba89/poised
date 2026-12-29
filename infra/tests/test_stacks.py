@@ -4,6 +4,7 @@ each stack must have. No AWS account is needed."""
 
 import dataclasses
 import json
+import pathlib
 import re
 
 import aws_cdk as cdk
@@ -380,6 +381,24 @@ def test_the_staff_pool(lambda_code):
     assert {"Key": "poised-env", "Value": "ca-qa"} in [
         {"Key": k, "Value": v} for k, v in props["UserPoolTags"].items()
     ]
+
+
+def test_every_pool_requires_two_step_sign_in(lambda_code):
+    """Two-step sign-in stays compulsory for staff, in every country and at every stage (S65,
+    OPS-06): a platform admin's sign-in opens every trust's data, so a stolen password alone must
+    never do. This walks every entry in countries.py, and a made-up second country, so turning MFA
+    off anywhere fails the build rather than going unnoticed."""
+    for env in [*countries.ENVIRONMENTS, CA_QA,
+                dataclasses.replace(CA_QA, name="ca-training", stage="training", messaging="send"),
+                dataclasses.replace(CA_QA, name="ca-production", stage="production", messaging="send")]:
+        props = pool(synth(env, lambda_code)["auth"])["Properties"]
+        assert props["MfaConfiguration"] == "ON", f"{env.name}: MFA is not required"
+        assert props["EnabledMfas"] == ["SOFTWARE_TOKEN_MFA"], f"{env.name}: {props['EnabledMfas']}"
+        # No self sign-up either: only a platform admin's invitation makes a staff account (A-21).
+        assert props["AdminCreateUserConfig"]["AllowAdminCreateUserOnly"] is True, env.name
+    # And the source says so once, so a reader of auth_stack.py can't miss it.
+    source = (pathlib.Path(__file__).resolve().parent.parent / "auth_stack.py").read_text()
+    assert "cognito.Mfa.REQUIRED" in source
 
 
 def test_a_real_stages_pool_is_kept(lambda_code):
