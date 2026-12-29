@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import conductor as c
 
@@ -314,6 +315,52 @@ class RunOrder(unittest.TestCase):
     def test_the_session_before(self):
         self.assertEqual(c.previous(README, "S58"), "S57")
         self.assertIsNone(c.previous(README, "S57"))
+
+
+class Network(unittest.TestCase):
+    """S64 stopped twice (25 and 26 Dec): the lid was closed, so the Mac woke for a few seconds at a
+    time, and the wait for the network gave up after three hours."""
+
+    def wait(self, online, asleep=lambda n: 0):
+        """Run the wait on made-up clocks. online(n): what the nth look finds; asleep(n): how long
+        the Mac also slept during the nth pause between looks."""
+        wall, awake, checks, pauses = [0.0], [0.0], [0], [0]
+
+        def sleep(s):
+            pauses[0] += 1
+            awake[0] += s
+            wall[0] += s + asleep(pauses[0])
+
+        def is_online():
+            checks[0] += 1
+            return online(checks[0])
+
+        c.wait_for_network(is_online, sleep=sleep, wall=lambda: wall[0], awake=lambda: awake[0])
+        return checks[0], pauses[0], wall[0]
+
+    def test_an_outage_of_any_length_is_waited_out(self):
+        checks, _, seconds = self.wait(lambda n: n > 5000)
+        self.assertGreater(checks, 5000)
+        self.assertGreater(seconds, 24 * 3600)
+
+    def test_a_steady_network_is_waited_for_not_one_answer(self):
+        checks, _, _ = self.wait(lambda n: n != 2)  # it drops again after the first answer
+        self.assertGreaterEqual(checks, 2 + c.STEADY_CHECKS)
+
+    def test_a_mac_that_only_wakes_for_a_moment_is_not_back(self):
+        # Online at every look, but asleep for a quarter of an hour in each of the first 50 pauses.
+        _, pauses, _ = self.wait(lambda n: True, asleep=lambda n: 900 if n <= 50 else 0)
+        self.assertEqual(pauses, 50 + c.STEADY_CHECKS)
+
+    def test_lost_connections_never_use_up_the_attempts(self):
+        lost = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
+        replies = [(lost, "finished")] * 12 + [("STATUS: VERIFIED", "finished")]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(c, "ROOT", Path(d)), \
+                mock.patch.object(c, "STATE", Path(d)), mock.patch.object(c, "wait_for_network"), \
+                mock.patch.object(c.time, "sleep"), mock.patch.object(c, "stream", side_effect=replies):
+            run = c.Run(browser=None, dry_run=False)
+            with mock.patch.object(run, "log"):
+                self.assertEqual(run.run_agent("S01", "verify", "go", 1), "STATUS: VERIFIED")
 
 
 class Ports(unittest.TestCase):

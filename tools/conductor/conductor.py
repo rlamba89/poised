@@ -265,8 +265,8 @@ IDLE_MINUTES = 45  # an agent with no output for this long has stalled: kill it 
 MAX_HOURS = 8  # the most any one agent may take
 ATTEMPTS = 3  # an agent that crashes or stalls is retried, after these waits
 RETRY_WAIT = (60, 300)
-NETWORK_WAITS = 10  # a lost connection doesn't use up an attempt: wait for it, up to this many times
-NETWORK_HOURS = 3  # the longest one wait for the network lasts
+NETWORK_CHECK = 30  # seconds between two looks at the network while it's lost
+STEADY_CHECKS = 5  # looks in a row that must find it, with no sleep between, before an agent starts
 DOCKER_BIN = "/Applications/Docker.app/Contents/Resources/bin"  # not on agents' PATH (S50's run)
 
 
@@ -343,7 +343,7 @@ class Run:
         chrome = ["--chrome"] if ROLE.get(step) else ["--no-chrome"]
         cmd = ["claude", "-p", text, *chrome, "--permission-mode", "auto",
                "--output-format", "stream-json", "--verbose"]
-        attempt, waits, run = 1, 0, 0
+        attempt, run = 1, 0
         while True:
             run += 1
             out_path = STATE / sid / f"{number:02d}-{step}-{run}.jsonl"
@@ -358,11 +358,9 @@ class Run:
             if found:
                 self.log(sid, f"{step}: no STATUS line, but its report says {' '.join(found).strip()}")
                 return f"STATUS: {found[0]} {found[1]}".strip()
-            if lost_connection(reply) and waits < NETWORK_WAITS:
-                waits += 1
+            if lost_connection(reply):  # never an attempt: a closed lid can cost any number of these
                 self.log(sid, f"{step}: lost the connection to Claude's API; waiting for the network")
-                if not wait_for_network(NETWORK_HOURS * 3600):
-                    return reply
+                wait_for_network()
                 self.log(sid, f"{step}: the network is back")
                 continue
             self.log(sid, f"{step}: attempt {attempt} ended without a STATUS line ({why})")
@@ -485,17 +483,26 @@ def kill_group(pid, sig):
         pass
 
 
-def wait_for_network(seconds):
-    """Until Claude's API answers on its port again (checked every 30 s), or the time runs out."""
-    end = time.time() + seconds
-    while time.time() < end:
-        try:
-            socket.create_connection(("api.anthropic.com", 443), timeout=10).close()
-            time.sleep(30)  # let the connection settle before an agent starts on it
-            return True
-        except OSError:
-            time.sleep(30)
-    return False
+def online():
+    """Whether Claude's API answers on its port."""
+    try:
+        socket.create_connection(("api.anthropic.com", 443), timeout=10).close()
+        return True
+    except OSError:
+        return False
+
+
+def wait_for_network(is_online=online, sleep=time.sleep, wall=time.time, awake=time.monotonic):
+    """Until Claude's API has answered STEADY_CHECKS times in a row on a Mac that stayed awake,
+    however long that takes. With its lid closed a Mac wakes for a few seconds at a time, and an
+    agent started then only loses the network again (S64, 25 and 26 Dec). monotonic() stops while
+    a Mac sleeps, so a sleep shows as the two clocks drifting apart."""
+    steady, drift = 0, wall() - awake()
+    while steady < STEADY_CHECKS:
+        sleep(NETWORK_CHECK)
+        now = wall() - awake()
+        slept, drift = now - drift > NETWORK_CHECK, now
+        steady = 0 if slept or not is_online() else steady + 1
 
 
 def port_open(port):
