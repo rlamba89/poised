@@ -5,7 +5,7 @@
 // before anything is read from one.
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,11 +14,19 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
 
+// The pipeline's checkout is a copy of the files with no .git, so there HEAD names nothing and every
+// case below would stop at "there is no commit HEAD" (the push of 29 Dec). Each run is pointed at a
+// small repository of the tests' own, with one empty commit.
+const GIT_DIR = join(mkdtempSync(join(tmpdir(), "logic-check-git-")), ".git");
+execFileSync("git", ["init", "-q", dirname(GIT_DIR)]);
+execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+  "commit", "-q", "--allow-empty", "-m", "a release"], { cwd: dirname(GIT_DIR) });
+
 const run = (...args) => runWith({}, ...args);
 
 /** The same, with these changes to the environment (null removes a variable). */
 const runWith = (changes, ...args) => {
-  const env = { ...process.env, ...changes };
+  const env = { ...process.env, GIT_DIR, ...changes };
   for (const [k, v] of Object.entries(changes)) if (v === null) delete env[k];
   const r = spawnSync(process.execPath, [join(here, "logic-check.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
   return { code: r.status, err: r.stderr.trim(), out: r.stdout };
