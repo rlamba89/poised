@@ -45,6 +45,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
 	"github.com/rlamba89/poised/apps/api/internal/httpapi"
+	"github.com/rlamba89/poised/apps/api/internal/logic"
 	"github.com/rlamba89/poised/apps/api/internal/messaging"
 	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
@@ -183,9 +184,12 @@ type Client struct {
 	// Storage is the server's file storage (S50): a test plays the browser's upload with Storage.Put,
 	// and reads what was signed and deleted.
 	Storage *storage.Recorder
-	base    string
-	http    *http.Client
-	cfg     config.Config
+	// Logic is the clinical logic number a publish stamps on a version (S66): this build's own
+	// until a test plays a release with Logic.Set.
+	Logic *LogicNumber
+	base  string
+	http  *http.Client
+	cfg   config.Config
 }
 
 // New gives the test its own database, copied from the migrated template, and a real
@@ -230,6 +234,31 @@ var cognitoKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return k
 })
 
+// LogicNumber is the clinical logic number a publish stamps on a version (S66, internal/logic).
+// It is this build's own until a test plays a release with Set, which is how a test proves that a
+// published HQ keeps the logic it was published with.
+type LogicNumber struct {
+	mu sync.Mutex
+	n  int
+}
+
+// Set makes every publish from now on stamp n (0: this build's own number again).
+func (l *LogicNumber) Set(n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.n = n
+}
+
+// Get is what the server stamps, as httpapi.Deps.Logic.
+func (l *LogicNumber) Get() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.n == 0 {
+		return logic.Current()
+	}
+	return l.n
+}
+
 // NewWith is New with another router or environment. The config goes through the real
 // config.Load, so a bad Env fails the test as it would stop a real server.
 func NewWith(t *testing.T, opts Options) (*Client, *Fixtures) {
@@ -272,11 +301,12 @@ func NewWith(t *testing.T, opts Options) (*Client, *Fixtures) {
 		t.Fatalf("apitest: connect to %s: %v", name, err)
 	}
 	clk, cog, ev, store := &clock.Fake{}, &cognito.Recorder{}, &evaluate.Recorder{}, &storage.Recorder{}
+	lgc := &LogicNumber{}
 	var files storage.Storage = store
 	if opts.LocalFiles {
 		files, store = &storage.Local{Dir: t.TempDir(), Secret: []byte("apitest-files"), Prefix: storage.LocalPrefix}, nil
 	}
-	deps := httpapi.Deps{Pool: pool, Config: cfg, Cognito: cog, Clock: clk, Evaluator: ev, Storage: files,
+	deps := httpapi.Deps{Pool: pool, Config: cfg, Cognito: cog, Clock: clk, Evaluator: ev, Logic: lgc.Get, Storage: files,
 		CognitoKeys: cognito.StaticKeys{cognitoKid: &cognitoKey().PublicKey}}
 	var msgs *messaging.Recorder
 	if opts.Capture {
@@ -294,7 +324,8 @@ func NewWith(t *testing.T, opts Options) (*Client, *Fixtures) {
 			t.Errorf("apitest: drop %s: %v", name, err)
 		}
 	})
-	return &Client{DB: pool, Clock: clk, Cognito: cog, Messages: msgs, Evaluator: ev, Storage: store, base: srv.URL, http: srv.Client(), cfg: cfg}, &Fixtures{db: pool}
+	return &Client{DB: pool, Clock: clk, Cognito: cog, Messages: msgs, Evaluator: ev, Storage: store, Logic: lgc,
+		base: srv.URL, http: srv.Client(), cfg: cfg}, &Fixtures{db: pool}
 }
 
 // IDToken is an ID token from the made-up user pool (Options.Cognito) for sub and email, valid

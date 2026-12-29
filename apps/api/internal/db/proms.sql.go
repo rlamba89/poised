@@ -574,13 +574,13 @@ func (q *Queries) PromsReportForms(ctx context.Context, arg PromsReportFormsPara
 
 const publishPromsVersion = `-- name: PublishPromsVersion :one
 WITH v AS (
-    INSERT INTO questionnaire_versions (questionnaire_id, version_no, status)
-    SELECT $1, coalesce(max(version_no), 0) + 1, 'published'
+    INSERT INTO questionnaire_versions (questionnaire_id, version_no, status, logic)
+    SELECT $1, coalesce(max(version_no), 0) + 1, 'published', $2
     FROM questionnaire_versions WHERE questionnaire_id = $1
     RETURNING id
 ), c AS (
     INSERT INTO chapters (version_id, position, name, audience, content)
-    SELECT v.id, 1, $2, 'patient', $3::jsonb FROM v
+    SELECT v.id, 1, $3, 'patient', $4::jsonb FROM v
     RETURNING version_id
 )
 SELECT c.version_id FROM c
@@ -588,13 +588,20 @@ SELECT c.version_id FROM c
 
 type PublishPromsVersionParams struct {
 	QuestionnaireID uuid.UUID       `json:"questionnaireId"`
+	Logic           int32           `json:"logic"`
 	Name            string          `json:"name"`
 	Content         json.RawMessage `json:"content"`
 }
 
 // A new published version of the instrument, its content as one patient Question Set.
+// It is stamped with this build's clinical logic number (S66), as a trust's publish is.
 func (q *Queries) PublishPromsVersion(ctx context.Context, arg PublishPromsVersionParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, publishPromsVersion, arg.QuestionnaireID, arg.Name, arg.Content)
+	row := q.db.QueryRow(ctx, publishPromsVersion,
+		arg.QuestionnaireID,
+		arg.Logic,
+		arg.Name,
+		arg.Content,
+	)
 	var version_id uuid.UUID
 	err := row.Scan(&version_id)
 	return version_id, err

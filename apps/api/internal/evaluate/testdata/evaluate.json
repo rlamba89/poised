@@ -2,6 +2,7 @@
   "about": "One HQ sent (S41): Go's evaluate client and packages/clinical's evaluate() both test against this file, so the two sides stay in step. Made-up data only. The patient smokes (ASA II) and has heart failure (ASA III), has chest pain (a red flag) and snores 5 nights (Snore score High). Sleep is shown (it needs snoring over 2), Travel isn't (it needs smoking No). Sleep has a required question unanswered, so it isn't complete. What was sent (S44a) is only what the patient's form showed: Travel's answer (its set hidden) and Sleep's nap answer (asked only of those not tired) are left out, and so is the nap length, shown only through that hidden answer (verification 1, finding 2). The clinician set's answers are never counted: the rules look at what the patient sends. The default rules: High risk fires.",
   "input": {
     "formId": "6f1d2c3b-0000-4000-8000-000000000001",
+    "logic": 1,
     "sets": [
       {
         "id": "c1000000-0000-4000-8000-000000000001",
@@ -108,6 +109,7 @@
   },
   "output": {
     "evaluator": "test",
+    "logic": 1,
     "shown": [
       "c1000000-0000-4000-8000-000000000001",
       "c1000000-0000-4000-8000-000000000002",

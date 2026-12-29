@@ -13,6 +13,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const countLogicVersions = `-- name: CountLogicVersions :one
+SELECT count(*) FROM questionnaire_versions WHERE status IN ('published', 'draft')
+`
+
+// How many published and draft versions there are in all (S66): the release check says how many of
+// them hold no test case, because an HQ nobody has written a case for is checked by nothing.
+func (q *Queries) CountLogicVersions(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countLogicVersions)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createNextVersion = `-- name: CreateNextVersion :one
 WITH v AS (
     INSERT INTO questionnaire_versions (questionnaire_id, version_no, status, updated_by, rules)
@@ -145,7 +158,7 @@ SELECT q.id, q.org_id::uuid AS org_id, q.hospital_id, q.name, q.description, q.c
        editor.name AS updated_by_name, v.rules, v.rules_revision
 FROM questionnaires q
 JOIN LATERAL (
-    SELECT id, questionnaire_id, version_no, status, updated_by, updated_at, rules, rules_revision FROM questionnaire_versions qv
+    SELECT id, questionnaire_id, version_no, status, updated_by, updated_at, rules, rules_revision, logic FROM questionnaire_versions qv
     WHERE qv.questionnaire_id = q.id
     ORDER BY qv.version_no DESC LIMIT 1
 ) v ON true
@@ -214,6 +227,63 @@ func (q *Queries) HasNonDraftVersion(ctx context.Context, questionnaireID uuid.U
 	return exists, err
 }
 
+const listLogicVersions = `-- name: ListLogicVersions :many
+SELECT v.id, v.version_no, v.status, v.logic, v.rules,
+       q.name AS questionnaire_name, coalesce(o.name, 'Preopsis')::text AS trust
+FROM questionnaire_versions v
+JOIN questionnaires q ON q.id = v.questionnaire_id
+LEFT JOIN orgs o ON o.id = q.org_id
+WHERE v.status IN ('published', 'draft')
+  AND (jsonb_typeof(v.rules -> 'testCases') = 'array' AND jsonb_array_length(v.rules -> 'testCases') > 0
+       OR EXISTS (SELECT 1 FROM chapters c WHERE c.version_id = v.id
+                  AND jsonb_typeof(c.content -> 'testCases') = 'array' AND jsonb_array_length(c.content -> 'testCases') > 0))
+ORDER BY trust, q.name, v.version_no
+`
+
+type ListLogicVersionsRow struct {
+	ID                uuid.UUID       `json:"id"`
+	VersionNo         int32           `json:"versionNo"`
+	Status            string          `json:"status"`
+	Logic             int32           `json:"logic"`
+	Rules             json.RawMessage `json:"rules"`
+	QuestionnaireName string          `json:"questionnaireName"`
+	Trust             string          `json:"trust"`
+}
+
+// Every published and draft questionnaire version that holds a test case, for the release check
+// (S66, cmd/logic-cases and tools/logic-check): its trust, name, status, clinical logic number and
+// ASA rules. The check runs those cases on the last release's build of packages/clinical and on
+// this one, and lists every HQ whose result differs. A version with no test case at all has nothing
+// to run, so it isn't sent (CountLogicVersions counts every one, so the check can say how many had
+// none). Preopsis's own (an assessment, a PROMs instrument) have no trust.
+func (q *Queries) ListLogicVersions(ctx context.Context) ([]ListLogicVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listLogicVersions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLogicVersionsRow{}
+	for rows.Next() {
+		var i ListLogicVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.VersionNo,
+			&i.Status,
+			&i.Logic,
+			&i.Rules,
+			&i.QuestionnaireName,
+			&i.Trust,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listQuestionnaires = `-- name: ListQuestionnaires :many
 
 SELECT q.id, q.hospital_id, q.name, q.description, q.created_by::uuid AS created_by, q.created_at,
@@ -224,7 +294,7 @@ SELECT q.id, q.hospital_id, q.name, q.description, q.created_by::uuid AS created
 FROM questionnaires q
 JOIN users creator ON creator.id = q.created_by
 JOIN LATERAL (
-    SELECT id, questionnaire_id, version_no, status, updated_by, updated_at, rules, rules_revision FROM questionnaire_versions qv
+    SELECT id, questionnaire_id, version_no, status, updated_by, updated_at, rules, rules_revision, logic FROM questionnaire_versions qv
     WHERE qv.questionnaire_id = q.id
     ORDER BY qv.version_no DESC LIMIT 1
 ) v ON true
@@ -383,8 +453,8 @@ func (q *Queries) LockVersionForPublish(ctx context.Context, id uuid.UUID) (Lock
 const publishVersion = `-- name: PublishVersion :one
 WITH pub AS (
     UPDATE questionnaire_versions qv
-    SET status = 'published', updated_by = $1::uuid, updated_at = now()
-    WHERE qv.id = $2 AND qv.status = 'draft'
+    SET status = 'published', logic = $1, updated_by = $2::uuid, updated_at = now()
+    WHERE qv.id = $3 AND qv.status = 'draft'
     RETURNING qv.questionnaire_id
 ), retired AS (
     UPDATE questionnaire_versions
@@ -395,14 +465,17 @@ SELECT count(*) FROM pub
 `
 
 type PublishVersionParams struct {
+	Logic     int32     `json:"logic"`
 	UpdatedBy uuid.UUID `json:"updatedBy"`
 	VersionID uuid.UUID `json:"versionId"`
 }
 
 // Publishes the draft and retires the version published before it (LCY-01), in one statement.
-// Returns 0 when the version is no longer a draft.
+// Returns 0 when the version is no longer a draft. `logic` is the clinical logic number this build
+// works results out with (S66, internal/logic): the version keeps it until its trust publishes
+// again, so a later release can't quietly change what this HQ gives.
 func (q *Queries) PublishVersion(ctx context.Context, arg PublishVersionParams) (int64, error) {
-	row := q.db.QueryRow(ctx, publishVersion, arg.UpdatedBy, arg.VersionID)
+	row := q.db.QueryRow(ctx, publishVersion, arg.Logic, arg.UpdatedBy, arg.VersionID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

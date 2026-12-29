@@ -31,6 +31,14 @@ export type EpisodeHQ = {
   clinician: Record<string, AnswerRow>;
   /** The patient's pre-filled Question Sets (S26, PRE-04): where each answer came from, and the button pressed. */
   prefill: Record<string, SetPrefill>;
+  /**
+   * The clinical logic number this version was published with (S66): every view of this HQ —
+   * Validate, the POA Summary, a document — works it out with the same number the server and the
+   * evaluate service used. Nothing is forked today (S66 brief), so nothing reads it yet.
+   */
+  logic: number;
+  /** What the stored result says about itself (S66): absent until the patient has sent the HQ. */
+  checks?: { evaluator: string; logic: number };
 };
 
 /**
@@ -57,8 +65,10 @@ export function useEpisodeHQ(base: string, episodeId: string) {
   const [error, setError] = useState("");
   const reload = useCallback(
     () =>
-      api<{ chapters: HQSet[]; answers: AnswerRow[] }>(`${base}/episodes/${episodeId}/hq`)
-        .then(({ chapters, answers }) => {
+      api<{ chapters: HQSet[]; answers: AnswerRow[]; logic: number; checks?: { evaluator: string; logic: number } }>(
+        `${base}/episodes/${episodeId}/hq`,
+      )
+        .then(({ chapters, answers, logic, checks }) => {
           const patient: Record<string, Answers> = {};
           const enteredBy: Record<string, string> = {};
           const clinician: Record<string, AnswerRow> = {};
@@ -74,7 +84,7 @@ export function useEpisodeHQ(base: string, episodeId: string) {
               }
             } else clinician[a.chapterId] = a;
           }
-          setHq({ chapters, patient, enteredBy, clinician, prefill });
+          setHq({ chapters, patient, enteredBy, clinician, prefill, logic, checks });
         })
         .catch((e: Error) => setError(e.message)),
     [base, episodeId],

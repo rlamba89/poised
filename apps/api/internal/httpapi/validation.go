@@ -15,13 +15,17 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
+	"github.com/rlamba89/poised/apps/api/internal/logic"
 )
 
 // Step 4 of plan-workflow.md: the clinician validates each Question Set, correcting the
 // patient's answers and filling in their own questions, then completes the HQ review.
 
 // episodeHQ returns every Question Set of the episode's version, in full, with both actors'
-// answers: the patient's (frozen once submitted) and the clinician's (final).
+// answers: the patient's (frozen once submitted) and the clinician's (final). With them go the
+// clinical logic number the version was published with and, once the HQ has been sent, what the
+// stored result says about itself (S66): the build and the logic number that worked it out, which
+// is how a clinician or Preopsis support can tell which of our rules gave this HQ its result.
 func (s *server) episodeHQ(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.loadEpisode(w, r)
 	if !ok {
@@ -38,7 +42,15 @@ func (s *server) episodeHQ(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "list answers", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"chapters": chapters, "answers": answers})
+	out := map[string]any{"chapters": chapters, "answers": answers, "logic": logic.Of(int(e.VersionLogic))}
+	checks, err := s.q.GetFormChecks(ctx, e.HqFormID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		serverError(w, "form checks", err)
+		return
+	} else if err == nil && checks.EvaluatorVersion != nil && checks.Logic != nil {
+		out["checks"] = map[string]any{"evaluator": *checks.EvaluatorVersion, "logic": *checks.Logic}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // staleAnswersMsg answers a save whose revision isn't the row's current one: another tab, device

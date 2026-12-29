@@ -22,6 +22,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/episode"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
 	"github.com/rlamba89/poised/apps/api/internal/files"
+	"github.com/rlamba89/poised/apps/api/internal/logic"
 	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/prefill"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
@@ -512,7 +513,8 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 		"hospital":          f.HospitalName,
 		"questionnaireName": f.QuestionnaireName,
 		"submitted":         f.PatientSubmittedAt.Valid,
-		"archived":          f.Status == episode.Archived, // S28: the read-only View of a sent HQ says no more about a review
+		"archived":          f.Status == episode.Archived,  // S28: the read-only View of a sent HQ says no more about a review
+		"logic":             logic.Of(int(f.VersionLogic)), // S66: the clinical logic this version is worked out with
 		"chapters":          chapters,
 		"answers":           answers,
 		"revisions":         revisions,
@@ -856,7 +858,7 @@ func (s *server) evaluateSent(ctx context.Context, q *db.Queries, f form, chapte
 	if err != nil {
 		return nil, err
 	}
-	in := evaluate.Input{FormID: f.FormID, Rules: f.VersionRules, Answers: map[uuid.UUID]json.RawMessage{},
+	in := evaluate.Input{FormID: f.FormID, Logic: logic.Of(int(f.VersionLogic)), Rules: f.VersionRules, Answers: map[uuid.UUID]json.RawMessage{},
 		Patient: evaluate.Patient{Age: ageOn(f.DateOfBirth, s.today(f.Timezone)), Sex: f.Sex}}
 	if f.ProcedureID.Valid {
 		in.ProcedureID = &f.ProcedureID.UUID
@@ -879,7 +881,11 @@ func (s *server) evaluateSent(ctx context.Context, q *db.Queries, f form, chapte
 		// Written as automatic, shown "Automatic" like a reminder's (test report 1, F-1), whoever sent it.
 		return nil, q.AddAutomaticEpisodeEventNow(ctx, db.AddAutomaticEpisodeEventNowParams{EpisodeID: f.ID, Text: checksDidntRun})
 	}
-	return &res, q.AddFormOutput(ctx, db.AddFormOutputParams{FormID: f.FormID, Result: res.Stored(), EvaluatorVersion: &res.Evaluator})
+	// logic.Of, not res.Logic: a build of the service from before S66 answers no number, and 0 is
+	// not a clinical logic number (S66 verification 1, finding 2).
+	stored := int32(logic.Of(res.Logic))
+	return &res, q.AddFormOutput(ctx, db.AddFormOutputParams{FormID: f.FormID, Result: res.Stored(),
+		EvaluatorVersion: &res.Evaluator, Logic: &stored})
 }
 
 // keepSent keeps in the frozen patient answers only what the patient's form showed when they sent

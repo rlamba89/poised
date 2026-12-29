@@ -311,7 +311,10 @@ func (s *server) publishQuestionnaire(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	n, err := q.PublishVersion(ctx, db.PublishVersionParams{VersionID: row.VersionID, UpdatedBy: currentUser(r).ID})
+	// The version is stamped with the clinical logic number this build works results out with (S66):
+	// it keeps that logic until the trust publishes again, so a later release of ours can't quietly
+	// change what this HQ gives.
+	n, err := q.PublishVersion(ctx, db.PublishVersionParams{VersionID: row.VersionID, Logic: int32(s.logic()), UpdatedBy: currentUser(r).ID})
 	if err != nil {
 		serverError(w, "publish", err)
 		return

@@ -12,6 +12,7 @@ import (
 
 	"github.com/rlamba89/poised/apps/api/internal/assessment"
 	"github.com/rlamba89/poised/apps/api/internal/db"
+	"github.com/rlamba89/poised/apps/api/internal/logic"
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
 
@@ -153,7 +154,7 @@ func publishedAssessment(r *http.Request, q *db.Queries, def assessment.Def) (uu
 	if err := q.RetireAssessmentVersions(ctx, qid); err != nil {
 		return uuid.Nil, err
 	}
-	made, err := q.PublishAssessmentVersion(ctx, db.PublishAssessmentVersionParams{QuestionnaireID: qid, Name: def.Name, Content: def.Content})
+	made, err := q.PublishAssessmentVersion(ctx, db.PublishAssessmentVersionParams{QuestionnaireID: qid, Name: def.Name, Content: def.Content, Logic: int32(logic.Current())})
 	return made.VersionID, err
 }
 

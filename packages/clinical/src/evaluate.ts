@@ -13,6 +13,7 @@ import type { ChapterJson } from "./doc";
 import type { ProducedOutput, ScoreResult } from "./outputs";
 import { promsResult, type PromsAnswers, type PromsResult } from "./proms";
 import { publishProblems, type PublishProblem } from "./publish";
+import { logicOf } from "./logicVersion";
 import { hqResult, hqSets, isSetComplete, shownAnswers, shownSets, type Answers } from "./respondent";
 import { firedLine, firedRules, isPatientSet, ruleSetOf, type HeldReason, type RuleAction } from "./rules";
 import type { SamplePatient } from "./testcases";
@@ -25,6 +26,13 @@ export type EvaluateSet = { id: string; name: string; audience: string; content:
 export type EvaluateInput = {
   /** The episode form's id: the only thing an error log may name. */
   formId?: string;
+  /**
+   * The clinical logic number the version was published with (S66,
+   * questionnaire_versions.logic; FIRST_LOGIC when it isn't sent). Nothing is forked today, so
+   * nothing here reads it apart from the answer: the next result-changing rule of ours will,
+   * through logicApplies (logicVersion.ts).
+   */
+  logic?: number;
   /** Every Question Set of the published version, in order. */
   sets: EvaluateSet[];
   /** The version's ASA rules as stored (S40); null for a version published before rules existed. */
@@ -47,6 +55,8 @@ export type EvaluateRule = { id: string; name: string; actions: RuleAction[]; he
 export type EvaluateResult = {
   /** Which code worked it out (apps/evaluate's build). */
   evaluator: string;
+  /** The clinical logic number it was worked out with (S66): what Go stores beside the build. */
+  logic: number;
   /** The Question Sets shown (the clinician's view), in order. */
   shown: string[];
   /** Each shown set's disclosures, and its scores with their bands. */
@@ -94,6 +104,7 @@ function checkAnswered(input: { sets: unknown; answers: unknown; patient: unknow
 function checkInput(input: EvaluateInput): void {
   checkAnswered(input);
   if (input.procedureId != null && typeof input.procedureId !== "string") throw new EvaluateInputError("procedureId must be text");
+  if (input.logic !== undefined && typeof input.logic !== "number") throw new EvaluateInputError("logic must be a number");
 }
 
 /**
@@ -126,6 +137,7 @@ export function evaluate(input: EvaluateInput, version: string): EvaluateResult 
 
   return {
     evaluator: version,
+    logic: logicOf(input.logic),
     shown: r.shown.map((s) => s.id),
     sets: r.sets,
     suggestedAsa: r.suggestedAsa ?? null,
@@ -173,15 +185,20 @@ export function checkPublish(input: PublishInput): { problems: PublishProblem[] 
   return { problems: publishProblems(sets, ruleSetOf(input.rules)) };
 }
 
-/** What Go sends when a PROMs form is sent (S57): the instrument, the patient's answers and the deployment's EQ-5D-5L value set. */
-export type PromsInput = { formId?: string; instrument: string; answers: PromsAnswers; valueSet: string };
+/**
+ * What Go sends when a PROMs form is sent (S57): the instrument, the patient's answers and the
+ * deployment's EQ-5D-5L value set, with the clinical logic number the form's version was published
+ * with (S66), as /evaluate takes.
+ */
+export type PromsInput = { formId?: string; instrument: string; answers: PromsAnswers; valueSet: string; logic?: number };
 
 /** A sent PROMs form's result (proms.ts's promsResult), as the episode's PROMs panel shows it. */
-export function evaluateProms(input: PromsInput, version: string): { evaluator: string; result: PromsResult } {
+export function evaluateProms(input: PromsInput, version: string): { evaluator: string; logic: number; result: PromsResult } {
   if (!isObject(input) || !isObject(input.answers) || typeof input.valueSet !== "string" || typeof input.instrument !== "string") {
     throw new EvaluateInputError("the input must be an instrument, its answers and a value set");
   }
+  if (input.logic !== undefined && typeof input.logic !== "number") throw new EvaluateInputError("logic must be a number");
   const result = promsResult(input.instrument, input.answers, input.valueSet);
   if (!result) throw new EvaluateInputError("there's no such instrument");
-  return { evaluator: version, result };
+  return { evaluator: version, logic: logicOf(input.logic), result };
 }

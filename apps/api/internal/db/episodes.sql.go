@@ -71,23 +71,26 @@ func (q *Queries) AddEpisodeEvent(ctx context.Context, arg AddEpisodeEventParams
 }
 
 const addFormOutput = `-- name: AddFormOutput :exec
-INSERT INTO form_outputs (episode_form_id, result, evaluator_version, error)
-VALUES ($1, $2, $3, $4)
+INSERT INTO form_outputs (episode_form_id, result, evaluator_version, logic, error)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type AddFormOutputParams struct {
 	FormID           uuid.UUID       `json:"formId"`
 	Result           json.RawMessage `json:"result"`
 	EvaluatorVersion *string         `json:"evaluatorVersion"`
+	Logic            *int32          `json:"logic"`
 	Error            *string         `json:"error"`
 }
 
-// What the evaluate service gave for a sent form (S41): its result and version, or the error.
+// What the evaluate service gave for a sent form (S41): its result, the build and the clinical
+// logic number it worked it out with (S66), or the error. Nothing ever updates one of these rows.
 func (q *Queries) AddFormOutput(ctx context.Context, arg AddFormOutputParams) error {
 	_, err := q.db.Exec(ctx, addFormOutput,
 		arg.FormID,
 		arg.Result,
 		arg.EvaluatorVersion,
+		arg.Logic,
 		arg.Error,
 	)
 	return err
@@ -331,6 +334,7 @@ SELECT e.id, e.status, e.procedure_id, coalesce(pr.name, '')::text AS procedure,
        p.id AS patient_id, p.first_name, p.last_name, p.date_of_birth, p.sex, p.national_id, p.national_id_type,
        p.mobile, p.email,
        q.name AS questionnaire_name, v.version_no, f.id AS hq_form_id,
+       v.logic AS version_logic, -- S66: the clinical logic the version was published with
        -- S42: the auto-triage while it stands, and who checked it
        e.triage_rule, e.triage_summary, e.triaged_at, e.triage_message_pending, e.triage_checked_at, checker.name AS triage_checked_by_name,
        -- S43: the rule requiring the anaesthetist's ASA grade, and the statuses the rules suggest
@@ -400,6 +404,7 @@ type GetEpisodeRow struct {
 	QuestionnaireName         string             `json:"questionnaireName"`
 	VersionNo                 int32              `json:"versionNo"`
 	HqFormID                  uuid.UUID          `json:"hqFormId"`
+	VersionLogic              int32              `json:"versionLogic"`
 	TriageRule                *string            `json:"triageRule"`
 	TriageSummary             *string            `json:"triageSummary"`
 	TriagedAt                 pgtype.Timestamptz `json:"triagedAt"`
@@ -456,6 +461,7 @@ func (q *Queries) GetEpisode(ctx context.Context, arg GetEpisodeParams) (GetEpis
 		&i.QuestionnaireName,
 		&i.VersionNo,
 		&i.HqFormID,
+		&i.VersionLogic,
 		&i.TriageRule,
 		&i.TriageSummary,
 		&i.TriagedAt,
@@ -482,6 +488,7 @@ SELECT e.id, e.status, e.archived_from, -- S29: archived from Cancelled still sa
        hq.id AS hq_form_id, hq.version_id AS hq_version_id, hq.submitted_at AS hq_submitted_at, hqq.name AS hq_name,
        e.org_id, e.hospital_id, e.patient_id, p.account_id, -- for the checks and the audit log, never sent to the patient
        e.procedure_id, v.rules AS version_rules, -- for the evaluate service on send (S41)
+       v.logic AS version_logic, -- S66: the clinical logic the version was published with
        p.first_name, p.last_name, p.date_of_birth, p.sex,
        q.name AS questionnaire_name, h.name AS hospital_name, h.timezone,
        (o.status = 'active' AND h.status = 'active')::boolean AS open -- false while suspended (ORG-03)
@@ -532,6 +539,7 @@ type GetEpisodeFormRow struct {
 	AccountID          uuid.NullUUID      `json:"accountId"`
 	ProcedureID        uuid.NullUUID      `json:"procedureId"`
 	VersionRules       json.RawMessage    `json:"versionRules"`
+	VersionLogic       int32              `json:"versionLogic"`
 	FirstName          string             `json:"firstName"`
 	LastName           string             `json:"lastName"`
 	DateOfBirth        pgtype.Date        `json:"dateOfBirth"`
@@ -579,6 +587,7 @@ func (q *Queries) GetEpisodeForm(ctx context.Context, arg GetEpisodeFormParams) 
 		&i.AccountID,
 		&i.ProcedureID,
 		&i.VersionRules,
+		&i.VersionLogic,
 		&i.FirstName,
 		&i.LastName,
 		&i.DateOfBirth,
@@ -588,6 +597,25 @@ func (q *Queries) GetEpisodeForm(ctx context.Context, arg GetEpisodeFormParams) 
 		&i.Timezone,
 		&i.Open,
 	)
+	return i, err
+}
+
+const getFormChecks = `-- name: GetFormChecks :one
+SELECT evaluator_version, logic FROM form_outputs
+WHERE episode_form_id = $1 ORDER BY id DESC LIMIT 1
+`
+
+type GetFormChecksRow struct {
+	EvaluatorVersion *string `json:"evaluatorVersion"`
+	Logic            *int32  `json:"logic"`
+}
+
+// What the automatic checks of a form say about themselves (S66): the build and the clinical logic
+// number of the latest result stored for it, for the clinician's view. No row: nothing was sent yet.
+func (q *Queries) GetFormChecks(ctx context.Context, episodeFormID uuid.UUID) (GetFormChecksRow, error) {
+	row := q.db.QueryRow(ctx, getFormChecks, episodeFormID)
+	var i GetFormChecksRow
+	err := row.Scan(&i.EvaluatorVersion, &i.Logic)
 	return i, err
 }
 

@@ -9,6 +9,7 @@ import publishing from "../../api/internal/evaluate/testdata/publish_problems.js
 import reviewing from "../../api/internal/evaluate/testdata/shown.json";
 import sentProms from "../../api/internal/evaluate/testdata/proms.json";
 import { makeHandler } from "./lambda";
+import { CURRENT_LOGIC } from "@poised/clinical";
 
 // S45: the same operations as the HTTP service, as one Lambda invoke: {op, input} → {status, body}.
 const handler = makeHandler("test");
@@ -35,7 +36,7 @@ describe("the evaluate Lambda (S45)", () => {
   });
 
   it("op health answers ok, with the evaluator's version", async () => {
-    expect(await handler({ op: "health" })).toEqual({ status: 200, body: { ok: true, evaluator: "test" } });
+    expect(await handler({ op: "health" })).toEqual({ status: 200, body: { ok: true, evaluator: "test", logic: CURRENT_LOGIC } });
   });
 
   it("refuses an unknown op, a missing one, and input that isn't a sent HQ (400)", async () => {

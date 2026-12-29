@@ -297,6 +297,7 @@ type FormOutput struct {
 	EvaluatorVersion *string         `json:"evaluatorVersion"`
 	Error            *string         `json:"error"`
 	CreatedAt        time.Time       `json:"createdAt"`
+	Logic            *int32          `json:"logic"`
 }
 
 type Hospital struct {
@@ -496,6 +497,7 @@ type QuestionnaireVersion struct {
 	UpdatedAt       time.Time       `json:"updatedAt"`
 	Rules           json.RawMessage `json:"rules"`
 	RulesRevision   int32           `json:"rulesRevision"`
+	Logic           int32           `json:"logic"`
 }
 
 type RateLimitHit struct {

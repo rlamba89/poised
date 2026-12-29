@@ -96,6 +96,11 @@ type HQ = {
   files?: FileRules;
   /** The PROMs asked with the HQ (S57), as its last sections; none on a PROMs form's own GET. */
   proms?: HQProms[];
+  /**
+   * The clinical logic number this version was published with (S66), so the patient's own form is
+   * worked out with the same rules as the clinician's view and the server. Nothing is forked today.
+   */
+  logic: number;
 };
 
 const SAVE_DELAY_MS = 600;

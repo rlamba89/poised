@@ -85,10 +85,12 @@ SELECT status, rules FROM questionnaire_versions WHERE id = $1 FOR UPDATE;
 
 -- name: PublishVersion :one
 -- Publishes the draft and retires the version published before it (LCY-01), in one statement.
--- Returns 0 when the version is no longer a draft.
+-- Returns 0 when the version is no longer a draft. `logic` is the clinical logic number this build
+-- works results out with (S66, internal/logic): the version keeps it until its trust publishes
+-- again, so a later release can't quietly change what this HQ gives.
 WITH pub AS (
     UPDATE questionnaire_versions qv
-    SET status = 'published', updated_by = sqlc.arg(updated_by)::uuid, updated_at = now()
+    SET status = 'published', logic = sqlc.arg(logic), updated_by = sqlc.arg(updated_by)::uuid, updated_at = now()
     WHERE qv.id = sqlc.arg(version_id) AND qv.status = 'draft'
     RETURNING qv.questionnaire_id
 ), retired AS (
@@ -140,3 +142,26 @@ JOIN LATERAL (
 ) v ON true
 WHERE q.org_id = sqlc.arg(org_id)::uuid AND q.checkin
 ORDER BY lower(q.name), q.id;
+
+-- name: ListLogicVersions :many
+-- Every published and draft questionnaire version that holds a test case, for the release check
+-- (S66, cmd/logic-cases and tools/logic-check): its trust, name, status, clinical logic number and
+-- ASA rules. The check runs those cases on the last release's build of packages/clinical and on
+-- this one, and lists every HQ whose result differs. A version with no test case at all has nothing
+-- to run, so it isn't sent (CountLogicVersions counts every one, so the check can say how many had
+-- none). Preopsis's own (an assessment, a PROMs instrument) have no trust.
+SELECT v.id, v.version_no, v.status, v.logic, v.rules,
+       q.name AS questionnaire_name, coalesce(o.name, 'Preopsis')::text AS trust
+FROM questionnaire_versions v
+JOIN questionnaires q ON q.id = v.questionnaire_id
+LEFT JOIN orgs o ON o.id = q.org_id
+WHERE v.status IN ('published', 'draft')
+  AND (jsonb_typeof(v.rules -> 'testCases') = 'array' AND jsonb_array_length(v.rules -> 'testCases') > 0
+       OR EXISTS (SELECT 1 FROM chapters c WHERE c.version_id = v.id
+                  AND jsonb_typeof(c.content -> 'testCases') = 'array' AND jsonb_array_length(c.content -> 'testCases') > 0))
+ORDER BY trust, q.name, v.version_no;
+
+-- name: CountLogicVersions :one
+-- How many published and draft versions there are in all (S66): the release check says how many of
+-- them hold no test case, because an HQ nobody has written a case for is checked by nothing.
+SELECT count(*) FROM questionnaire_versions WHERE status IN ('published', 'draft');

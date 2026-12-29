@@ -100,6 +100,7 @@ SELECT e.id, e.status, e.procedure_id, coalesce(pr.name, '')::text AS procedure,
        p.id AS patient_id, p.first_name, p.last_name, p.date_of_birth, p.sex, p.national_id, p.national_id_type,
        p.mobile, p.email,
        q.name AS questionnaire_name, v.version_no, f.id AS hq_form_id,
+       v.logic AS version_logic, -- S66: the clinical logic the version was published with
        -- S42: the auto-triage while it stands, and who checked it
        e.triage_rule, e.triage_summary, e.triaged_at, e.triage_message_pending, e.triage_checked_at, checker.name AS triage_checked_by_name,
        -- S43: the rule requiring the anaesthetist's ASA grade, and the statuses the rules suggest
@@ -273,6 +274,7 @@ SELECT e.id, e.status, e.archived_from, -- S29: archived from Cancelled still sa
        hq.id AS hq_form_id, hq.version_id AS hq_version_id, hq.submitted_at AS hq_submitted_at, hqq.name AS hq_name,
        e.org_id, e.hospital_id, e.patient_id, p.account_id, -- for the checks and the audit log, never sent to the patient
        e.procedure_id, v.rules AS version_rules, -- for the evaluate service on send (S41)
+       v.logic AS version_logic, -- S66: the clinical logic the version was published with
        p.first_name, p.last_name, p.date_of_birth, p.sex,
        q.name AS questionnaire_name, h.name AS hospital_name, h.timezone,
        (o.status = 'active' AND h.status = 'active')::boolean AS open -- false while suspended (ORG-03)
@@ -484,6 +486,13 @@ UPDATE episodes SET status = 'ready_for_poa', review_completed_by = $2, review_c
 WHERE id = $1 AND status = 'ready_for_review';
 
 -- name: AddFormOutput :exec
--- What the evaluate service gave for a sent form (S41): its result and version, or the error.
-INSERT INTO form_outputs (episode_form_id, result, evaluator_version, error)
-VALUES (sqlc.arg(form_id), sqlc.narg(result), sqlc.narg(evaluator_version), sqlc.narg(error));
+-- What the evaluate service gave for a sent form (S41): its result, the build and the clinical
+-- logic number it worked it out with (S66), or the error. Nothing ever updates one of these rows.
+INSERT INTO form_outputs (episode_form_id, result, evaluator_version, logic, error)
+VALUES (sqlc.arg(form_id), sqlc.narg(result), sqlc.narg(evaluator_version), sqlc.narg(logic), sqlc.narg(error));
+
+-- name: GetFormChecks :one
+-- What the automatic checks of a form say about themselves (S66): the build and the clinical logic
+-- number of the latest result stored for it, for the clinician's view. No row: nothing was sent yet.
+SELECT evaluator_version, logic FROM form_outputs
+WHERE episode_form_id = $1 ORDER BY id DESC LIMIT 1;

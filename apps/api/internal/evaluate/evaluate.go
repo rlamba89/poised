@@ -46,12 +46,14 @@ type PromsInput struct {
 	Instrument string                     `json:"instrument"`
 	Answers    map[string]json.RawMessage `json:"answers"`
 	ValueSet   string                     `json:"valueSet"`
+	Logic      int                        `json:"logic"` // the clinical logic number the form's version was published with (S66)
 }
 
 // PromsResult is packages/clinical's promsResult for the form, kept whole: Go stores it
 // (form_outputs) and sends it to the episode's PROMs panel, never reading inside it.
 type PromsResult struct {
 	Evaluator string          `json:"evaluator"`
+	Logic     int             `json:"logic"` // the clinical logic number it was worked out with (S66)
 	Result    json.RawMessage `json:"result"`
 }
 
@@ -72,7 +74,11 @@ type Patient struct {
 
 // Input is a sent HQ.
 type Input struct {
-	FormID      uuid.UUID                     `json:"formId"` // the only thing the service's error log names
+	FormID uuid.UUID `json:"formId"` // the only thing the service's error log names
+	// Logic is the clinical logic number the version was published with (S66,
+	// questionnaire_versions.logic): the service works the answers out with that release's rules, so
+	// a later release of ours can't quietly change what this HQ gives.
+	Logic       int                           `json:"logic"`
 	Sets        []Set                         `json:"sets"`
 	Rules       json.RawMessage               `json:"rules"`   // the version's ASA rules as stored (S40); null before S40
 	Answers     map[uuid.UUID]json.RawMessage `json:"answers"` // the patient's answers, by set
@@ -93,6 +99,7 @@ type ShownInput struct {
 // before any validation. Raw is the whole reply, stored as it came; the fields are what Go reads.
 type Result struct {
 	Evaluator    string        `json:"evaluator"` // which build worked it out
+	Logic        int           `json:"logic"`     // the clinical logic number it worked it out with (S66)
 	Shown        []uuid.UUID   `json:"shown"`     // the Question Sets shown, in order
 	Sets         []SetResult   `json:"sets"`      // each shown set's scores (S42: an Incomplete one stops auto-triage); its disclosures are in Raw
 	SuggestedASA *SuggestedASA `json:"suggestedAsa"`
@@ -359,6 +366,17 @@ type Recorder struct {
 	err       error
 	promsIn   []PromsInput
 	promsOut  map[uuid.UUID]json.RawMessage // PromsResultFor: a real result for one form (S59)
+	oldBuild  bool                          // OldBuild: a reply with no logic number (S66)
+}
+
+// OldBuild makes every reply leave the clinical logic number out, as a build of the evaluate
+// service from before S66 does: on AWS the Lambdas are updated one after another, so Go can be
+// asked to store a result by a service that knows nothing of the number. What Go stores then is
+// internal/logic's First, never 0 (S66 verification 1, finding 2).
+func (r *Recorder) OldBuild() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.oldBuild = true
 }
 
 // PromsInputs are the PROMs forms sent to Proms, in order (S57).
@@ -390,11 +408,15 @@ func (r *Recorder) Proms(_ context.Context, in PromsInput) (PromsResult, error) 
 	if r.err != nil {
 		return PromsResult{}, r.err
 	}
+	answered := in.Logic
+	if r.oldBuild {
+		answered = 0 // OldBuild: a service from before S66 names no number
+	}
 	if out, ok := r.promsOut[in.FormID]; ok {
-		return PromsResult{Evaluator: FakeVersion, Result: out}, nil
+		return PromsResult{Evaluator: FakeVersion, Logic: answered, Result: out}, nil
 	}
 	raw, err := json.Marshal(map[string]any{"fake": in.Instrument, "answered": len(in.Answers)})
-	return PromsResult{Evaluator: FakeVersion, Result: raw}, err
+	return PromsResult{Evaluator: FakeVersion, Logic: answered, Result: raw}, err
 }
 
 // HideAnswers makes Evaluate leave these keys of a set out of what was sent (S44a), as if a
@@ -524,6 +546,9 @@ func (r *Recorder) Evaluate(_ context.Context, in Input) (Result, error) {
 				res.PatientSets = append(res.PatientSets, PatientSet{ID: s.ID, Complete: true})
 			}
 		}
+	}
+	if res.Logic == 0 && !r.oldBuild {
+		res.Logic = in.Logic // the service answers with the number it worked the answers out with (S66)
 	}
 	if res.Sent == nil {
 		sent, err := r.sent(in)

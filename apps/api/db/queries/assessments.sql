@@ -32,9 +32,10 @@ WHERE questionnaire_id = $1 AND status = 'published';
 
 -- name: PublishAssessmentVersion :one
 -- A new published version of the assessment, with its content as one clinician Question Set.
+-- It is stamped with this build's clinical logic number (S66), as a trust's publish is.
 WITH v AS (
-    INSERT INTO questionnaire_versions (questionnaire_id, version_no, status)
-    SELECT sqlc.arg(questionnaire_id), coalesce(max(version_no), 0) + 1, 'published'
+    INSERT INTO questionnaire_versions (questionnaire_id, version_no, status, logic)
+    SELECT sqlc.arg(questionnaire_id), coalesce(max(version_no), 0) + 1, 'published', sqlc.arg(logic)
     FROM questionnaire_versions WHERE questionnaire_id = sqlc.arg(questionnaire_id)
     RETURNING id
 ), c AS (

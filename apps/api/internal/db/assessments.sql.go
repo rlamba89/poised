@@ -196,13 +196,13 @@ func (q *Queries) MatchingAssessmentVersion(ctx context.Context, arg MatchingAss
 
 const publishAssessmentVersion = `-- name: PublishAssessmentVersion :one
 WITH v AS (
-    INSERT INTO questionnaire_versions (questionnaire_id, version_no, status)
-    SELECT $1, coalesce(max(version_no), 0) + 1, 'published'
+    INSERT INTO questionnaire_versions (questionnaire_id, version_no, status, logic)
+    SELECT $1, coalesce(max(version_no), 0) + 1, 'published', $2
     FROM questionnaire_versions WHERE questionnaire_id = $1
     RETURNING id
 ), c AS (
     INSERT INTO chapters (version_id, position, name, audience, content)
-    SELECT v.id, 1, $2, 'clinician', $3::jsonb FROM v
+    SELECT v.id, 1, $3, 'clinician', $4::jsonb FROM v
     RETURNING id, version_id
 )
 SELECT c.version_id, c.id AS chapter_id FROM c
@@ -210,6 +210,7 @@ SELECT c.version_id, c.id AS chapter_id FROM c
 
 type PublishAssessmentVersionParams struct {
 	QuestionnaireID uuid.UUID       `json:"questionnaireId"`
+	Logic           int32           `json:"logic"`
 	Name            string          `json:"name"`
 	Content         json.RawMessage `json:"content"`
 }
@@ -220,8 +221,14 @@ type PublishAssessmentVersionRow struct {
 }
 
 // A new published version of the assessment, with its content as one clinician Question Set.
+// It is stamped with this build's clinical logic number (S66), as a trust's publish is.
 func (q *Queries) PublishAssessmentVersion(ctx context.Context, arg PublishAssessmentVersionParams) (PublishAssessmentVersionRow, error) {
-	row := q.db.QueryRow(ctx, publishAssessmentVersion, arg.QuestionnaireID, arg.Name, arg.Content)
+	row := q.db.QueryRow(ctx, publishAssessmentVersion,
+		arg.QuestionnaireID,
+		arg.Logic,
+		arg.Name,
+		arg.Content,
+	)
 	var i PublishAssessmentVersionRow
 	err := row.Scan(&i.VersionID, &i.ChapterID)
 	return i, err

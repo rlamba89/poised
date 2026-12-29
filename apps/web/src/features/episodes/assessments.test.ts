@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  assessmentAnswers, assessmentContent, assessmentResult, CFS_KEYS, DASI_KEYS, MORSE_KEYS, MUST_KEYS, mustGroup, STOP_BANG_BMI, STOP_BANG_KEYS as K, type Reading,
+  assessmentAnswers, assessmentContent, assessmentResult, CFS_KEYS, DASI_KEYS, FIRST_LOGIC, MORSE_KEYS, MUST_KEYS, mustGroup, STOP_BANG_BMI,
+  STOP_BANG_KEYS as K, type Reading,
 } from "@poised/clinical";
 import { formatDateTime } from "@/lib/format";
 import { boxPlaceholder, boxTyped, numberInput, cardHints, cardNotes, changedItems, confirmText, sinceConfirmed, filledText, inputsState, patientOn, scoreDay, withoutInvalid, poaLines, prefillFrom, saveRequest, shownItems, sourceText, valueText, type AssessmentRow, type AssessmentsView } from "./assessments";
@@ -19,6 +20,7 @@ const hq: EpisodeHQ = {
   enteredBy: {},
   clinician: {},
   prefill: {},
+  logic: FIRST_LOGIC,
 };
 // The clinician started validating (Validate starts from the patient's answers) and changed Tired,
 // but hasn't pressed Validate: their copy counts already (S47 answers 5).

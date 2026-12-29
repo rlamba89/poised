@@ -49,7 +49,8 @@ type Querier interface {
 	// episode's follow-ups are stopped (PRM-04): nothing may be asked for, and a resume brings them
 	// back.
 	AddFollowupForm(ctx context.Context, arg AddFollowupFormParams) (int64, error)
-	// What the evaluate service gave for a sent form (S41): its result and version, or the error.
+	// What the evaluate service gave for a sent form (S41): its result, the build and the clinical
+	// logic number it worked it out with (S66), or the error. Nothing ever updates one of these rows.
 	AddFormOutput(ctx context.Context, arg AddFormOutputParams) error
 	AddHit(ctx context.Context, arg AddHitParams) error
 	// One for the deployment: orphan objects in storage, the audit exports past their day, and the
@@ -170,6 +171,9 @@ type Querier interface {
 	// brought back). One the episode already has (a clinician added it) keeps its row.
 	CopyProcedureInfo(ctx context.Context, arg CopyProcedureInfoParams) error
 	CountHits(ctx context.Context, arg CountHitsParams) (int32, error)
+	// How many published and draft versions there are in all (S66): the release check says how many of
+	// them hold no test case, because an HQ nobody has written a case for is checked by nothing.
+	CountLogicVersions(ctx context.Context) (int64, error)
 	// The trust's whole-trust admins other than this user.
 	CountOtherTrustAdmins(ctx context.Context, arg CountOtherTrustAdminsParams) (int64, error)
 	// a cancelled (S20 answers 5) or archived (S22) episode's follow-up stops
@@ -391,6 +395,9 @@ type Querier interface {
 	// any answers on the HQ form, or staff for them, or answered a pre-filled set's card; a
 	// pre-filled set untouched doesn't count, S25), and the hospital's zone and settings.
 	GetFollowup(ctx context.Context, id uuid.UUID) (GetFollowupRow, error)
+	// What the automatic checks of a form say about themselves (S66): the build and the clinical logic
+	// number of the latest result stored for it, for the clinician's view. No row: nothing was sent yet.
+	GetFormChecks(ctx context.Context, episodeFormID uuid.UUID) (GetFormChecksRow, error)
 	// A hospital's stored settings and its trust's, for its effective values (the default HQ).
 	GetHospitalAndOrgSettings(ctx context.Context, arg GetHospitalAndOrgSettingsParams) (GetHospitalAndOrgSettingsRow, error)
 	// The trust's record of one of this hospital's patients; no row for anyone else.
@@ -573,6 +580,13 @@ type Querier interface {
 	// The platform's library and this trust's, matching the search (in the title or a tag, any case;
 	// '' matches everything), by title. A retired platform question (S33) only with with_retired.
 	ListLibraryQuestions(ctx context.Context, arg ListLibraryQuestionsParams) ([]ListLibraryQuestionsRow, error)
+	// Every published and draft questionnaire version that holds a test case, for the release check
+	// (S66, cmd/logic-cases and tools/logic-check): its trust, name, status, clinical logic number and
+	// ASA rules. The check runs those cases on the last release's build of packages/clinical and on
+	// this one, and lists every HQ whose result differs. A version with no test case at all has nothing
+	// to run, so it isn't sent (CountLogicVersions counts every one, so the check can say how many had
+	// none). Preopsis's own (an assessment, a PROMs instrument) have no trust.
+	ListLogicVersions(ctx context.Context) ([]ListLogicVersionsRow, error)
 	// Every hospital the user can work in, once per membership that reaches it: a trust-wide one
 	// (hospital_id NULL) reaches every hospital of the trust, a hospital one only that hospital.
 	// GET /api/me keeps the highest role per hospital. A trust-wide membership of a trust with no
@@ -845,11 +859,15 @@ type Querier interface {
 	// trust is always at one of its hospitals, so the grouping is by hospital.
 	PromsReportForms(ctx context.Context, arg PromsReportFormsParams) ([]PromsReportFormsRow, error)
 	// A new published version of the assessment, with its content as one clinician Question Set.
+	// It is stamped with this build's clinical logic number (S66), as a trust's publish is.
 	PublishAssessmentVersion(ctx context.Context, arg PublishAssessmentVersionParams) (PublishAssessmentVersionRow, error)
 	// A new published version of the instrument, its content as one patient Question Set.
+	// It is stamped with this build's clinical logic number (S66), as a trust's publish is.
 	PublishPromsVersion(ctx context.Context, arg PublishPromsVersionParams) (uuid.UUID, error)
 	// Publishes the draft and retires the version published before it (LCY-01), in one statement.
-	// Returns 0 when the version is no longer a draft.
+	// Returns 0 when the version is no longer a draft. `logic` is the clinical logic number this build
+	// works results out with (S66, internal/logic): the version keeps it until its trust publishes
+	// again, so a later release can't quietly change what this HQ gives.
 	PublishVersion(ctx context.Context, arg PublishVersionParams) (int64, error)
 	// PROMs follow-ups after discharge (session S58; PRM-03, PRM-04). The forms are made when the
 	// episode is discharged (question 2), with their due and closing dates from internal/proms.Dates;

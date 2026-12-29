@@ -16,6 +16,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/chapter"
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
+	"github.com/rlamba89/poised/apps/api/internal/logic"
 	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/prefill"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
@@ -293,7 +294,8 @@ func (s *server) sendProms(ctx context.Context, q *db.Queries, f form, formID uu
 	if err := json.Unmarshal(raw, &answers); err != nil {
 		return "", err
 	}
-	res, err := s.eval.Proms(ctx, evaluate.PromsInput{FormID: formID, Instrument: instrument, Answers: answers, ValueSet: s.cfg.Country.Eq5d5lValueSet})
+	res, err := s.eval.Proms(ctx, evaluate.PromsInput{FormID: formID, Instrument: instrument, Answers: answers,
+		ValueSet: s.cfg.Country.Eq5d5lValueSet, Logic: logic.Of(int(f.VersionLogic))})
 	var result json.RawMessage
 	if err != nil {
 		log.Printf("%s form %s: %v", evaluate.FailedMarker, formID, err)
@@ -301,7 +303,8 @@ func (s *server) sendProms(ctx context.Context, q *db.Queries, f form, formID uu
 		err = q.AddFormOutput(ctx, db.AddFormOutputParams{FormID: formID, Error: &msg})
 	} else {
 		result = res.Result
-		err = q.AddFormOutput(ctx, db.AddFormOutputParams{FormID: formID, Result: res.Result, EvaluatorVersion: &res.Evaluator})
+		stored := int32(logic.Of(res.Logic)) // never 0: a service from before S66 answers no number
+		err = q.AddFormOutput(ctx, db.AddFormOutputParams{FormID: formID, Result: res.Result, EvaluatorVersion: &res.Evaluator, Logic: &stored})
 	}
 	if err != nil {
 		return "", err

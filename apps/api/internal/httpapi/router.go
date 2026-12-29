@@ -16,6 +16,7 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/evaluate"
 	"github.com/rlamba89/poised/apps/api/internal/invite"
 	"github.com/rlamba89/poised/apps/api/internal/jobs"
+	"github.com/rlamba89/poised/apps/api/internal/logic"
 	"github.com/rlamba89/poised/apps/api/internal/messaging"
 	"github.com/rlamba89/poised/apps/api/internal/storage"
 )
@@ -34,6 +35,9 @@ type Deps struct {
 	// Evaluator is the evaluate service (S41, D-1): an HQ's results when it's sent, and the publish
 	// checks. Locally npm run evaluate (make dev starts it); evaluate.Recorder in tests.
 	Evaluator evaluate.Evaluator
+	// Logic is the clinical logic number a publish stamps on a version (S66): nil is this build's
+	// own (internal/logic), which is what every deployment uses; a test plays a release with it.
+	Logic func() int
 	// Storage keeps the episodes' files (S50): a local folder (make dev), the S3 bucket on AWS
 	// (S53), storage.Recorder in tests. A local store's dev-only upload and download routes are
 	// served too.
@@ -50,6 +54,7 @@ type server struct {
 	sms     messaging.SMS
 	email   messaging.Email
 	eval    evaluate.Evaluator
+	logic   func() int // the clinical logic number a publish stamps on a version (S66)
 	storage storage.Storage
 	inviter invite.Sender    // the patient's invites and Resend (S14); reminders use it too (S16)
 	jobs    jobs.Runner      // the scheduled jobs, for the QA "run jobs as of" route (S16)
@@ -72,10 +77,13 @@ func newServer(d Deps) *server {
 	if d.Clock == nil {
 		d.Clock = clock.Real{}
 	}
+	if d.Logic == nil {
+		d.Logic = logic.Current
+	}
 	inviter := invite.Sender{Pool: d.Pool, SMS: d.SMS, Email: d.Email, Clock: d.Clock,
 		AppURL: d.Config.Country.AppURL, PhoneCountry: d.Config.Country.PhoneCountry}
 	s := &server{pool: d.Pool, q: db.New(d.Pool), secret: []byte(d.Config.TokenSecret), cfg: d.Config,
-		cognito: d.Cognito, clock: d.Clock, sms: d.SMS, email: d.Email, eval: d.Evaluator, storage: d.Storage, inviter: inviter,
+		cognito: d.Cognito, clock: d.Clock, sms: d.SMS, email: d.Email, eval: d.Evaluator, logic: d.Logic, storage: d.Storage, inviter: inviter,
 		jobs: jobs.Runner{Pool: d.Pool, Inviter: inviter, DefaultZone: d.Config.Country.TimeZone, Storage: d.Storage}}
 	if pool := d.Config.Cognito; pool.Enabled() {
 		keys := d.CognitoKeys

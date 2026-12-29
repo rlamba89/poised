@@ -6,11 +6,11 @@
 //   POST /publish-problems  a version's sets and rules (PublishInput) → { problems }
 //   POST /shown             a reviewed HQ's sets and the answers that count now (ShownInput) → { shown } (S44)
 //   POST /proms             a sent PROMs form's answers (PromsInput) → { evaluator, result } (S57)
-//   GET  /health            { ok, evaluator }
+//   GET  /health            { ok, evaluator, logic }
 //
 // Nothing here ever logs an answer: an error log names only the episode form's id, the error's
 // kind and where in the code it happened (not its message, which could quote a value).
-import { checkPublish, evaluate, EvaluateInputError, evaluateProms, shownSetsFor } from "@poised/clinical";
+import { checkPublish, CURRENT_LOGIC, evaluate, EvaluateInputError, evaluateProms, shownSetsFor } from "@poised/clinical";
 
 /** The largest body accepted, in bytes: a whole HQ's JSON with its answers fits many times over. */
 export const MAX_BODY = 10 << 20;
@@ -67,8 +67,8 @@ export function run(name: OpName, input: unknown, version: string, ops: Partial<
   }
 }
 
-/** The health answer: the service is up, and which build it is. */
-export const health = (version: string): Reply => ({ status: 200, body: { ok: true, evaluator: version } });
+/** The health answer: the service is up, which build it is, and its clinical logic number (S66). */
+export const health = (version: string): Reply => ({ status: 200, body: { ok: true, evaluator: version, logic: CURRENT_LOGIC } });
 
 export async function handle(method: string, path: string, body: string, version: string, ops: Partial<Ops> = {}): Promise<Reply> {
   if (path === "/health") return method === "GET" ? health(version) : { status: 405, body: { error: "Use GET." } };

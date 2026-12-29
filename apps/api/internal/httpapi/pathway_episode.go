@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
+	"github.com/rlamba89/poised/apps/api/internal/logic"
 	"github.com/rlamba89/poised/apps/api/internal/pathway"
 	"github.com/rlamba89/poised/apps/api/internal/proms"
 )
@@ -130,7 +131,7 @@ func publishedProms(ctx context.Context, q *db.Queries, def proms.Def) (uuid.UUI
 	if err := q.RetireAssessmentVersions(ctx, qid); err != nil {
 		return uuid.Nil, err
 	}
-	return q.PublishPromsVersion(ctx, db.PublishPromsVersionParams{QuestionnaireID: qid, Name: def.Name, Content: def.Content})
+	return q.PublishPromsVersion(ctx, db.PublishPromsVersionParams{QuestionnaireID: qid, Name: def.Name, Content: def.Content, Logic: int32(logic.Current())})
 }
 
 // --- Scheduling the steps ---

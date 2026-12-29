@@ -7,6 +7,7 @@ import type { ChapterJson } from "./doc";
 import {
   checkPublish, evaluate, EvaluateInputError, evaluateProms, shownSetsFor, type EvaluateInput, type PromsInput, type PublishInput, type ShownInput,
 } from "./evaluate";
+import { FIRST_LOGIC } from "./logicVersion";
 import { shownAnswers } from "./respondent";
 
 const input = sent.input as unknown as EvaluateInput;
@@ -164,6 +165,14 @@ describe("evaluate: what the server works out when an HQ is sent (S41)", () => {
     expect(() => evaluate({} as EvaluateInput, "test")).toThrow(EvaluateInputError);
     expect(() => evaluate({ ...input, sets: [{ id: "x" }] } as unknown as EvaluateInput, "test")).toThrow(EvaluateInputError);
     expect(() => evaluate({ ...input, answers: [] } as unknown as EvaluateInput, "test")).toThrow(EvaluateInputError);
+    expect(() => evaluate({ ...input, logic: "2" } as unknown as EvaluateInput, "test")).toThrow(EvaluateInputError);
+  });
+
+  // S66: the version's clinical logic number comes back with the result, and a reply from before
+  // the number existed counts as the first one.
+  it("answers with the clinical logic number it worked the answers out with", () => {
+    expect(evaluate({ ...input, logic: 2 }, "test").logic).toBe(2);
+    expect(evaluate({ ...input, logic: undefined }, "test").logic).toBe(FIRST_LOGIC);
   });
 });
 
@@ -214,7 +223,8 @@ describe("shownSetsFor: the sets Complete review needs validated (S44)", () => {
 
 describe("evaluateProms: a sent PROMs form's result (S57)", () => {
   it.each(sentProms.cases.map((c) => [c.input.instrument, c] as const))("%s (Go's cases)", (_, c) => {
-    expect(evaluateProms(c.input as PromsInput, "v1")).toEqual({ evaluator: "v1", result: c.result });
+    // S66: the number the form's version was published with comes back with the result.
+    expect(evaluateProms(c.input as PromsInput, "v1")).toEqual({ evaluator: "v1", logic: c.input.logic, result: c.result });
   });
 
   it("refuses an input that isn't an instrument's answers", () => {
@@ -222,5 +232,6 @@ describe("evaluateProms: a sent PROMs form's result (S57)", () => {
     expect(() => evaluateProms({ ...ok, instrument: "sf36" }, "v1")).toThrow(EvaluateInputError);
     expect(() => evaluateProms({ ...ok, answers: [] } as unknown as PromsInput, "v1")).toThrow(EvaluateInputError);
     expect(() => evaluateProms({ ...ok, valueSet: 5 } as unknown as PromsInput, "v1")).toThrow(EvaluateInputError);
+    expect(() => evaluateProms({ ...ok, logic: "2" } as unknown as PromsInput, "v1")).toThrow(EvaluateInputError);
   });
 });

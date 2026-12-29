@@ -6,6 +6,7 @@ import reviewing from "../../api/internal/evaluate/testdata/shown.json";
 import sentProms from "../../api/internal/evaluate/testdata/proms.json";
 import { handle, portOf } from "./handler";
 import { startServer } from "./server";
+import { CURRENT_LOGIC } from "@poised/clinical";
 
 let base = "";
 let close: () => Promise<void>;
@@ -52,7 +53,7 @@ describe("the evaluate service over HTTP (S41)", () => {
   it("GET /health answers ok, with the evaluator's version", async () => {
     const r = await fetch(base + "/health");
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ ok: true, evaluator: "test" });
+    expect(await r.json()).toEqual({ ok: true, evaluator: "test", logic: CURRENT_LOGIC });
   });
 
   it("refuses JSON that isn't a sent HQ, and what isn't JSON (400)", async () => {
