@@ -33,6 +33,15 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 29 Dec 2026: the pipeline has no git history
+
+- **Gotcha: the pipeline's checkout is a copy of the files with no `.git`** (and no `.env`), so a test in `make test` may not ask git about the repo. S66's `cli.test.mjs` did (`HEAD`), which stopped the push of 29 Dec at the build; it now makes a small repository of its own. To check a change the pipeline's way: `git archive HEAD | tar -x -C <empty folder>`, then `make lint test PYTHON=python3` there with `DATABASE_URL` unset.
+
+### 29 Dec 2026: S67 answered, accessibility and plain names
+
+- **The patient's and the clinician's pages meet WCAG 2.2 AA in full; the authoring tool works by keyboard** ([answers](sessions/S67-accessibility-phones/answers.md)): only a few trained authors use the editor (NFR-11).
+- **Patients see plain names for the PROMs questionnaires** ("Your health today", "Your hip", "Your knee"), as "EQ-5D-5L" means nothing to them; staff see the official ones. Only where the licence allows it, which the builder checks first.
+
 ### 29 Dec 2026: Back to the POA Summary holds the place
 
 - **Coming back to the POA Summary, the answer is held where it was for three seconds, or until the clinician scrolls, taps, clicks or types** (`hold` in `features/episodes/jump.ts`, shared with Validate's jump to a question). It used to be put back once; the Hospital BMI row then arrived above it and pushed it off a short screen. Found by QA's e2e on 29 Dec (one run in two), there since the late rows were added. **Gotcha:** the browser's own scroll anchoring hides this when the answer is mid-screen with the patient's details scrolled away, so the journey (`test_back_to_the_poa_summary_keeps_the_place_while_the_rest_loads`) puts the answer at the foot of a short window and slows the late requests.

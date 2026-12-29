@@ -7,17 +7,9 @@
 
 **What exists today:** SurveyJS and Mantine cover much of it, but **nobody has checked it** ([pending.md](../../pending.md) §4). The journeys run in Chromium and WebKit only, with patients at phone size. Number boxes ignore Up/Down but still announce themselves as spin buttons (S49a).
 
-**Ask Rahul first:**
-1. **How far do we go on the staff side?** Patients' pages must fully pass. For staff:
-   - (a) **The clinician's pages fully, the authoring tool by keyboard only** (NFR-11's own words).
-   - (b) Everything to the same level.
-
-   **Recommended: (a).** The editor is used by a handful of trained authors.
-2. **Patients see "EQ-5D-5L" as a questionnaire's name** (S62's leftover). Show patients a plain name instead?
-   - (a) **Yes: "Your health today", "Your hip", "Your knee".** Staff still see the real name.
-   - (b) Leave it.
-
-   **Recommended: (a),** if the licence allows it; the builder checks its terms.
+**Answered 29 Dec ([answers.md](answers.md)):**
+1. **The patient's and the clinician's pages meet WCAG 2.2 AA in full**; the authoring tool works by keyboard only (NFR-11's own words).
+2. **Patients see plain names** ("Your health today", "Your hip", "Your knee"); staff still see the official ones. Check each licence's terms first: one that requires its official name keeps it, and the build notes say which and why.
 
 ## Build
 
@@ -25,6 +17,7 @@
 - Fix what's found, each with a test where one can hold it.
 - **S62's cosmetic leftovers** ([pending.md](../../pending.md)): the "Validated summary" tab's name, the cut-off "With the HQ (before…", the PDF title rule, the auto-triage card listing what the patient answered, a warning when admitting months early.
 - **Firefox** joins the journeys' browsers.
+- **Plain names for patients:** everywhere a patient reads a PROMs questionnaire's name (their home, the form, the thank-you page). Never in staff's pages, documents, the report or the CSV. The instrument's own wording is not touched.
 - **An accessibility statement** page's text, for Rahul to approve.
 
 ## Not in this session

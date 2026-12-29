@@ -25,7 +25,7 @@
 - The domain and its certificates; staff emails through SES from our own address; the sign-in page in our colours.
 - Files: bucket versioning (the jobs Lambda can already list and delete, 29 Dec; with versioning on, a deletion must remove the old versions too), and a decision on our own encryption key, with its cost.
 - **Alarms:** errors in every Lambda, the jobs, failed messages (exist), the database (space, connections, CPU), spend.
-- `make logic-check` (S66) as a pipeline step.
+- `make logic-check` (S66) as a pipeline step. **The pipeline's checkout has no `.git`** (29 Dec: S66's own tests failed there), and the check needs the last release's commit, so the source action must be a full clone.
 - **A load check:** the patient journey at a trust's peak morning, and the Episodes list with 5,000 episodes.
 - The journeys that only need made-up data run against Training after each promotion.
 
