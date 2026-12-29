@@ -70,6 +70,21 @@ def test_an_admin_keeps_a_record_past_its_retention_period(page: Page, as_user):
     expect(rows(page).filter(has_text=surname)).to_have_count(0)
 
 
+def test_show_with_nothing_new_to_look_for_still_lists(page: Page):
+    """S65 test report 1, finding 2: Show cleared the list, but the page asked for a new one only
+    when the search or the tick box had changed, so the spinner stayed for ever."""
+    base = sign_in(page.context, "Ada Admin")
+    open_retention(page, base)
+    page.get_by_label("Show every archived episode").check()
+    expect(rows(page).first).to_be_visible()  # ticking the box fetches by itself
+    spinner = page.get_by_label("Loading what's due for deletion")
+    for _ in range(2):
+        with page.expect_response(re.compile(r"/retention\?all=true$")):
+            page.get_by_role("button", name="Show", exact=True).click()
+        expect(spinner).to_have_count(0)
+        expect(rows(page).first).to_be_visible()
+
+
 def test_a_clinician_cant_see_what_is_due_for_deletion(page: Page):
     base = sign_in(page.context, "Cara Clinician")
     page.goto(f"{base}/retention")

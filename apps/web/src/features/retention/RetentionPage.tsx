@@ -34,6 +34,10 @@ export function RetentionPage() {
   const [search, setSearch] = useState(""); // the box
   const [find, setFind] = useState(""); // what Show applied: a list of patients is an audit row
 
+  // Every press of Show asks again, even when neither the search nor the box has changed: Show clears
+  // the list, so without this the spinner stayed for ever (S65 test report 1, finding 2).
+  const [presses, setPresses] = useState(0);
+
   // Only the newest request's answer is kept: ticking the box or pressing Show while the first
   // load is still in flight used to leave the page showing the list that came back last, which was
   // the 90-day one, and nothing asked again (found by the e2e journey, fix round 2).
@@ -59,7 +63,7 @@ export function RetentionPage() {
   }, [trust.id, all, find]);
   useEffect(() => {
     if (allowed) load();
-  }, [allowed, load]);
+  }, [allowed, load, presses]);
 
   if (!allowed) {
     return <Alert color="red" title="Only the trust's admins can see what's due for deletion" />;
@@ -103,6 +107,7 @@ export function RetentionPage() {
           setKeeping("");
           setChangeError(null);
           setFind(search.trim());
+          setPresses((n) => n + 1);
         }}
       >
         <Group align="end" wrap="wrap">
