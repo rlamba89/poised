@@ -57,6 +57,45 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S73's build (30 Dec; [build notes](sessions/S73-clinical-records/build-notes.md); none blocking)
+
+- **The blood tests' ranges and hard limits are made up for testing** (`internal/observation`'s
+  `defaults`, S73 answers 1 and 2): haemoglobin, white cells, platelets, HbA1c, ferritin, sodium,
+  potassium, urea, creatinine and eGFR, with a usual range for men and one for women on haemoglobin,
+  ferritin and creatinine. **A clinician must confirm every figure before go-live** — one more item
+  for S68's clinician's checklist, beside S46's vital-sign ranges and the library's disclosures.
+- **The display units are the UK's stored ones.** Only glucose and temperature are country config
+  (`GLUCOSE_UNIT`, `TEMPERATURE_UNIT`; A-20); a country that reports haemoglobin in g/dL or
+  creatinine in mg/dL needs its own config value and a conversion, as S46 left for glucose.
+- **A document's table that fits a page but not the space left on it is moved whole by React-PDF**
+  (`paper.ts`): a unit between `FITS_ON_A_PAGE` (45 lines) and a page's real capacity (about 57 on
+  A4) asks its `Keep` for its `lead` only, so the page before it can end on a heading. No real
+  clinical record reaches it (a box has at most twelve rows), and the Corrections table is either
+  short enough or far longer, so nothing today is affected; S74's trust-made boxes could be, and the
+  fix is for the `Keep` to reserve the whole unit in that band.
+- **The POA Summary's Clinical records section shows the last three columns**, the same as a
+  document's, rather than the whole table. The episode page's card is where every column is read.
+- **A column's heading is the earliest time in it.** Entries of one day that share a column (old
+  readings taken one by one) are headed with the first of them; each value's own time is in its
+  history. Deliberate entries of one day join a column the same way while no line repeats.
+
+### Found around S73 but not S73's (30 Dec; test report 1's exploration, and its last `make e2e`)
+
+- **J10's publish check times out about once in a full `make e2e` run** (test-only):
+  `test_two_clinical_summaries_from_the_editor_to_the_poa_summary` asserts the Publish dialog's
+  problems while it still says "Checking the Question Sets…", which is the evaluate service
+  answering more slowly than the 15-second expect timeout near the end of a 20-minute run. It passes
+  on its own every time (checked twice on 30 Dec). Fix: wait for the dialog to stop checking before
+  reading its problems, as the other publish assertions do.
+- **The Assessments card's "Confirmed by …" line fails the contrast check** (S47/S48;
+  `data-testid="assessment-confirmed"`): green #2f9e44 on white at 14 px is 3.44:1 where WCAG 2.2 AA
+  wants 4.5:1. It is the episode page's **only** axe violation (S73 test report 1, finding 4), so
+  S67's accessibility work is one colour away from a clean page. Mantine's `green.8` or darker would
+  do it.
+- **With Clinical records off, a confirmed assessment still shows its "Hospital BMI" source badge**
+  beside an empty BMI box (S47/S49; seen on STOP-Bang). Nothing of the patient's is shown; the badge
+  should go with the value.
+
 ### From S67's build (29 Dec; [build notes](sessions/S67-accessibility-phones/build-notes.md); none blocking)
 
 - **An HQ's own Question Set and a PROMs section can carry the same name.** The Oxford Hip Score
@@ -715,7 +754,7 @@ docker compose up -d --force-recreate db
 - ~~**Print:** in the POA Summary's print layout the Hospital BMI value wraps ("25.5 (measured 29/10/2026, / 17:19)") and sits slightly left of its column.~~ *Closed 20 Nov (S55): the web page is no longer printed; Print opens the default document, whose PDF puts each value in its own column beside its label.*
 - **An earlier-timed reading** sorts below the newer ones (newest measured first), often off screen, with no other sign it was saved. A short "Saved" note, or briefly highlighting it, would help.
 - **The Tasks card's Complete button is cut off** ("Comple") at 390 px wide (S21's card).
-- **Two "Opened an episode's observations" audit rows per page load** in dev: React's development double effects (and the POA Summary's own load). Check the count on QA.
+- **Two "Opened an episode's clinical records" audit rows per page load** (the action was renamed in S73) in dev: React's development double effects (and the POA Summary's own load). Check the count on QA.
 - **From test reports 3 and 4 (cosmetic):** at 390 px a reading's text gets about 107 px beside its two buttons, so a correction's line takes five or six short lines, and a 395-character note is about 650 px tall.
 - **From S46's verification 2 (31 Oct; [verify.md](sessions/S46-observations/verify.md)):** reasons are limited in bytes, not characters (`statuses.go`), so about 340 characters of a three-byte script is refused as "too long (1,000 characters at most)". It matters once a country uses a non-Latin script (A-20).
 - **From test report 5 (31 Oct; cosmetic):** a red refusal stays while a new value is typed (the yellow box closes, so the two differ); the Settings page's message pushes Save down the page, so a second click on the same spot misses it.

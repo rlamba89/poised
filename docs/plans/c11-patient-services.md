@@ -15,6 +15,8 @@
 | S81 | **NHS login** | An added way in beside the magic link, off by default. England only, so it's country config (A-20). |
 | S82 | **The HQ in the NHS App** | The same web pages, shown inside the NHS App. |
 
+**Status:** **S73 verified** (30 Dec 2026): clinical records as boxes and tables, manual test reports 1 (25 passed), 2 (17 passed, after verification 1's fix) and 3 (20 passed, after verification 2's fix); [verification 3](../sessions/S73-clinical-records/verify.md) found nothing blocking. S74 onwards not started.
+
 ## NHS login and the NHS App: what the official pages say (read 30 Dec 2026)
 
 - **NHS login is the single sign-on, and the NHS App needs it first.** The NHS App shows a supplier's own website in a web view and passes the sign-in on, so there's no separate native app to build ([web integration](https://digital.nhs.uk/services/nhs-app/how-to-integrate-with-the-nhs-app/nhs-app-web-integration), [developer guide](https://nhsconnect.github.io/nhsapp-developer-documentation/web-integration-guidance)).
