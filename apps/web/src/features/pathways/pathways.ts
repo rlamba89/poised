@@ -3,7 +3,7 @@
 // step can name (the trust's PROMs page data, GET /api/o/<trust>/proms), which video or leaflet an
 // information step can name (the content library, S33), and where a form step won't be used (S57
 // answers 3). The step itself is @poised/clinical's Step; Go checks the shape.
-import { PROMS, withAnchor, type Step } from "@poised/clinical";
+import { ANCHORS, PROMS, anchorWords, hqAnchors, withAnchor, type Step, type StepKind } from "@poised/clinical";
 import type { PromsPageData } from "@/features/proms/proms";
 import type { LibraryItem } from "@/features/information/info";
 
@@ -109,3 +109,17 @@ export function numberShown(typing: string | null, value: number | undefined, fa
 
 /** "1 step", "4 steps", or "" for none, for the list's summary column. */
 export const stepCount = (n: number) => (n === 0 ? "" : `${n} ${n === 1 ? "step" : "steps"}`);
+
+/**
+ * The anchors a step can count from, for the "Counted from" box: a questionnaire may be asked with
+ * the HQ, nothing else may, and the HQ step itself is only ever before the operation (S61 answers 1).
+ *
+ * The baseline reads **"With the HQ"**: "With the HQ (before the operation)" was cut short in the
+ * 180 px box (S62's walkthrough; fixed in S67), and the step's own line under the card already says
+ * "with the HQ".
+ */
+export const anchorChoices = (kind: StepKind) =>
+  (kind === "hq" ? hqAnchors() : ANCHORS.filter((a) => a !== "baseline" || kind === "form")).map((a) => ({
+    value: a,
+    label: a === "baseline" ? "With the HQ" : anchorWords(a),
+  }));

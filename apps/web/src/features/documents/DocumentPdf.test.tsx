@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { documentBlocks, newBlock, PLATFORM_TEMPLATES, SAMPLE_DOCUMENT, type DocBlock, type DocInput, type TemplateBlock } from "@poised/clinical";
-import { fitToFont, fontCovers, PaperDocument, registerFonts, type PdfMeta } from "./DocumentPdf";
+import { CLEAR_OF_TAILS, descenderAt, fitToFont, fontCovers, PaperDocument, registerFonts, TITLE_RULE_GAP, TITLE_SIZE, type PdfMeta } from "./DocumentPdf";
 import { FITS_ON_A_PAGE, fitText, NOT_IN_FONT, paperBlocks } from "./paper";
 
 // The browser loads the fonts from their built address; here, from the files themselves.
@@ -269,5 +269,23 @@ describe("a table that runs onto the next page (test report 4)", SWEEP, () => {
   it("a short table that fits is a closed box", async () => {
     const corrections: DocBlock = { kind: "corrections", title: "Corrections", changes: [change(1), change(2)] };
     expect(await expectWholeTables([header, corrections], 4)).toBe(1);
+  });
+});
+
+// S67 (S62's walkthrough leftover): the rule under the document title touched the tail of the "y"
+// in "Anaesthetist summary". The gap is now larger than the font's own descender at that size, so
+// no letter can reach the line.
+describe("the document title and the rule under it", () => {
+  it("leaves clear daylight under the font's tails", async () => {
+    const drop = await descenderAt(TITLE_SIZE); // 3.77 pt for DejaVu Sans Bold at 16 pt
+    expect(drop).toBeGreaterThan(0);
+    // The old gap was 4 pt: 0.23 pt clear of the tail, which on paper is touching it. CLEAR_OF_TAILS
+    // is the daylight a reader can see.
+    expect(TITLE_RULE_GAP).toBeGreaterThanOrEqual(drop + CLEAR_OF_TAILS);
+  });
+
+  it("still draws a title with a tail in it", async () => {
+    const { raw } = await render([newBlock("header")], { ...meta, title: "Anaesthetist summary" });
+    expect(raw.startsWith("%PDF-")).toBe(true);
   });
 });

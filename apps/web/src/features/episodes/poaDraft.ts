@@ -24,3 +24,13 @@ export function poaSetMarks(validatedTab: boolean, row: { validatedAt: string | 
     }
     : { draft, note: "", badge: "Changed by clinician", changesTitle: (page) => `Changed by the clinician on ${page}` };
 }
+
+/**
+ * What the POA Summary's first tab is called (S67; S62's walkthrough leftover). It used to say
+ * "Validated summary" for an auto-triaged episode too, which nobody had validated — the note under
+ * it said so, but the tab didn't. It is the clinician's summary until a Question Set is validated.
+ *
+ * `clinician` is the clinician's row per Question Set (EpisodeHQ.clinician).
+ */
+export const validatedTabName = (clinician: Record<string, { validatedAt: string | null }>): string =>
+  Object.values(clinician).some((r) => r.validatedAt) ? "Validated summary" : "Clinician's summary";

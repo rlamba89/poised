@@ -2,6 +2,7 @@
 // (apps/api/internal/episode); the API sends the moves this user may make from here (`moves`),
 // the undo if there is one (`undo`), and the history (`statusHistory`). This file only turns a
 // filled-in form into the request to send, and words the history.
+import { asaHeading, type SuggestedAsa } from "@poised/clinical";
 import { STATUS_LABELS, type EpisodeStatus, type RuleSuggestion } from "./types";
 
 /** internal/episode's Move: the kind of a status change. */
@@ -243,3 +244,37 @@ export function lockedText(e: { status: EpisodeStatus; reviewCompletedAt: string
     ? `The HQ review is complete, so these answers can't be changed.${reopen}`
     : `This HQ was auto-triaged and no clinician has reviewed it. These answers can't be changed as it stands.${reopen}`;
 }
+
+/**
+ * What the patient answered that the HQ's rules weighed, for the auto-triage card (S67; S62's
+ * walkthrough leftover: the card said *why* the episode was moved on, never *what the patient
+ * answered*). It is the suggested ASA from their own answers — the disclosures the rules read —
+ * with each reason once, in `suggestAsa`'s order.
+ */
+export function triageAnswers(asa: SuggestedAsa | undefined): { heading: string; lines: string[] } {
+  if (!asa) return { heading: "No answer of the patient's gives an ASA grade.", lines: [] };
+  return { heading: `From the patient's own answers: ${asaHeading(asa)}.`, lines: asa.reasons.map((r) => r.text) };
+}
+
+/** Days before the planned procedure date past which an admission date looks like a mistake (S67). */
+export const EARLY_ADMISSION_DAYS = 30;
+
+/**
+ * The warning beside the admission date when it is well before the planned procedure date (S67;
+ * S62's walkthrough leftover: admitting a patient months early said nothing at all). It only warns,
+ * and the move still goes through: a patient really can come in early.
+ *
+ * Both dates are YYYY-MM-DD, as the date box and the episode hold them, so they are compared as
+ * days in the hospital's own calendar and never as moments (A-20).
+ */
+export function earlyAdmission(date: string, plannedDate: string | null): string | null {
+  const admitted = dayOnly(date);
+  const planned = dayOnly(plannedDate ?? "");
+  if (!admitted || !planned) return null; // half typed, or no planned date
+  const days = Math.round((Date.parse(`${planned}T00:00:00Z`) - Date.parse(`${admitted}T00:00:00Z`)) / 86_400_000);
+  if (!Number.isFinite(days) || days <= EARLY_ADMISSION_DAYS) return null;
+  return `That is ${days} days before the planned procedure date. Check the admission date.`;
+}
+
+/** The YYYY-MM-DD at the start of a date the API sends, or "" if it isn't one. */
+const dayOnly = (v: string): string => (/^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : "");

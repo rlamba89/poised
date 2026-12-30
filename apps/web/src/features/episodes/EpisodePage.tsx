@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import {
-  Alert, Anchor, Badge, Button, Card, Center, Group, Loader, SimpleGrid, Stack, Table, Text, TextInput, Title,
+  Alert, Anchor, Badge, Button, Card, Center, Group, List, Loader, SimpleGrid, Stack, Table, Text, TextInput, Title,
 } from "@mantine/core";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { ageFrom, hqSuggestedAsa, shownSets } from "@poised/clinical";
@@ -19,7 +19,7 @@ import { FlagBadge, StatusBadge } from "./EpisodeList";
 import { GeneralNotes } from "./GeneralNotes";
 import { useEditable, useReadOnly } from "./readOnly";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
-import { awaitingCheck, editButton, flagAddedBy, historyWho, inviteWhenText, isAmberFlag, notResponding, pathwayCardOn, standingFlagNames, triageStamp, type StatusEvent, type StatusOption, type UndoOption } from "./status";
+import { awaitingCheck, editButton, flagAddedBy, historyWho, inviteWhenText, isAmberFlag, notResponding, pathwayCardOn, standingFlagNames, triageAnswers, triageStamp, type StatusEvent, type StatusOption, type UndoOption } from "./status";
 import { StatusControl, StatusHistory } from "./StatusControl";
 import { isStale, SaveError } from "./StatusControl";
 import { SuggestedAsaLine } from "./SuggestedAsa";
@@ -170,7 +170,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
         </Alert>
       )}
 
-      {e.triagedAt && <AutoTriage path={path} episode={e} history={data.statusHistory} onChecked={reload} />}
+      {e.triagedAt && <AutoTriage path={path} episode={e} history={data.statusHistory} hq={hq.hq} onChecked={reload} />}
 
       {(data.flags ?? []).length > 0 && <RuleFlags path={path} episode={e} flags={data.flags} onChanged={reload} />}
 
@@ -343,12 +343,21 @@ function Invite({ path, episode, invite, inviteStep, undelivered, onSent }: {
  * and the quick human check. Any clinician at the hospital clicks Checked (S42 answers 1), which
  * takes it off the Auto-triaged worklist; if the HQ holds the patient's message for it, it goes then.
  */
-function AutoTriage({ path, episode: e, history, onChecked }: { path: string; episode: Episode; history: StatusEvent[]; onChecked: () => void }) {
+function AutoTriage({ path, episode: e, history, hq, onChecked }: {
+  path: string; episode: Episode; history: StatusEvent[]; hq: EpisodeHQ | null; onChecked: () => void;
+}) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const editable = useEditable(); // S65
   const move = history.findLast((h) => h.move === "auto_triage");
   const waiting = awaitingCheck(e);
+  // S67 (S62's leftover): the card said why the episode moved on, never what the patient answered.
+  // Nobody validated these answers, so it is their own: the patient's Question Sets, their answers.
+  // Worked out once per load, like the Question Sets card's own line, not on every render.
+  const answered = useMemo(
+    () => triageAnswers(hq ? hqSuggestedAsa(hq.chapters.filter((c) => c.audience === "patient"), hq.patient, "patient", hqPatient(e)) : undefined),
+    [hq, e],
+  );
   const check = async () => {
     setSaving(true);
     try {
@@ -371,6 +380,14 @@ function AutoTriage({ path, episode: e, history, onChecked }: { path: string; ep
         {" "}({e.triageSummary}), on {formatDateTime(e.triagedAt ?? "")}. No clinician validated the answers: the POA Summary shows the
         patient&apos;s own.
       </Text>
+      {hq && (
+        <Stack gap={2} mt={6} data-testid="triage-answers">
+          <Text size="sm" fw={600}>{answered.heading}</Text>
+          {answered.lines.length > 0 && (
+            <List size="sm">{answered.lines.map((l) => <List.Item key={l}>{l}</List.Item>)}</List>
+          )}
+        </Stack>
+      )}
       {/* Shown whichever way the episode is now: a Checked refused because someone else checked it first
           reloads to "Checked by…", and still says so (test report 1, F-1). */}
       {error && <Alert color="red" p="xs" mt="xs" data-testid="triage-check-error"><Text size="sm">{error}</Text></Alert>}
@@ -570,14 +587,14 @@ function QuestionSets({ base, episode, hq: { hq, error, reload }, onReviewed }: 
                 </Table.Td>
                 <Table.Td>
                   {row?.validatedAt ? (
-                    <Text size="sm" c="green.8">Validated by {row.updatedByName} on {formatDateTime(row.validatedAt)}</Text>
+                    <Text size="sm" c="green">Validated by {row.updatedByName} on {formatDateTime(row.validatedAt)}</Text>
                   ) : stamp ? (
                     // S42: the HQ's rules moved it on, so nobody validates the sets.
-                    <Text size="sm" c="teal.8" data-testid="triage-stamp">{stamp}</Text>
+                    <Text size="sm" c="teal" data-testid="triage-stamp">{stamp}</Text>
                   ) : (
                     <Text size="sm" c="dimmed">{waiting ? "Waiting for the patient" : row ? "In progress" : "Not started"}</Text>
                   )}
-                  {hq.enteredBy[s.id] && <Text size="xs" c="orange.8">Patient&apos;s answers entered by {hq.enteredBy[s.id]}</Text>}
+                  {hq.enteredBy[s.id] && <Text size="xs" c="orange">Patient&apos;s answers entered by {hq.enteredBy[s.id]}</Text>}
                 </Table.Td>
                 <Table.Td ta="right">
                   {!waiting && (

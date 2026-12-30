@@ -62,6 +62,31 @@ export async function fitToFont(blocks: PaperBlock[], meta: PdfMeta): Promise<{ 
   return { blocks: fitted.blocks, meta: { ...meta, header: fitted.header, footer: fitted.footer } };
 }
 
+/** The document title's size in points. */
+export const TITLE_SIZE = 16;
+
+/**
+ * The gap in points between the document title and the rule under it (S67; S62's walkthrough
+ * leftover). It was 4, and the tail of a "y" in "Anaesthetist summary" touched the line.
+ * `descenderAt` says how far a tail really drops at this size, and DocumentPdf.test.tsx holds the
+ * two apart, so this can't quietly shrink again.
+ */
+export const TITLE_RULE_GAP = 10;
+
+/** The daylight a reader can see under a tail, in points: the old 4 pt gap cleared it by 0.23 pt. */
+export const CLEAR_OF_TAILS = 2;
+
+/**
+ * How far below the baseline the font's tails drop, in points, at `size` (fontkit's own metrics for
+ * the embedded DejaVu Sans; loads the fonts the first time, as fontCovers does).
+ */
+export async function descenderAt(size: number): Promise<number> {
+  const font = Font.getFont({ fontFamily: FAMILY, fontWeight: 700 });
+  await font.load();
+  const data = font.data!;
+  return (Math.abs(data.descent) / data.unitsPerEm) * size;
+}
+
 // Black on white, no shadows; sizes in points (1/72 inch).
 const s = StyleSheet.create({
   page: { fontFamily: FAMILY, fontSize: 9.5, lineHeight: 1.35, color: "#000", paddingTop: 24, paddingBottom: 54, paddingHorizontal: 46 },
@@ -74,7 +99,7 @@ const s = StyleSheet.create({
   footerText: { paddingRight: 80 },
   pageNumber: { position: "absolute", right: 0, top: 4 },
   hospital: { fontSize: 9 },
-  docTitle: { fontSize: 16, fontWeight: 700, marginBottom: 4 },
+  docTitle: { fontSize: TITLE_SIZE, fontWeight: 700, marginBottom: TITLE_RULE_GAP },
   rule: { borderBottom: "1pt solid #000", marginBottom: 12 },
   block: { marginBottom: 14 },
   blockTitle: { fontSize: 12, fontWeight: 700, marginBottom: 4 },

@@ -161,7 +161,8 @@ def test_a_clinician_records_corrects_and_sees_the_hospital_bmi(page: Page, as_u
     page.on("request", lambda q: loads.append(q.url) if q.url.endswith("/observations") else None)
     page.get_by_role("tab", name="Patient answers").click()
     expect(page.get_by_test_id("poa-detail-Hospital BMI")).to_contain_text("27.8")
-    page.get_by_role("tab", name="Validated summary").click()
+    # S67: the first tab is "Clinician's summary" until a Question Set is validated, and none is here.
+    page.get_by_role("tab", name="Clinician's summary").click()
     expect(page.get_by_test_id("poa-detail-Hospital BMI")).to_contain_text("27.8")
     assert loads == []
 

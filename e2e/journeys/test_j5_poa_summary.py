@@ -216,7 +216,8 @@ def test_a_set_started_fresh_says_so_and_the_bmi_comes_from_the_patients_answers
     base = sign_in(page.context, "Cara Clinician")
     page.goto(f"{base}/episodes/{second['id']}/poa")
     fresh = "Answers were pre-filled here from the patient's earlier questionnaires. Cara Clinician chose “Start fresh” with the patient on "
-    for tab in ("Validated summary", "Patient answers"):
+    # S67: nothing is validated yet, so the first tab is "Clinician's summary".
+    for tab in ("Clinician's summary", "Patient answers"):
         page.get_by_role("tab", name=tab).click()
         expect(page.get_by_role("region", name="Your health").get_by_test_id("poa-started-fresh")).to_contain_text(fresh)
         expect(page.get_by_test_id("poa-detail-Patient reported BMI")).to_contain_text("28.4")  # 82 / 1.70²
@@ -296,14 +297,16 @@ def test_the_suggested_asa_with_its_reasons_on_both_tabs(page: Page, as_user, pa
 
     page.goto(f"{path}/poa")
     asa = page.get_by_role("region", name="Pre operative assessment ASA grades")
-    for tab in ("Validated summary", "Patient answers"):
+    # S67: nothing is validated yet, so the first tab is "Clinician's summary"; it becomes
+    # "Validated summary" once Cara validates a Question Set, lower down.
+    for tab in ("Clinician's summary", "Patient answers"):
         page.get_by_role("tab", name=tab).click()
         suggested = asa.get_by_test_id("suggested-asa")
         expect(suggested).to_contain_text("Suggested ASA III")
         expect(suggested).to_contain_text(HF_REASON)
         expect(suggested).not_to_contain_text(SMOKER_REASON)  # only the top grade's disclosures
     expect(asa.get_by_label("Nurse ASA grade")).to_have_count(0)  # the grades are on the validated tab only
-    page.get_by_role("tab", name="Validated summary").click()
+    page.get_by_role("tab", name="Clinician's summary").click()
     expect(asa.get_by_label("Nurse ASA grade")).to_be_visible()
 
     # The reason is a link to its question on Validate.

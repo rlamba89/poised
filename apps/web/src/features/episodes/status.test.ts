@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  asaRequirement, awaitingCheck, datesEditable, editButton, flagAddedBy, historyText, inviteWhenText, isAmberFlag, lockedText, pathwayCardOn, pickLabel, standingFlagNames, suggestionLines, historyWho, notResponding, pickOptions, statusRequest, triageStamp, type StatusEvent, type StatusOption,
+  asaRequirement, awaitingCheck, datesEditable, earlyAdmission, editButton, flagAddedBy, historyText, inviteWhenText, isAmberFlag, lockedText, pathwayCardOn, pickLabel, standingFlagNames, suggestionLines, historyWho, notResponding, pickOptions, statusRequest, triageAnswers, triageStamp, type StatusEvent, type StatusOption,
 } from "./status";
+import type { SuggestedAsa } from "@poised/clinical";
 import { STATUS_LABELS, type EpisodeStatus } from "./types";
 
 const onHold: StatusOption = { to: "on_hold", label: "On hold", move: "set", needsReason: false, needsDate: false };
@@ -243,5 +244,43 @@ describe("what can still be changed (S62)", () => {
     expect(lockedText({ status: "ready_for_poa", reviewCompletedAt: "2026-12-01T09:00:00Z" })).toBe(
       "The HQ review is complete, so these answers can't be changed. A super clinician can re-open the review.");
     expect(lockedText({ status: "discharged", reviewCompletedAt: "2026-12-01T09:00:00Z" })).toBe("The HQ review is complete, so these answers can't be changed.");
+  });
+});
+
+describe("triageAnswers: what the patient answered, on the auto-triage card (S67)", () => {
+  const asa = {
+    grade: "III", emergency: false,
+    reasons: [{ text: "Smoking: Smoker", questionId: "q_smokes" }, { text: "Heart failure (84114007) – moderate", questionId: "q_hf" }],
+  } as unknown as SuggestedAsa;
+  it("names the grade their answers give, and each reason", () => {
+    expect(triageAnswers(asa)).toEqual({
+      heading: "From the patient's own answers: Suggested ASA III.",
+      lines: ["Smoking: Smoker", "Heart failure (84114007) – moderate"],
+    });
+  });
+  it("says so plainly when no answer gives a grade", () => {
+    expect(triageAnswers(undefined)).toEqual({ heading: "No answer of the patient's gives an ASA grade.", lines: [] });
+  });
+});
+
+describe("earlyAdmission: admitting well before the planned date (S67)", () => {
+  it("warns, with how many days, past a month", () => {
+    expect(earlyAdmission("2027-01-04", "2027-03-03")).toBe("That is 58 days before the planned procedure date. Check the admission date.");
+    expect(earlyAdmission("2027-01-04", "2027-02-04")).toBe("That is 31 days before the planned procedure date. Check the admission date.");
+  });
+  it("says nothing for a month or less, the day itself, or a date after it", () => {
+    for (const planned of ["2027-02-03", "2027-01-04", "2026-12-01"]) {
+      expect(earlyAdmission("2027-01-04", planned)).toBeNull();
+    }
+  });
+  it("says nothing without both dates, or while one is half typed", () => {
+    expect(earlyAdmission("2027-01-04", null)).toBeNull();
+    expect(earlyAdmission("2027-01-04", "")).toBeNull();
+    expect(earlyAdmission("", "2027-03-03")).toBeNull();
+    expect(earlyAdmission("0202-01-0", "2027-03-03")).toBeNull();
+  });
+  it("reads the day out of a date that carries a time with it", () => {
+    expect(earlyAdmission("2027-01-04", "2027-03-03T00:00:00Z"))
+      .toBe("That is 58 days before the planned procedure date. Check the admission date.");
   });
 });

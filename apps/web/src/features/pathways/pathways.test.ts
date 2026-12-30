@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Step } from "@poised/clinical";
-import { contentName, formFrom, formName, formValue, notAt, numberShown, questionnaireChoices, stepCount, stepName, typedNumber, notAt as notAtHospitals } from "./pathways";
+import { anchorChoices, contentName, formFrom, formName, formValue, notAt, numberShown, questionnaireChoices, stepCount, stepName, typedNumber, notAt as notAtHospitals } from "./pathways";
 import type { PromsPageData } from "@/features/proms/proms";
 
 // The pathway editor's small rules (S60; PB-741), which don't need React. The step's own shape and
@@ -112,5 +112,24 @@ describe("a step's number box while it's being typed", () => {
     }
     expect(days).toBe(-14);
     expect(numberShown(typing, days, 0)).toBe(-14);
+  });
+});
+
+// S67 (S62's walkthrough leftover): "With the HQ (before the operation)" was cut short in the
+// "Counted from" box, which is 180 px wide. Every option now fits it.
+describe("the Counted from menu", () => {
+  it("calls the baseline 'With the HQ', short enough for the box", () => {
+    expect(anchorChoices("form").map((c) => c.label)).toEqual([
+      "With the HQ", "listing", "the POA date", "the operation", "discharge",
+    ]);
+  });
+  it("offers the baseline only to a questionnaire, and never to the HQ step", () => {
+    expect(anchorChoices("task").map((c) => c.value)).toEqual(["listing", "poa", "operation", "discharge"]);
+    expect(anchorChoices("hq").map((c) => c.value)).toEqual(["listing", "poa", "operation"]);
+  });
+  it("keeps every option inside the box: at most 18 characters", () => {
+    for (const kind of ["form", "information", "task", "message", "hq"] as const) {
+      for (const c of anchorChoices(kind)) expect(c.label.length).toBeLessThanOrEqual(18);
+    }
   });
 });

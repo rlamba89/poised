@@ -16,7 +16,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Badge, Button, Card, Checkbox, Group, NumberInput, Radio, Select, Stack, Table, Text, TextInput, Textarea, Title } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import {
-  ANCHORS,
   DEFAULT_WINDOW,
   MAX_DAYS,
   MAX_EMAIL,
@@ -26,10 +25,8 @@ import {
   MESSAGE_PRIVACY,
   PLACEHOLDER_HELP,
   TEAMS,
-  anchorWords,
   beforeOperation,
   fillMessage,
-  hqAnchors,
   inOrder,
   kindWords,
   newFormStep,
@@ -51,7 +48,7 @@ import { WholeBadge } from "@/lib/WholeBadge";
 import { canEdit, canManageProcedures, useHospital } from "@/lib/auth";
 import { addable, kindLabel, type LibraryItem } from "@/features/information/info";
 import type { PromsPageData } from "@/features/proms/proms";
-import { formFrom, formName, formValue, notAt, numberShown, questionnaireChoices, stepCount, stepName, typedNumber, type Pathway } from "./pathways";
+import { anchorChoices, formFrom, formName, formValue, notAt, numberShown, questionnaireChoices, stepCount, stepName, typedNumber, type Pathway } from "./pathways";
 
 type Form = { name: string; steps: Step[]; withHQ: boolean };
 const EMPTY: Form = { name: "", steps: [], withHQ: true };
@@ -307,16 +304,6 @@ function Steps({ form, library, proms, promsOff, onChange }: {
   );
 }
 
-/**
- * The anchors a step can count from: a questionnaire may be asked with the HQ, nothing else may, and
- * the HQ step itself is only ever before the operation (S61 answers 1).
- */
-const anchorChoices = (kind: StepKind) =>
-  (kind === "hq" ? hqAnchors() : ANCHORS.filter((a) => a !== "baseline" || kind === "form")).map((a) => ({
-    value: a,
-    label: a === "baseline" ? "With the HQ (before the operation)" : anchorWords(a),
-  }));
-
 /** The colour of a step's kind badge. */
 const kindColour = (kind: StepKind) =>
   ({ form: "blue", information: "teal", task: "grape", message: "orange", hq: "indigo" })[kind];
@@ -379,7 +366,7 @@ function StepCard({ step, index, library, proms, promsOff, onChange, onRemove }:
       {/* S61 answers 4: only a questionnaire before the operation can be flagged when it isn't
           answered — after discharge the PROMs follow-up worklist and Missed already cover it. */}
       {pastOperation(step) > 0 && (
-        <Text size="xs" c="orange.8" mt={4} data-testid="pathway-step-past-operation">
+        <Text size="xs" c="orange" mt={4} data-testid="pathway-step-past-operation">
           Stays open until {pastOperation(step)} {pastOperation(step) === 1 ? "day" : "days"} after the operation, so an answer, or the flag
           for no answer, may come too late.
         </Text>
@@ -398,7 +385,7 @@ function StepCard({ step, index, library, proms, promsOff, onChange, onRemove }:
       <Text size="xs" c="dimmed" mt={4} data-testid="pathway-step-when">{when}</Text>
       {step.kind === "form" && !proms && <Text size="xs" c="dimmed">{promsOff || "Loading the trust's PROMs…"}</Text>}
       {notHere.length > 0 && (
-        <Text size="xs" c="orange.8" mt={4} data-testid="pathway-step-not-at">
+        <Text size="xs" c="orange" mt={4} data-testid="pathway-step-not-at">
           Not at {notHere.join(", ")}: {notHere.length === 1 ? "it hasn't" : "they haven't"} opted in, so their patients aren&apos;t asked.
         </Text>
       )}
