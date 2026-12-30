@@ -376,6 +376,7 @@ type Observation struct {
 	ErrorBy      uuid.NullUUID      `json:"errorBy"`
 	ErrorAt      pgtype.Timestamptz `json:"errorAt"`
 	ErrorReason  *string            `json:"errorReason"`
+	EntryID      uuid.UUID          `json:"entryId"`
 }
 
 type OptionList struct {

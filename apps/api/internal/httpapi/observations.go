@@ -13,18 +13,23 @@ import (
 	"github.com/rlamba89/poised/apps/api/internal/settings"
 )
 
-// Observations (plan C7, session S46; OBS-01–03): a clinician's readings on an episode.
+// Clinical records (plan C7, session S46; plan C11, session S73; OBS-01–03): what a clinician
+// measures or finds on an episode, read as a table per box (Vital signs, Blood results).
 //
-//   - GET  …/episodes/{eid}/observations: every reading, oldest first, with the kinds, the
-//     measures and the ranges that apply (the trust's own, else the platform's; S46 answers 1),
-//     so the panel can warn outside the usual range before it saves;
-//   - POST …/episodes/{eid}/observations {kind, value, value2, note, takenAt}: a new reading. A
-//     value outside the hard limits, or a malformed reading, is a 400 (internal/observation);
+//   - GET  …/episodes/{eid}/observations: every value, oldest first, with the boxes, the kinds,
+//     the measures and the ranges that apply (the trust's own, else the platform's; S46 answers 1),
+//     so the card can mark High and Low and warn outside the usual range before it saves;
+//   - POST …/episodes/{eid}/observations {box, takenAt, values: [{kind, value, value2, note}]}:
+//     one entry of a box, saved all or nothing in one transaction (S73). A value outside the hard
+//     limits, or a malformed entry, is a 400 and saves nothing (internal/observation);
 //   - POST …/episodes/{eid}/observations/{obsid}/correct {value, value2, note, takenAt, reason}:
 //     a new reading of the same kind replaces it (the old one is kept, superseded). takenAt left
 //     out keeps the original's time;
 //   - POST …/episodes/{eid}/observations/{obsid}/entered-in-error {reason}: it no longer counts,
-//     and stays in the history.
+//     and stays in the history;
+//   - POST …/episodes/{eid}/observations/entries/{entryid}/entered-in-error {reason} (S73): every
+//     value of the entry that still counts, with one reason, in one transaction (the wrong
+//     patient's results typed in).
 //
 // A reading is never changed or deleted (S46 answers 2; migration 00037 refuses it too), and
 // only a reading that still counts can be corrected or marked (409). Any clinician at the hospital
@@ -39,11 +44,14 @@ const maxReadingBody = 16 << 10
 const (
 	observationNotFound = "Reading not found."
 	obsNotCountingMsg   = "This reading has already been corrected or marked entered in error."
-	observationsOff     = "Observations aren't turned on at this hospital."
+	observationsOff     = "Clinical records aren't turned on at this hospital."
+	entryNotFound       = "Entry not found."
+	entryNotCountingMsg = "No value of this entry still counts."
 )
 
 type observationsView struct {
 	Readings []db.ListObservationsRow `json:"readings"`
+	Boxes    []observation.Box        `json:"boxes"`
 	Kinds    []observation.Kind       `json:"kinds"`
 	Measures []observation.Measure    `json:"measures"`
 	Ranges   observation.Ranges       `json:"ranges"`
@@ -100,7 +108,8 @@ func (s *server) listObservations(w http.ResponseWriter, r *http.Request) {
 	if rows == nil {
 		rows = []db.ListObservationsRow{}
 	}
-	writeJSON(w, http.StatusOK, observationsView{Readings: rows, Kinds: observation.Kinds, Measures: observation.Measures, Ranges: ranges, MaxNote: observation.MaxNote})
+	writeJSON(w, http.StatusOK, observationsView{Readings: rows, Boxes: observation.Boxes, Kinds: observation.Kinds,
+		Measures: observation.Measures, Ranges: ranges, MaxNote: observation.MaxNote})
 }
 
 // readingIn is a reading as the panel sends it.
@@ -127,7 +136,26 @@ func (in readingIn) reading(ranges observation.Ranges, now, born time.Time) (obs
 	return observation.Check(rd, ranges, now, born)
 }
 
-func (s *server) addObservation(w http.ResponseWriter, r *http.Request) {
+// valueIn is one line of an entry as the form sends it; the entry carries the time for all of them.
+type valueIn struct {
+	Kind   string   `json:"kind"`
+	Value  *float64 `json:"value"`
+	Value2 *float64 `json:"value2"`
+	Note   string   `json:"note"`
+}
+
+// entryIn is one entry of a box: when it was measured, and the lines filled in.
+type entryIn struct {
+	Box     string    `json:"box"`
+	TakenAt *string   `json:"takenAt"`
+	Values  []valueIn `json:"values"`
+}
+
+// maxEntryBody fits every line of the longest box, notes and all, with room to spare.
+const maxEntryBody = 64 << 10
+
+// addObservationEntry saves one entry of a box: every value in one transaction, or none (S73).
+func (s *server) addObservationEntry(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.loadEpisode(w, r)
 	if !ok {
 		return
@@ -136,24 +164,100 @@ func (s *server) addObservation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in readingIn
-	if !readJSON(w, r, maxReadingBody, &in) {
+	var in entryIn
+	if !readJSON(w, r, maxEntryBody, &in) {
 		return
 	}
-	rd, msg := in.reading(ranges, s.clock.Now(), e.DateOfBirth.Time)
+	var takenAt time.Time
+	if in.TakenAt != nil {
+		t, err := time.Parse(time.RFC3339, *in.TakenAt)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "The request could not be read.")
+			return
+		}
+		takenAt = t
+	}
+	rds := make([]observation.Reading, len(in.Values))
+	for i, v := range in.Values {
+		rds[i] = observation.Reading{Kind: v.Kind, Value: v.Value, Value2: v.Value2, Note: v.Note}
+	}
+	checked, msg := observation.CheckEntry(in.Box, rds, ranges, takenAt, e.DateOfBirth.Time, s.clock.Now())
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	var id uuid.UUID
+	var entryID uuid.UUID
+	ids := make([]uuid.UUID, 0, len(checked))
 	if !s.lockedObservations(w, r, e.ID, func(q *db.Queries) (bool, error) {
-		var err error
-		id, err = q.AddObservation(r.Context(), addParams(e.ID, currentUser(r).ID, rd, nil, nil))
-		return true, err
+		entryID, ids = uuid.Nil, ids[:0]
+		for _, rd := range checked {
+			p := addParams(e.ID, currentUser(r).ID, rd, nil, nil)
+			if entryID != uuid.Nil {
+				p.EntryID = uuid.NullUUID{UUID: entryID, Valid: true} // the rest join the first row's entry
+			}
+			row, err := q.AddObservation(r.Context(), p)
+			if err != nil {
+				return false, err
+			}
+			entryID = row.EntryID
+			ids = append(ids, row.ID)
+		}
+		return true, nil
 	}) {
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
+	writeJSON(w, http.StatusCreated, map[string]any{"entryId": entryID, "ids": ids})
+}
+
+// markEntryInError marks every value of an entry that still counts (S73): one reason, one
+// transaction. A value already corrected or marked keeps its own history.
+func (s *server) markEntryInError(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.loadEpisode(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := s.observationRanges(w, r); !ok {
+		return
+	}
+	id, ok := pathID(w, r, "entryid", entryNotFound)
+	if !ok {
+		return
+	}
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if !readJSON(w, r, 4<<10, &in) {
+		return
+	}
+	reason, msg := optionalReason(in.Reason)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if reason == "" {
+		writeError(w, http.StatusUnprocessableEntity, "Say why the entry was entered in error.")
+		return
+	}
+	if !s.lockedObservations(w, r, e.ID, func(q *db.Queries) (bool, error) {
+		counts, err := q.EntryCounts(r.Context(), db.EntryCountsParams{EpisodeID: e.ID, EntryID: id})
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case counts.Total == 0:
+			writeError(w, http.StatusNotFound, entryNotFound)
+			return false, nil
+		case counts.Counting == 0:
+			writeError(w, http.StatusConflict, entryNotCountingMsg)
+			return false, nil
+		}
+		_, err = q.MarkEntryInError(r.Context(), db.MarkEntryInErrorParams{
+			UserID: uuid.NullUUID{UUID: currentUser(r).ID, Valid: true}, Reason: reason, EpisodeID: e.ID, EntryID: id})
+		return err == nil, err
+	}) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) correctObservation(w http.ResponseWriter, r *http.Request) {
@@ -203,10 +307,14 @@ func (s *server) correctObservation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, obsNotCountingMsg)
 			return false, nil
 		}
-		id, err = q.AddObservation(r.Context(), addParams(e.ID, currentUser(r).ID, rd, &old.ID, &reason))
+		// The correction belongs to the entry it corrects, so the table shows it in the same column.
+		p := addParams(e.ID, currentUser(r).ID, rd, &old.ID, &reason)
+		p.EntryID = uuid.NullUUID{UUID: old.EntryID, Valid: true}
+		row, err := q.AddObservation(r.Context(), p)
 		if err != nil {
 			return false, err
 		}
+		id = row.ID
 		_, err = q.SupersedeObservation(r.Context(), db.SupersedeObservationParams{By: uuid.NullUUID{UUID: id, Valid: true}, ID: old.ID, EpisodeID: e.ID})
 		return err == nil, err
 	}) {

@@ -57,7 +57,8 @@ type Querier interface {
 	// staff_sessions rows nothing would accept any more.
 	AddHousekeepingJob(ctx context.Context, runAt time.Time) error
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
-	AddObservation(ctx context.Context, arg AddObservationParams) (uuid.UUID, error)
+	// entry_id groups the values saved together (S73); left out, the row is an entry of its own.
+	AddObservation(ctx context.Context, arg AddObservationParams) (AddObservationRow, error)
 	// --- Information steps (S60 answers 4) ---
 	// One information step's item on the episode, shown from its day and not before. The step's own id
 	// keeps it to one row, so a change of the dates finds it again rather than adding another; an item
@@ -319,6 +320,8 @@ type Querier interface {
 	// or the 12-hour limit is never marked ended_at -- tidying those rows is S64 -- and counting them
 	// told an admin "171 browsers" for someone signed in nowhere (test report 2, F-1).
 	EndStaffSessionsOf(ctx context.Context, arg EndStaffSessionsOfParams) (int64, error)
+	// How many values the entry holds, and how many still count: none at all is a 404, none counting a 409.
+	EntryCounts(ctx context.Context, arg EntryCountsParams) (EntryCountsRow, error)
 	// Every file recorded on the episode, removed ones too: their objects go before the rows do.
 	EpisodeFileKeys(ctx context.Context, episodeID uuid.UUID) ([]string, error)
 	// The episode's steps with everything the timeline needs: its anchor dates, its hospital's name and
@@ -777,6 +780,9 @@ type Querier interface {
 	MakeRetentionDue(ctx context.Context, asOf time.Time) error
 	// No row: it's already marked (it can't be unmarked).
 	MarkAnaesthetistGradeInError(ctx context.Context, arg MarkAnaesthetistGradeInErrorParams) (int64, error)
+	// S73: the wrong patient's results typed in. Every value of the entry that still counts is marked
+	// with one reason, in one transaction; the rest are already corrected or in error and stay as they are.
+	MarkEntryInError(ctx context.Context, arg MarkEntryInErrorParams) (int64, error)
 	MarkFormPrefilled(ctx context.Context, id uuid.UUID) error
 	// No row: already marked, the HQ has been sent, or the episode was cancelled.
 	MarkNotResponding(ctx context.Context, arg MarkNotRespondingParams) (int64, error)

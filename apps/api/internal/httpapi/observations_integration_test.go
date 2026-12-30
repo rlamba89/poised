@@ -13,27 +13,33 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rlamba89/poised/apps/api/internal/apitest"
+	"github.com/rlamba89/poised/apps/api/internal/observation"
 )
 
-// Observations (plan C7, session S46; OBS-01–03): a clinician's readings on an episode, a history
-// never edited (S46 answers 2):
+// Clinical records (plan C7, session S46; plan C11, session S73; OBS-01–03): what a clinician
+// measures or finds on an episode, a history never edited (S46 answers 2):
 //
-//   - GET  …/episodes/{eid}/observations: the readings, oldest first, with the kinds, measures and
-//     the ranges that apply (the trust's own, else the platform's; answers 1);
-//   - POST …/episodes/{eid}/observations {kind, value, value2, note, takenAt};
+//   - GET  …/episodes/{eid}/observations: every value, oldest first, with the boxes, kinds,
+//     measures and the ranges that apply (the trust's own, else the platform's; answers 1);
+//   - POST …/episodes/{eid}/observations {box, takenAt, values: [{kind, value, value2, note}]}:
+//     one entry, all or nothing (S73);
 //   - POST …/episodes/{eid}/observations/{obsid}/correct {value, value2, note, takenAt, reason};
-//   - POST …/episodes/{eid}/observations/{obsid}/entered-in-error {reason}.
+//   - POST …/episodes/{eid}/observations/{obsid}/entered-in-error {reason};
+//   - POST …/episodes/{eid}/observations/entries/{entryid}/entered-in-error {reason} (S73).
 
 const (
 	obsReasonNeeded = "Say why the reading is corrected."
 	obsErrorReason  = "Say why the reading was entered in error."
 	obsNotCounting  = "This reading has already been corrected or marked entered in error."
-	obsOff          = "Observations aren't turned on at this hospital."
+	obsOff          = "Clinical records aren't turned on at this hospital."
+	entryReason     = "Say why the entry was entered in error."
+	entryNotCount   = "No value of this entry still counts."
 )
 
 // obsRow is an observations row.
 type obsRow struct {
 	ID           uuid.UUID
+	EntryID      uuid.UUID
 	Kind         string
 	Value        *float64
 	Value2       *float64
@@ -48,7 +54,7 @@ type obsRow struct {
 
 func obsOf(t *testing.T, w *clinic, episode uuid.UUID) []obsRow {
 	t.Helper()
-	rows, err := w.db.Query(t.Context(), `SELECT id, kind, value, value2, unit, note, entered_by, corrects, reason,
+	rows, err := w.db.Query(t.Context(), `SELECT id, entry_id, kind, value, value2, unit, note, entered_by, corrects, reason,
 		superseded_by, error_by, error_reason FROM observations WHERE episode_id = $1 ORDER BY entered_at, id`, episode)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +63,7 @@ func obsOf(t *testing.T, w *clinic, episode uuid.UUID) []obsRow {
 	var out []obsRow
 	for rows.Next() {
 		var o obsRow
-		if err := rows.Scan(&o.ID, &o.Kind, &o.Value, &o.Value2, &o.Unit, &o.Note, &o.EnteredBy, &o.Corrects, &o.Reason,
+		if err := rows.Scan(&o.ID, &o.EntryID, &o.Kind, &o.Value, &o.Value2, &o.Unit, &o.Note, &o.EnteredBy, &o.Corrects, &o.Reason,
 			&o.SupersededBy, &o.ErrorBy, &o.ErrorReason); err != nil {
 			t.Fatal(err)
 		}
@@ -81,18 +87,48 @@ func addObs(c *apitest.Client, h apitest.Hospital, e apitest.Episode, body any) 
 	return c.Do("POST", obsPath(h, e, ""), body)
 }
 
-func reading(kind string, value float64) map[string]any {
-	return map[string]any{"kind": kind, "value": value, "takenAt": time.Now().Add(-time.Hour).Format(time.RFC3339)}
+// entry is one entry of the box its first line belongs to, measured an hour ago (S73).
+func entry(values ...map[string]any) map[string]any {
+	box := "vitals"
+	if b, ok := observation.BoxOfKind(values[0]["kind"].(string)); ok {
+		box = b.Key
+	}
+	return map[string]any{"box": box, "takenAt": time.Now().Add(-time.Hour).Format(time.RFC3339), "values": values}
 }
 
-// record adds a reading as Cara and returns its id.
-func record(t *testing.T, w *clinic, e apitest.Episode, body map[string]any) uuid.UUID {
+// reading is an entry of one line.
+func reading(kind string, value float64) map[string]any {
+	return entry(map[string]any{"kind": kind, "value": value})
+}
+
+// bpReading is an entry of one blood pressure.
+func bpReading(systolic, diastolic float64) map[string]any {
+	return entry(map[string]any{"kind": "bp", "value": systolic, "value2": diastolic})
+}
+
+// entryIDs is an entry's id and its values' ids, as the POST answers.
+type entryIDs struct {
+	EntryID uuid.UUID   `json:"entryId"`
+	IDs     []uuid.UUID `json:"ids"`
+}
+
+// save adds an entry as Cara and returns its ids.
+func save(t *testing.T, w *clinic, e apitest.Episode, body map[string]any) entryIDs {
 	t.Helper()
 	r := addObs(w.clinician, w.a, e, body)
 	r.Want(t, http.StatusCreated)
-	var out struct{ ID uuid.UUID }
+	var out entryIDs
 	r.Decode(t, &out)
-	return out.ID
+	if out.EntryID == uuid.Nil || len(out.IDs) == 0 {
+		t.Fatalf("the entry's ids: %+v", out)
+	}
+	return out
+}
+
+// record adds an entry of one line as Cara and returns that value's id.
+func record(t *testing.T, w *clinic, e apitest.Episode, body map[string]any) uuid.UUID {
+	t.Helper()
+	return save(t, w, e, body).IDs[0]
 }
 
 // sqlExec runs one statement on the test database.
@@ -106,14 +142,12 @@ func sqlExec(t *testing.T, w *clinic, sql string, args ...any) {
 func TestAddObservation(t *testing.T) {
 	t.Parallel()
 	w := newClinic(t)
-	t.Run("happy path: each kind, with its stored unit", func(t *testing.T) {
+	t.Run("happy path: each kind, with its stored unit, each its own entry", func(t *testing.T) {
 		e := w.fx.Episode(t, w.hq, w.cara)
 		record(t, w, e, reading("weight", 82.5))
-		bp := reading("bp", 128)
-		bp["value2"] = 82
-		record(t, w, e, bp)
+		record(t, w, e, bpReading(128, 82))
 		record(t, w, e, reading("heartRate", 72))
-		record(t, w, e, map[string]any{"kind": "ecg", "note": "  Sinus rhythm  ", "takenAt": time.Now().Format(time.RFC3339)})
+		record(t, w, e, entry(map[string]any{"kind": "ecg", "note": "  Sinus rhythm  "}))
 		got := obsOf(t, w, e.ID)
 		if len(got) != 4 {
 			t.Fatalf("%d rows, want 4", len(got))
@@ -127,11 +161,62 @@ func TestAddObservation(t *testing.T) {
 		if g := got[3]; g.Value != nil || g.Unit != nil || *g.Note != "Sinus rhythm" {
 			t.Errorf("ecg = %+v", g)
 		}
+		// Each reading saved on its own is an entry of its own (migration 00056).
+		for i, g := range got {
+			if g.EntryID == uuid.Nil || (i > 0 && g.EntryID == got[i-1].EntryID) {
+				t.Errorf("row %d: entry %v", i, g.EntryID)
+			}
+		}
+	})
+	// S73: one request, one entry, several lines, all or nothing.
+	t.Run("happy path: an entry of several blood results shares one entry id", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, entry(
+			map[string]any{"kind": "haemoglobin", "value": 128},
+			map[string]any{"kind": "sodium", "value": 140},
+			map[string]any{"kind": "potassium", "value": 4.2},
+		))
+		got := obsOf(t, w, e.ID)
+		if len(got) != 3 || len(out.IDs) != 3 {
+			t.Fatalf("%d rows, %d ids", len(got), len(out.IDs))
+		}
+		byKind := map[string]obsRow{}
+		for _, g := range got {
+			byKind[g.Kind] = g
+			if g.EntryID != out.EntryID {
+				t.Errorf("%s: entry %v, want %v", g.Kind, g.EntryID, out.EntryID)
+			}
+		}
+		if g := byKind["haemoglobin"]; *g.Value != 128 || *g.Unit != "g/L" {
+			t.Errorf("haemoglobin = %+v", g)
+		}
+		if g := byKind["potassium"]; *g.Value != 4.2 || *g.Unit != "mmol/L" {
+			t.Errorf("potassium = %+v", g)
+		}
+		// Every value in one entry was measured at the same moment.
+		var same bool
+		if err := w.db.QueryRow(t.Context(), `SELECT count(DISTINCT taken_at) = 1 FROM observations WHERE entry_id = $1`, out.EntryID).Scan(&same); err != nil || !same {
+			t.Errorf("one time for the whole entry: %v %v", same, err)
+		}
+	})
+	t.Run("one bad line saves nothing", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		r := addObs(w.clinician, w.a, e, entry(
+			map[string]any{"kind": "sodium", "value": 140},
+			map[string]any{"kind": "potassium", "value": 99},
+		))
+		refused(t, r, http.StatusBadRequest)
+		if !strings.Contains(r.Message(), "Potassium must be from") {
+			t.Errorf("message %q", r.Message())
+		}
+		noObs(t, w, e)
 	})
 	t.Run("a time before the patient's date of birth is refused, and nothing saved", func(t *testing.T) {
 		e := w.fx.Episode(t, w.hq, w.cara)
 		for _, at := range []string{"0026-10-30T09:00:00Z", "1800-10-30T09:00:00Z"} {
-			r := addObs(w.clinician, w.a, e, map[string]any{"kind": "weight", "value": 80, "takenAt": at})
+			body := reading("weight", 80)
+			body["takenAt"] = at
+			r := addObs(w.clinician, w.a, e, body)
 			refused(t, r, http.StatusBadRequest)
 			if !strings.Contains(r.Message(), "date of birth") {
 				t.Errorf("%s: message %q", at, r.Message())
@@ -167,21 +252,24 @@ func TestAddObservation(t *testing.T) {
 		e := w.fx.Episode(t, w.hq, w.cara)
 		future := reading("weight", 80)
 		future["takenAt"] = time.Now().Add(2 * time.Hour).Format(time.RFC3339)
-		diastolic := reading("bp", 80)
-		diastolic["value2"] = 120
 		for _, c := range []struct {
 			body any
 			want string
 		}{
 			{reading("weight", -3), "Weight must be from"},
 			{reading("heartRate", 400), "Heart rate must be from"},
-			{reading("pulse", 70), "Choose what was measured"},
+			{reading("pulse", 70), "isn't part of Vital signs"},
 			{future, "future"},
-			{diastolic, "lower than the systolic"},
+			{bpReading(80, 120), "lower than the systolic"},
 			{reading("bp", 120), "Enter the diastolic"},
-			{map[string]any{"kind": "weight", "value": 80}, "When was it measured"},
-			{map[string]any{"kind": "weight", "value": 80, "takenAt": "yesterday"}, "could not be read"},
-			{map[string]any{"kind": "ecg", "note": "", "takenAt": time.Now().Format(time.RFC3339)}, "Enter the ECG"},
+			{map[string]any{"box": "vitals", "values": []any{map[string]any{"kind": "weight", "value": 80}}}, "When was it measured"},
+			{map[string]any{"box": "vitals", "takenAt": "yesterday", "values": []any{map[string]any{"kind": "weight", "value": 80}}}, "could not be read"},
+			{entry(map[string]any{"kind": "ecg", "note": ""}), "Enter the ECG"},
+			// S73: the box and at least one line are needed, and a line must be the box's.
+			{map[string]any{"box": "vitals", "takenAt": time.Now().Format(time.RFC3339), "values": []any{}}, "at least one line"},
+			{map[string]any{"box": "made-up", "takenAt": time.Now().Format(time.RFC3339), "values": []any{map[string]any{"kind": "weight", "value": 80}}}, "could not be read"},
+			{map[string]any{"box": "bloods", "takenAt": time.Now().Format(time.RFC3339), "values": []any{map[string]any{"kind": "weight", "value": 80}}}, "isn't part of Blood results"},
+			{entry(map[string]any{"kind": "sodium", "value": 140}, map[string]any{"kind": "sodium", "value": 141}), "Fill in sodium once"},
 			{"not an object", "could not be read"},
 		} {
 			r := addObs(w.clinician, w.a, e, c.body)
@@ -241,12 +329,20 @@ type obsView struct {
 		ErrorByName   *string
 		ErrorReason   *string
 	}
+	Boxes []struct {
+		Key, Label string
+		Kinds      []string
+	}
 	Kinds    []struct{ Key, Label string }
 	Measures []struct {
 		Key, Label, Unit string
 		Decimals         int
+		BySex            bool
 	}
-	Ranges map[string]struct{ SoftMin, SoftMax, HardMin, HardMax float64 }
+	Ranges map[string]struct {
+		SoftMin, SoftMax, HardMin, HardMax float64
+		MaleMin, FemaleMin                 *float64
+	}
 }
 
 func TestEpisodeSaysWhetherObservationsAreOn(t *testing.T) {
@@ -294,8 +390,15 @@ func TestListObservations(t *testing.T) {
 		if v.MaxNote != 2000 {
 			t.Errorf("maxNote = %d", v.MaxNote)
 		}
-		if len(v.Kinds) != 11 || len(v.Measures) != 10 || v.Ranges["heartRate"].HardMax == 0 {
+		if len(v.Kinds) != 21 || len(v.Measures) != 20 || v.Ranges["heartRate"].HardMax == 0 {
 			t.Errorf("kinds %d, measures %d, ranges %+v", len(v.Kinds), len(v.Measures), v.Ranges)
+		}
+		// S73: the two boxes, with their lines, and a usual range per sex where the line has one.
+		if len(v.Boxes) != 2 || v.Boxes[0].Key != "vitals" || v.Boxes[1].Key != "bloods" || len(v.Boxes[1].Kinds) != 10 {
+			t.Errorf("boxes = %+v", v.Boxes)
+		}
+		if v.Ranges["haemoglobin"].MaleMin == nil || v.Ranges["weight"].MaleMin != nil {
+			t.Errorf("ranges by sex = %+v", v.Ranges["haemoglobin"])
 		}
 	})
 	t.Run("another hospital of the trust: 404", func(t *testing.T) {
@@ -357,9 +460,7 @@ func TestCorrectObservation(t *testing.T) {
 	})
 	t.Run("a blood pressure keeps both values; the time stays the original's unless given", func(t *testing.T) {
 		e := w.fx.Episode(t, w.hq, w.cara)
-		bp := reading("bp", 128)
-		bp["value2"] = 82
-		old := record(t, w, e, bp)
+		old := record(t, w, e, bpReading(128, 82))
 		correct(w.clinician, w.a, e, old, map[string]any{"value": 132, "value2": 84, "reason": "Misread"}).Want(t, http.StatusCreated)
 		var same bool
 		if err := w.db.QueryRow(t.Context(), `SELECT a.taken_at = b.taken_at FROM observations a, observations b
@@ -559,6 +660,7 @@ func TestObservationsAudited(t *testing.T) {
 	t.Parallel()
 	w := newClinic(t)
 	e := w.fx.Episode(t, w.hq, w.cara)
+	spare := save(t, w, e, reading("height", 170)).EntryID // made before the rows are counted
 	for _, c := range []struct {
 		action string
 		req    func() *apitest.Resp
@@ -572,10 +674,197 @@ func TestObservationsAudited(t *testing.T) {
 		{"observation.error", func() *apitest.Resp {
 			return markObs(w.clinician, w.a, e, obsOf(t, w, e.ID)[1].ID, map[string]any{"reason": "x"})
 		}, http.StatusNoContent},
+		{"observation.entryError", func() *apitest.Resp {
+			return markEntry(w.clinician, w.a, e, spare, map[string]any{"reason": "Wrong patient"})
+		}, http.StatusNoContent},
 	} {
 		a := oneAudit(t, w, c.action, c.req, c.want)
 		if !slices.Contains(a.Episodes, e.ID) {
 			t.Errorf("%s: audit = %+v", c.action, a)
 		}
+	}
+}
+
+func markEntry(c *apitest.Client, h apitest.Hospital, e apitest.Episode, id uuid.UUID, body any) *apitest.Resp {
+	return c.Do("POST", obsPath(h, e, "/entries/"+id.String()+"/entered-in-error"), body)
+}
+
+// A whole entry entered in error (S73): the wrong patient's results typed in. One reason, every
+// value that still counts, in one transaction.
+func TestMarkEntryInError(t *testing.T) {
+	t.Parallel()
+	w := newClinic(t)
+	why := map[string]any{"reason": "Another patient's results"}
+	threeBloods := func() map[string]any {
+		return entry(
+			map[string]any{"kind": "haemoglobin", "value": 128},
+			map[string]any{"kind": "sodium", "value": 140},
+			map[string]any{"kind": "potassium", "value": 4.2},
+		)
+	}
+	t.Run("happy path: every value of the entry is marked, with who and why", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, threeBloods())
+		other := record(t, w, e, reading("weight", 82)) // another entry is untouched
+		markEntry(w.clinician, w.a, e, out.EntryID, why).Want(t, http.StatusNoContent)
+		for _, g := range obsOf(t, w, e.ID) {
+			marked := g.ErrorBy != nil
+			if marked != (g.ID != other) {
+				t.Errorf("%s (%v): marked = %v", g.Kind, g.ID, marked)
+			}
+			if marked && (*g.ErrorBy != w.cara.ID || *g.ErrorReason != "Another patient's results") {
+				t.Errorf("%s = %+v", g.Kind, g)
+			}
+		}
+	})
+	t.Run("a value already corrected keeps its own history; the rest are marked", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, threeBloods())
+		correct(w.clinician, w.a, e, out.IDs[0], map[string]any{"value": 130, "reason": "Misread"}).Want(t, http.StatusCreated)
+		markEntry(w.clinician, w.a, e, out.EntryID, why).Want(t, http.StatusNoContent)
+		got := obsOf(t, w, e.ID)
+		if len(got) != 4 {
+			t.Fatalf("%d rows", len(got))
+		}
+		for _, g := range got {
+			corrected := g.ID == out.IDs[0]
+			switch {
+			case corrected && (g.ErrorBy != nil || g.SupersededBy == nil):
+				t.Errorf("the corrected value should keep its own history: %+v", g)
+			case !corrected && g.ErrorBy == nil:
+				t.Errorf("%s should be marked: %+v", g.Kind, g)
+			}
+		}
+	})
+	t.Run("no sign-in: 401", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, threeBloods())
+		refused(t, markEntry(w.anon, w.a, e, out.EntryID, why), http.StatusUnauthorized)
+		if obsOf(t, w, e.ID)[0].ErrorBy != nil {
+			t.Error("nothing should be marked")
+		}
+	})
+	t.Run("the role: a clinician at the trust's other hospital: 404", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, threeBloods())
+		refused(t, markEntry(w.site2, w.a, e, out.EntryID, why), http.StatusNotFound)
+		refused(t, markEntry(w.site2, w.a2, e, out.EntryID, why), http.StatusNotFound)
+		if obsOf(t, w, e.ID)[0].ErrorBy != nil {
+			t.Error("nothing should be marked")
+		}
+	})
+	t.Run("another trust's: 404, and an entry of another episode is 404", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, threeBloods())
+		refused(t, markEntry(w.otherClin, w.a, e, out.EntryID, why), http.StatusNotFound)
+		refused(t, markEntry(w.otherClin, w.b, e, out.EntryID, why), http.StatusNotFound)
+		other := w.fx.Episode(t, w.hq, w.cara)
+		refused(t, markEntry(w.clinician, w.a, other, out.EntryID, why), http.StatusNotFound)
+		if obsOf(t, w, e.ID)[0].ErrorBy != nil {
+			t.Error("nothing should be marked")
+		}
+	})
+	t.Run("invalid input: no reason (422), not JSON, an unknown entry (404)", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, threeBloods())
+		r := markEntry(w.clinician, w.a, e, out.EntryID, map[string]any{"reason": "  "})
+		refused(t, r, http.StatusUnprocessableEntity)
+		if r.Message() != entryReason {
+			t.Errorf("message %q", r.Message())
+		}
+		refused(t, markEntry(w.clinician, w.a, e, out.EntryID, "x"), http.StatusBadRequest)
+		refused(t, markEntry(w.clinician, w.a, e, uuid.New(), why), http.StatusNotFound)
+		refused(t, w.clinician.Do("POST", obsPath(w.a, e, "/entries/not-an-id/entered-in-error"), why), http.StatusNotFound)
+		if obsOf(t, w, e.ID)[0].ErrorBy != nil {
+			t.Error("nothing should be marked")
+		}
+	})
+	t.Run("twice: 409", func(t *testing.T) {
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, threeBloods())
+		markEntry(w.clinician, w.a, e, out.EntryID, why).Want(t, http.StatusNoContent)
+		r := markEntry(w.clinician, w.a, e, out.EntryID, why)
+		refused(t, r, http.StatusConflict)
+		if r.Message() != entryNotCount {
+			t.Errorf("message %q", r.Message())
+		}
+	})
+	t.Run("a cancelled or archived episode: 409", func(t *testing.T) {
+		for _, status := range []string{"cancelled", "archived"} {
+			e := w.fx.Episode(t, w.hq, w.cara)
+			out := save(t, w, e, threeBloods())
+			setStatus(t, w, e, status)
+			refused(t, markEntry(w.clinician, w.a, e, out.EntryID, why), http.StatusConflict)
+			if obsOf(t, w, e.ID)[0].ErrorBy != nil {
+				t.Errorf("%s: nothing should be marked", status)
+			}
+		}
+	})
+	t.Run("clinical records turned off at the hospital: 403", func(t *testing.T) {
+		w := newClinic(t)
+		e := w.fx.Episode(t, w.hq, w.cara)
+		out := save(t, w, e, threeBloods())
+		sqlExec(t, w, `UPDATE hospitals SET settings = settings || '{"feature.observations": false}' WHERE id = $1`, w.a.ID)
+		refused(t, markEntry(w.clinician, w.a, e, out.EntryID, why), http.StatusForbidden)
+	})
+}
+
+// S73: a correction stays in the entry it corrects, so the table shows it in the same column.
+func TestCorrectionKeepsItsEntry(t *testing.T) {
+	t.Parallel()
+	w := newClinic(t)
+	e := w.fx.Episode(t, w.hq, w.cara)
+	out := save(t, w, e, entry(
+		map[string]any{"kind": "haemoglobin", "value": 128},
+		map[string]any{"kind": "sodium", "value": 140},
+	))
+	correct(w.clinician, w.a, e, out.IDs[0], map[string]any{"value": 130, "reason": "Misread"}).Want(t, http.StatusCreated)
+	for _, g := range obsOf(t, w, e.ID) {
+		if g.EntryID != out.EntryID {
+			t.Errorf("%s (corrects %v): entry %v, want %v", g.Kind, g.Corrects, g.EntryID, out.EntryID)
+		}
+	}
+}
+
+// The migration fills in an entry for every reading already saved one by one (migration 00056),
+// including rows already corrected or entered in error, which the no-edit trigger would refuse.
+// A correction already saved takes the entry of the reading it corrects, so a value corrected
+// before S73 is still read as corrected and not as entered in error (verification 2, F-2); the
+// migration's own statement is proved by apitest's TestObservationEntriesMigration.
+func TestEntryIdOnOldRows(t *testing.T) {
+	t.Parallel()
+	w := newClinic(t)
+	e := w.fx.Episode(t, w.hq, w.cara)
+	old := record(t, w, e, reading("weight", 82.5))
+	correct(w.clinician, w.a, e, old, map[string]any{"value": 80, "reason": "Scale"}).Want(t, http.StatusCreated)
+	wrong := record(t, w, e, reading("height", 170))
+	markObs(w.clinician, w.a, e, wrong, map[string]any{"reason": "Wrong patient"}).Want(t, http.StatusNoContent)
+	// What the migration does to rows that already existed, run again over these ones.
+	sqlExec(t, w, `DROP TRIGGER observations_no_edit ON observations`)
+	sqlExec(t, w, `UPDATE observations SET entry_id = id WHERE episode_id = $1`, e.ID)
+	sqlExec(t, w, `WITH RECURSIVE chain AS (
+			SELECT id, id AS entry FROM observations WHERE corrects IS NULL
+			UNION ALL
+			SELECT o.id, c.entry FROM observations o JOIN chain c ON o.corrects = c.id
+		)
+		UPDATE observations o SET entry_id = c.entry FROM chain c WHERE o.id = c.id AND o.episode_id = $1`, e.ID)
+	sqlExec(t, w, `CREATE TRIGGER observations_no_edit BEFORE UPDATE ON observations
+		FOR EACH ROW EXECUTE FUNCTION observations_no_edit()`)
+	for _, g := range obsOf(t, w, e.ID) {
+		want := g.ID
+		if g.Corrects != nil {
+			want = *g.Corrects // the correction of the weight belongs to the weight's own entry
+		}
+		if g.EntryID != want {
+			t.Errorf("%s (corrects %v): entry %v, want %v", g.Kind, g.Corrects, g.EntryID, want)
+		}
+	}
+	// The readings still read, and still feed the hospital BMI and the assessments.
+	r := w.clinician.Do("GET", obsPath(w.a, e, ""), nil)
+	r.Want(t, http.StatusOK)
+	var v obsView
+	r.Decode(t, &v)
+	if len(v.Readings) != 3 { // the weight, its correction and the height
+		t.Errorf("%d readings", len(v.Readings))
 	}
 }

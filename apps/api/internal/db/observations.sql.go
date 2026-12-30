@@ -14,14 +14,15 @@ import (
 )
 
 const addObservation = `-- name: AddObservation :one
-INSERT INTO observations (episode_id, kind, value, value2, unit, note, taken_at, entered_by, corrects, reason)
-VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10)
-RETURNING id
+INSERT INTO observations (episode_id, entry_id, kind, value, value2, unit, note, taken_at, entered_by, corrects, reason)
+VALUES ($1, coalesce($2, gen_random_uuid()), $3, $4, $5,
+        $6, $7, $8, $9, $10, $11)
+RETURNING id, entry_id
 `
 
 type AddObservationParams struct {
 	EpisodeID uuid.UUID     `json:"episodeId"`
+	EntryID   interface{}   `json:"entryId"`
 	Kind      string        `json:"kind"`
 	Value     *float64      `json:"value"`
 	Value2    *float64      `json:"value2"`
@@ -33,9 +34,16 @@ type AddObservationParams struct {
 	Reason    *string       `json:"reason"`
 }
 
-func (q *Queries) AddObservation(ctx context.Context, arg AddObservationParams) (uuid.UUID, error) {
+type AddObservationRow struct {
+	ID      uuid.UUID `json:"id"`
+	EntryID uuid.UUID `json:"entryId"`
+}
+
+// entry_id groups the values saved together (S73); left out, the row is an entry of its own.
+func (q *Queries) AddObservation(ctx context.Context, arg AddObservationParams) (AddObservationRow, error) {
 	row := q.db.QueryRow(ctx, addObservation,
 		arg.EpisodeID,
+		arg.EntryID,
 		arg.Kind,
 		arg.Value,
 		arg.Value2,
@@ -46,13 +54,37 @@ func (q *Queries) AddObservation(ctx context.Context, arg AddObservationParams) 
 		arg.Corrects,
 		arg.Reason,
 	)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i AddObservationRow
+	err := row.Scan(&i.ID, &i.EntryID)
+	return i, err
+}
+
+const entryCounts = `-- name: EntryCounts :one
+SELECT count(*)::int AS total,
+       count(*) FILTER (WHERE superseded_by IS NULL AND error_at IS NULL)::int AS counting
+FROM observations WHERE episode_id = $1 AND entry_id = $2
+`
+
+type EntryCountsParams struct {
+	EpisodeID uuid.UUID `json:"episodeId"`
+	EntryID   uuid.UUID `json:"entryId"`
+}
+
+type EntryCountsRow struct {
+	Total    int32 `json:"total"`
+	Counting int32 `json:"counting"`
+}
+
+// How many values the entry holds, and how many still count: none at all is a 404, none counting a 409.
+func (q *Queries) EntryCounts(ctx context.Context, arg EntryCountsParams) (EntryCountsRow, error) {
+	row := q.db.QueryRow(ctx, entryCounts, arg.EpisodeID, arg.EntryID)
+	var i EntryCountsRow
+	err := row.Scan(&i.Total, &i.Counting)
+	return i, err
 }
 
 const getObservation = `-- name: GetObservation :one
-SELECT id, kind, value, value2, unit, note, taken_at, superseded_by, error_at
+SELECT id, entry_id, kind, value, value2, unit, note, taken_at, superseded_by, error_at
 FROM observations WHERE id = $1 AND episode_id = $2
 `
 
@@ -63,6 +95,7 @@ type GetObservationParams struct {
 
 type GetObservationRow struct {
 	ID           uuid.UUID          `json:"id"`
+	EntryID      uuid.UUID          `json:"entryId"`
 	Kind         string             `json:"kind"`
 	Value        *float64           `json:"value"`
 	Value2       *float64           `json:"value2"`
@@ -78,6 +111,7 @@ func (q *Queries) GetObservation(ctx context.Context, arg GetObservationParams) 
 	var i GetObservationRow
 	err := row.Scan(
 		&i.ID,
+		&i.EntryID,
 		&i.Kind,
 		&i.Value,
 		&i.Value2,
@@ -92,7 +126,7 @@ func (q *Queries) GetObservation(ctx context.Context, arg GetObservationParams) 
 
 const listObservations = `-- name: ListObservations :many
 
-SELECT o.id, o.kind, o.value, o.value2, o.unit, o.note, o.taken_at, o.entered_at, enterer.name AS entered_by_name,
+SELECT o.id, o.entry_id, o.kind, o.value, o.value2, o.unit, o.note, o.taken_at, o.entered_at, enterer.name AS entered_by_name,
        o.corrects, o.reason, o.superseded_by, o.error_at, marker.name AS error_by_name, o.error_reason
 FROM observations o
 JOIN users enterer ON enterer.id = o.entered_by
@@ -103,6 +137,7 @@ ORDER BY o.taken_at, o.entered_at, o.id
 
 type ListObservationsRow struct {
 	ID            uuid.UUID          `json:"id"`
+	EntryID       uuid.UUID          `json:"entryId"`
 	Kind          string             `json:"kind"`
 	Value         *float64           `json:"value"`
 	Value2        *float64           `json:"value2"`
@@ -134,6 +169,7 @@ func (q *Queries) ListObservations(ctx context.Context, episodeID uuid.UUID) ([]
 		var i ListObservationsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.EntryID,
 			&i.Kind,
 			&i.Value,
 			&i.Value2,
@@ -157,6 +193,34 @@ func (q *Queries) ListObservations(ctx context.Context, episodeID uuid.UUID) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const markEntryInError = `-- name: MarkEntryInError :execrows
+UPDATE observations SET error_by = $1, error_at = now(), error_reason = $2::text
+WHERE episode_id = $3 AND entry_id = $4
+  AND superseded_by IS NULL AND error_at IS NULL
+`
+
+type MarkEntryInErrorParams struct {
+	UserID    uuid.NullUUID `json:"userId"`
+	Reason    string        `json:"reason"`
+	EpisodeID uuid.UUID     `json:"episodeId"`
+	EntryID   uuid.UUID     `json:"entryId"`
+}
+
+// S73: the wrong patient's results typed in. Every value of the entry that still counts is marked
+// with one reason, in one transaction; the rest are already corrected or in error and stay as they are.
+func (q *Queries) MarkEntryInError(ctx context.Context, arg MarkEntryInErrorParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markEntryInError,
+		arg.UserID,
+		arg.Reason,
+		arg.EpisodeID,
+		arg.EntryID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markObservationInError = `-- name: MarkObservationInError :execrows

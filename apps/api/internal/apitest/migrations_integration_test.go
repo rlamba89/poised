@@ -1041,3 +1041,79 @@ INSERT INTO episode_flags (episode_id, name, rule) VALUES ('00000000-0000-0000-0
 		m.UpTo(t, 51)
 	})
 }
+
+// Migration 00056 (S73): the readings a clinician saved together are grouped into an entry. Rows
+// already saved one by one each become an entry of their own — except that **a correction belongs
+// to the entry of the reading it corrects**, which is the rule the live code keeps
+// (TestCorrectionKeepsItsEntry), so a value corrected before S73 stays in the column of its
+// correction instead of being read as a reading entered in error (verification 2, F-2).
+func TestObservationEntriesMigration(t *testing.T) {
+	t.Parallel()
+	m := apitest.NewMigrations(t, 55)
+	const setup = `
+INSERT INTO orgs (id, name, code) VALUES ('00000000-0000-0000-0000-00000000006a', 'Trust', 'M56');
+INSERT INTO hospitals (id, org_id, name) VALUES ('00000000-0000-0000-0000-00000000006b', '00000000-0000-0000-0000-00000000006a', 'Hospital');
+INSERT INTO users (id, name, email) VALUES ('00000000-0000-0000-0000-00000000006c', 'Cara', 'cara56@example.test');
+INSERT INTO patients (id, org_id, first_name, last_name, date_of_birth, sex)
+VALUES ('00000000-0000-0000-0000-00000000006d', '00000000-0000-0000-0000-00000000006a', 'Sam', 'Smith', '1970-01-01', 'unknown');
+INSERT INTO episodes (id, org_id, hospital_id, patient_id, status, created_by)
+VALUES ('00000000-0000-0000-0000-00000000006e', '00000000-0000-0000-0000-00000000006a', '00000000-0000-0000-0000-00000000006b',
+        '00000000-0000-0000-0000-00000000006d', 'hq_not_complete', '00000000-0000-0000-0000-00000000006c');
+-- A height on its own.
+INSERT INTO observations (id, episode_id, kind, value, unit, taken_at, entered_by)
+VALUES ('00000000-0000-0000-0000-000000000061', '00000000-0000-0000-0000-00000000006e', 'height', 170, 'cm', '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000006c');
+-- A weight, corrected, and the correction corrected again.
+INSERT INTO observations (id, episode_id, kind, value, unit, taken_at, entered_by)
+VALUES ('00000000-0000-0000-0000-000000000062', '00000000-0000-0000-0000-00000000006e', 'weight', 60, 'kg', '2026-12-01T09:05:00Z', '00000000-0000-0000-0000-00000000006c');
+INSERT INTO observations (id, episode_id, kind, value, unit, taken_at, entered_by, corrects, reason)
+VALUES ('00000000-0000-0000-0000-000000000063', '00000000-0000-0000-0000-00000000006e', 'weight', 55, 'kg', '2026-12-01T09:05:00Z', '00000000-0000-0000-0000-00000000006c',
+        '00000000-0000-0000-0000-000000000062', 'Made-up: weighed in outdoor clothes');
+UPDATE observations SET superseded_by = '00000000-0000-0000-0000-000000000063' WHERE id = '00000000-0000-0000-0000-000000000062';
+INSERT INTO observations (id, episode_id, kind, value, unit, taken_at, entered_by, corrects, reason)
+VALUES ('00000000-0000-0000-0000-000000000064', '00000000-0000-0000-0000-00000000006e', 'weight', 56, 'kg', '2026-12-01T09:05:00Z', '00000000-0000-0000-0000-00000000006c',
+        '00000000-0000-0000-0000-000000000063', 'Made-up: read the scale again');
+UPDATE observations SET superseded_by = '00000000-0000-0000-0000-000000000064' WHERE id = '00000000-0000-0000-0000-000000000063';
+-- One entered in error, which the no-edit trigger would refuse to change.
+INSERT INTO observations (id, episode_id, kind, value, unit, taken_at, entered_by, error_by, error_at, error_reason)
+VALUES ('00000000-0000-0000-0000-000000000065', '00000000-0000-0000-0000-00000000006e', 'heartRate', 72, 'bpm', '2026-12-01T09:10:00Z', '00000000-0000-0000-0000-00000000006c',
+        '00000000-0000-0000-0000-00000000006c', '2026-12-01T10:00:00Z', 'Made-up: another patient''s reading');
+`
+	if _, err := m.DB.Exec(t.Context(), setup); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	m.UpTo(t, 56)
+
+	const id = "00000000-0000-0000-0000-0000000000"
+	// Each reading's entry: its own id, except the two corrections, which take the weight's.
+	want := map[string]string{
+		id + "61": id + "61", // the height, alone
+		id + "62": id + "62", // the weight
+		id + "63": id + "62", // its correction, in the weight's own entry
+		id + "64": id + "62", // the correction of the correction, the same entry
+		id + "65": id + "65", // the one entered in error, alone
+	}
+	rows, err := m.DB.Query(t.Context(), `SELECT id::text, entry_id::text FROM observations ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for rows.Next() {
+		var obs, entry string
+		if err := rows.Scan(&obs, &entry); err != nil {
+			t.Fatal(err)
+		}
+		got[obs] = entry
+	}
+	rows.Close()
+	if !maps.Equal(got, want) {
+		t.Errorf("entries = %v,\nwant %v", got, want)
+	}
+
+	t.Run("down takes the column away", func(t *testing.T) {
+		m.DownTo(t, 55)
+		if _, err := m.DB.Exec(t.Context(), `SELECT entry_id FROM observations`); err == nil {
+			t.Error("down: entry_id is still there")
+		}
+		m.UpTo(t, 56)
+	})
+}

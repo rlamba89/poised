@@ -299,10 +299,13 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/o/{oid}/h/{hid}/episodes/{eid}/tasks/{tid}", hosp(s.audited("task.update", s.updateTask)))
 	// A rule's flag (S43): any clinician at the hospital clears it with a reason (flags.go).
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/flags/{fid}/clear", hosp(s.audited("flag.clear", s.clearFlag)))
-	// Observations (S46, OBS-01–03): any clinician at the hospital records a reading, corrects one or
-	// marks one entered in error, each with a reason; never edited or deleted (observations.go).
+	// Clinical records (S46, S73; OBS-01–03): any clinician at the hospital adds an entry to a box,
+	// corrects one value or marks one value — or a whole entry — entered in error, each with a
+	// reason; never edited or deleted (observations.go).
 	mux.HandleFunc("GET /api/o/{oid}/h/{hid}/episodes/{eid}/observations", hosp(s.audited("observation.list", s.listObservations)))
-	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/observations", hosp(s.audited("observation.add", s.addObservation)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/observations", hosp(s.audited("observation.add", s.addObservationEntry)))
+	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/observations/entries/{entryid}/entered-in-error",
+		hosp(s.audited("observation.entryError", s.markEntryInError)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/observations/{obsid}/correct",
 		hosp(s.audited("observation.correct", s.correctObservation)))
 	mux.HandleFunc("POST /api/o/{oid}/h/{hid}/episodes/{eid}/observations/{obsid}/entered-in-error",

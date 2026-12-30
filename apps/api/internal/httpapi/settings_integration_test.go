@@ -246,7 +246,7 @@ func TestObservationRangesSetting(t *testing.T) {
 	t.Run("the platform's by default", func(t *testing.T) {
 		v := getSettings(t, w.adaC, w.a1.Org)
 		var r map[string]map[string]float64
-		if err := json.Unmarshal(v.Effective["observations.ranges"], &r); err != nil || r["heartRate"]["hardMax"] != 300 || len(r) != 10 {
+		if err := json.Unmarshal(v.Effective["observations.ranges"], &r); err != nil || r["heartRate"]["hardMax"] != 300 || len(r) != 20 {
 			t.Errorf("effective = %s (%v)", v.Effective["observations.ranges"], err)
 		}
 	})
@@ -301,7 +301,7 @@ func TestObservationRangesLeftOpen(t *testing.T) {
 		r := save(first, map[string]any{"heartRate": row(100), "weight": map[string]any{"softMin": 35, "softMax": 190, "hardMin": 1, "hardMax": 400}})
 		refused(t, r, http.StatusConflict)
 		// code "stale", so the page can offer a Reload button (S59 test report 1, F-1).
-		if !strings.Contains(r.Message(), "Someone else changed the observation ranges") || !strings.Contains(string(r.Body), `"code":"stale"`) {
+		if !strings.Contains(r.Message(), "Someone else changed the clinical record ranges") || !strings.Contains(string(r.Body), `"code":"stale"`) {
 			t.Errorf("body %s", r.Body)
 		}
 		var got map[string]map[string]float64

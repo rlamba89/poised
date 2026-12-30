@@ -135,3 +135,20 @@ func TestExportTooLarge(t *testing.T) {
 		t.Errorf("the limit (%d) must stay under a Lambda's 512 MB /tmp", auditExportMax)
 	}
 }
+
+// S73 renamed observations to clinical records everywhere a trust reads them, so the audit log
+// should say the same: its old word was the last one left (S73 test report 1, found while
+// exploring).
+func TestObservationActionsSayClinicalRecords(t *testing.T) {
+	for action, label := range auditActions {
+		if !strings.HasPrefix(action, "observation.") {
+			continue
+		}
+		if !strings.Contains(label, "clinical record") {
+			t.Errorf("%s = %q, want it to say clinical record", action, label)
+		}
+		if strings.Contains(strings.ToLower(label), "observation") {
+			t.Errorf("%s = %q, still says observation", action, label)
+		}
+	}
+}

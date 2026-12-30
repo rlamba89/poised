@@ -38,58 +38,59 @@ import (
 
 // auditActions are the actions written to audit_log.action, and how people read them.
 var auditActions = map[string]string{
-	"patient.search":      "Searched patients",
-	"patient.view":        "Opened a patient",
-	"patient.list":        "Listed patients", // before S13
-	"patient.create":      "Added a patient", // before S13: now with the episode (episode.create)
-	"episode.list":        "Listed episodes",
-	"episode.list_trust":  "Listed episodes (all hospitals)",
-	"episode.create":      "Created an episode",
-	"episode.view":        "Opened an episode",
-	"episode.update":      "Changed an episode",
-	"episode.note":        "Added a note",
-	"episode.status":      "Changed an episode's status", // S20
-	"episode.cancel":      "Cancelled an episode",
-	"episode.reopen":      "Re-opened the HQ review",
-	"episode.undo":        "Undid a status change",
-	"episode.archive":     "Archived an episode", // S22
-	"episode.unarchive":   "Un-archived an episode",
-	"task.list":           "Opened an episode's tasks", // S21
-	"task.create":         "Added a task",
-	"task.update":         "Completed or re-opened a task",
-	"asa.add":             "Added the anaesthetist's ASA grade", // S44b
-	"asa.error":           "Marked an anaesthetist's ASA grade entered in error",
-	"observation.list":    "Opened an episode's observations", // S46
-	"observation.add":     "Recorded an observation",
-	"observation.correct": "Corrected an observation",
-	"observation.error":   "Marked an observation entered in error",
-	"proms.list":          "Opened an episode's PROMs",             // S57
-	"proms.opt_out":       "Stopped an episode's PROMs follow-ups", // S58, PRM-04
-	"proms.resume":        "Started an episode's PROMs follow-ups again",
-	"proms.report":        "Opened the PROMs report",         // S59, PRM-06
-	"assessment.list":     "Opened an episode's assessments", // S47
-	"assessment.add":      "Added an assessment",
-	"assessment.save":     "Saved an assessment's answers",
-	"assessment.confirm":  "Confirmed an assessment",
-	"information.list":    "Opened an episode's Information", // S36
-	"information.add":     "Added Information to an episode",
-	"information.remove":  "Removed Information from an episode",
-	"file.list":           "Opened an episode's files", // S50
-	"file.upload_url":     "Started uploading a file",
-	"file.upload":         "Added a file",
-	"file.download":       "Downloaded a file",
-	"file.visibility":     "Shared or stopped sharing a file",
-	"file.remove":         "Removed a file",
-	"document.print":      "Printed or downloaded a document", // S55; the row names the template: printedLabel
-	"answers.view":        "Opened the answers",
-	"answers.save":        "Saved the clinician's answers",
-	"review.complete":     "Completed the HQ review",
-	"invite.resend":       "Resent the patient's invite",
-	"invite.send":         "Sent the patient's invite early", // S61: the care pathway was still to send it
-	"behalf.view":         "Opened the patient's HQ to fill in for them",
-	"behalf.save":         "Saved answers for the patient",
-	"behalf.submit":       "Sent the HQ for the patient",
-	"behalf.prefill":      "Checked pre-filled answers with the patient", // S25–S28: the opening card's button, before S29
+	"patient.search":         "Searched patients",
+	"patient.view":           "Opened a patient",
+	"patient.list":           "Listed patients", // before S13
+	"patient.create":         "Added a patient", // before S13: now with the episode (episode.create)
+	"episode.list":           "Listed episodes",
+	"episode.list_trust":     "Listed episodes (all hospitals)",
+	"episode.create":         "Created an episode",
+	"episode.view":           "Opened an episode",
+	"episode.update":         "Changed an episode",
+	"episode.note":           "Added a note",
+	"episode.status":         "Changed an episode's status", // S20
+	"episode.cancel":         "Cancelled an episode",
+	"episode.reopen":         "Re-opened the HQ review",
+	"episode.undo":           "Undid a status change",
+	"episode.archive":        "Archived an episode", // S22
+	"episode.unarchive":      "Un-archived an episode",
+	"task.list":              "Opened an episode's tasks", // S21
+	"task.create":            "Added a task",
+	"task.update":            "Completed or re-opened a task",
+	"asa.add":                "Added the anaesthetist's ASA grade", // S44b
+	"asa.error":              "Marked an anaesthetist's ASA grade entered in error",
+	"observation.list":       "Opened an episode's clinical records", // S46, renamed in S73
+	"observation.add":        "Recorded a clinical record entry",
+	"observation.correct":    "Corrected a clinical record value",
+	"observation.error":      "Marked a clinical record value entered in error",
+	"observation.entryError": "Marked a clinical record entry entered in error",
+	"proms.list":             "Opened an episode's PROMs",             // S57
+	"proms.opt_out":          "Stopped an episode's PROMs follow-ups", // S58, PRM-04
+	"proms.resume":           "Started an episode's PROMs follow-ups again",
+	"proms.report":           "Opened the PROMs report",         // S59, PRM-06
+	"assessment.list":        "Opened an episode's assessments", // S47
+	"assessment.add":         "Added an assessment",
+	"assessment.save":        "Saved an assessment's answers",
+	"assessment.confirm":     "Confirmed an assessment",
+	"information.list":       "Opened an episode's Information", // S36
+	"information.add":        "Added Information to an episode",
+	"information.remove":     "Removed Information from an episode",
+	"file.list":              "Opened an episode's files", // S50
+	"file.upload_url":        "Started uploading a file",
+	"file.upload":            "Added a file",
+	"file.download":          "Downloaded a file",
+	"file.visibility":        "Shared or stopped sharing a file",
+	"file.remove":            "Removed a file",
+	"document.print":         "Printed or downloaded a document", // S55; the row names the template: printedLabel
+	"answers.view":           "Opened the answers",
+	"answers.save":           "Saved the clinician's answers",
+	"review.complete":        "Completed the HQ review",
+	"invite.resend":          "Resent the patient's invite",
+	"invite.send":            "Sent the patient's invite early", // S61: the care pathway was still to send it
+	"behalf.view":            "Opened the patient's HQ to fill in for them",
+	"behalf.save":            "Saved answers for the patient",
+	"behalf.submit":          "Sent the HQ for the patient",
+	"behalf.prefill":         "Checked pre-filled answers with the patient", // S25–S28: the opening card's button, before S29
 	// S29: each of the opening card's buttons has its own action (prefillChoice), by staff and by the patient.
 	"behalf.prefill_check_each":    "Checked each pre-filled answer with the patient",
 	"behalf.prefill_still_correct": "Confirmed pre-filled answers with the patient",
