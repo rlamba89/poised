@@ -12,8 +12,13 @@ export function GeneralNotes({ path, events, onAdded, readOnly = false }: {
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
+  // A comment can't be deleted, so a second press while the first is being saved does nothing
+  // (S67 test report 2: a double-click saved it twice).
   const save = async () => {
+    if (saving) return;
+    setSaving(true);
     try {
       await api(`${path}/notes`, { method: "POST", body: JSON.stringify({ text }) });
       setText("");
@@ -22,6 +27,8 @@ export function GeneralNotes({ path, events, onAdded, readOnly = false }: {
       onAdded();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -42,7 +49,7 @@ export function GeneralNotes({ path, events, onAdded, readOnly = false }: {
               works only inside a window). */}
           <Textarea aria-label="Comment" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} autoFocus />
           <Group gap="xs">
-            <Button size="xs" onClick={save} disabled={!text.trim()}>Save comment</Button>
+            <Button size="xs" onClick={save} loading={saving} disabled={!text.trim()}>Save comment</Button>
             <Button size="xs" variant="default" onClick={() => setAdding(false)}>Cancel</Button>
           </Group>
         </Stack>

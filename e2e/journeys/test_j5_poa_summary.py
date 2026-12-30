@@ -72,13 +72,13 @@ def test_poa_summary_shows_both_tabs_and_records_status_and_comments(page: Page,
     # A comment is added to General notes.
     notes.get_by_role("button", name="Add comment").click()
     notes.get_by_role("textbox", name="Comment").fill("Made-up comment: fit for surgery.")
-    notes.get_by_role("button", name="Save comment").click()
+    notes.get_by_role("button", name="Save comment").dblclick()  # a double-click saves it once (S67 test report 2)
     expect(notes.get_by_text("Made-up comment: fit for surgery.", exact=True)).to_be_visible()
 
     # Both are kept after a reload.
     page.reload()
     expect(page.get_by_role("combobox", name="Episode status")).to_have_value("POA complete")
-    expect(notes.get_by_text("Made-up comment: fit for surgery.", exact=True)).to_be_visible()
+    expect(notes.get_by_text("Made-up comment: fit for surgery.", exact=True)).to_have_count(1)
     expect(notes.get_by_text("Status changed to POA complete", exact=True)).to_be_visible()
 
 
