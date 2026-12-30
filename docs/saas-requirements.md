@@ -28,7 +28,7 @@ Drafted 2 Oct 2026 with Rahul and revised the same day after his answers. Status
 | A-12 | Staff sign-in | Clinicians sign in as hospital staff, with MFA, through **Amazon Cognito** (a staff user pool). | Agreed |
 | A-13 | SMS / email | **AWS:** SES for email, and AWS End User Messaging (SNS) for SMS. | Agreed |
 | A-14 | Virus scanning | **None.** This is an accepted risk; the mitigations are in section 9. | Agreed |
-| A-15 | Files and messaging | Max **25 MB** per file. **No messaging** between patients and clinicians yet. | Agreed |
+| A-15 | Files and messaging | Max **25 MB** per file. ~~**No messaging** between patients and clinicians yet.~~ Two-way messages are planned (30 Dec, plan C11). | Agreed; messaging reversed 30 Dec 2026 |
 | A-16 | Infrastructure and delivery | **AWS CDK in Python**, deployed by **AWS CodePipeline**. No SAM, and the incumbent's architecture isn't the reference. | Agreed |
 | A-17 | MMSE | Not now. | Agreed |
 | A-18 | Licensed instruments | **Build them now** (EQ-5D-5L, Oxford Hip and Knee Scores). Licence costs are decided later and can be a paid add-on. Each is **opt-in, set when a trust or hospital is added**: a trust opts in or out, and each hospital can follow the trust or decide differently (PRM-08). Licensors aren't contacted for now. | Agreed |

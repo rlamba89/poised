@@ -33,9 +33,17 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 30 Dec 2026: clinical records, not a blood-test feature (Rahul)
+
+- **Anything a hospital records more than once goes in a "box" on the episode** ([S73](sessions/S73-clinical-records/brief.md)): a box has a name and lines, every entry has its date and stays, and the entries are read side by side in one table with High, Low and the change. Observations becomes the first box and blood results the second; then trusts make their own (S74). **Why:** Rahul first asked why the HQ couldn't hold blood results. It locks once the review is complete and keeps one value per question, while hospitals want the second result as well as the first, with both dates.
+- **The HQ is what the patient tells us, once; clinical records are what the hospital measures, as often as needed.**
+- **Trust admins make the boxes; any clinician at the hospital adds entries.** A line that a score uses keeps a fixed name and unit; a trust may change only its ranges.
+- **High or Low is shown and holds nothing up.** A line may have its own range for men and for women; with no recorded male or female sex, neither is shown.
+
 ### 30 Dec 2026: feature work before the safety file (Rahul)
 
 - **S68 (the clinical safety file) waits; features come first.** Rahul has already arranged the clinical safety officer, so S68's one question is answered when it's planned. Nothing else in C10 changes: S69–S72 still wait until a first customer is close.
+- **The features, in order: blood results, digital consent, the patient experience report, two-way messages, appointment booking, NHS login, then the HQ in the NHS App** ([plan C11](plans/c11-patient-services.md), S73–S82 proposed). It reverses A-15's "no messaging". **NHS login is the sign-on the NHS App needs too**: we can build it on NHS login's test environment now, but it goes live only with an NHS customer, the safety file and a pen test.
 
 ### 30 Dec 2026: four small fixes after S67
 
