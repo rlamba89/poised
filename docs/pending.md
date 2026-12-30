@@ -57,6 +57,99 @@ docker compose up -d --force-recreate db
 
 ## 3. Small gaps in what's built
 
+### From S67's build (29 Dec; [build notes](sessions/S67-accessibility-phones/build-notes.md); none blocking)
+
+- **An HQ's own Question Set and a PROMs section can carry the same name.** The Oxford Hip Score
+  reads "Your hip" to the patient, and `e2e/data/hip-hq.json` has a Question Set called "Your hip",
+  so the patient would see two cards with one name. Names are unique nowhere in the product, so this
+  is allowed; the journeys tell the two apart with the `hq-sets` and `hq-proms` boxes.
+- **The authoring tool isn't covered by the accessibility check.** Rahul's answer (29 Dec) holds it
+  to "works by keyboard" only, so `features/editor`, the Rules page and the Preview are left out of
+  the axe journey. If the editor ever reaches more than a few trained authors, add them.
+- **The accessibility statement has four blanks only Rahul can fill in** (where it is published, the
+  contact route and how fast we answer, the dates, and the line about an independent test), and
+  nothing in the app shows it yet ([accessibility-statement.md](accessibility-statement.md)).
+- **One axe rule is excluded, in one place, and the statement says so:** Mantine draws a dropdown's
+  options in a scrolling box whose items carry no `tabindex`, because the combobox keeps the focus
+  and names the active option (`aria-activedescendant`). The exclusion is written in `e2e/axe.py`'s
+  one call with its reason, and the keyboard-only hand check is what really checks a dropdown.
+- **The copyright line of a PROMs instrument is still not printed on the patient's form** (already a
+  go-live item below, "From S56's build"). With the official name no longer on the patient's pages
+  (S67), it is worth doing with the licences.
+- **Checks S67 asks Rahul to make by hand:** VoiceOver on the patient's form, a real phone, real
+  Safari printing, the rule under a PDF title against a "y" on paper (a unit test holds the gap
+  against the font's own metrics, but nobody has looked at a printed page), and one pass with
+  **Chrome's own zoom control** at 200 % (test report 1 did it as a halved CSS viewport in
+  Playwright, because the extension could not set the browser's zoom).
+- **The staff top bar scrolls sideways in a narrow window, or past about 175 % zoom, instead of
+  reflowing** (test report 1, exploring): the name, role badge and Sign out are sticky at the right
+  edge and the section links slide under them, so a link can be partly hidden. It is deliberate (S08
+  test report 2; S65 test report 1, finding 1: Sign out was off the screen), it keeps every control
+  reachable, and no patient sees it - the **accessibility statement** now names it as a known gap
+  rather than promising otherwise. Making it wrap is a later choice, not a fault to fix quietly.
+- **`make e2e` can lose one journey to the local database's size.** J9's `page.goto` of an episode
+  page timed out after 30 s in S67's first full run and passed on its own straight after; nothing in
+  S67 touches how that page loads, and the same shape is noted under S62's verification and S64's
+  round 4.
+- **A network may ask for only 10 sign-in links an hour** (PAT-11) and one `make e2e` uses several,
+  so two runs in the same hour can refuse one. `curl -X DELETE
+  http://localhost:3000/api/qa/rate-limits` clears the count (capture mode only); it is written in
+  [e2e/README.md](../e2e/README.md) and in S67's test plan.
+- **The accessibility check is only as good as the moment it reads the page.** `e2e/axe.py`'s
+  `settle` waits for ten still frames in a row, which is what keeps a half-drawn dialog from being
+  read as grey on grey; if a new page animates some other way, read a failure's Playwright trace
+  before believing the colours it reports.
+- **axe cannot see a colour SurveyJS draws a pseudo-element behind** (test report 1, F2: eleven nodes
+  on Validate come back *incomplete*, not failed). `apps/web/src/globals.test.ts` holds the colours
+  we write by hand; anything SurveyJS itself colours is still only covered by eye.
+
+### From S67's test reports (30 Dec; [report 1](sessions/S67-accessibility-phones/test-report-1.md), [report 2](sessions/S67-accessibility-phones/test-report-2.md); none blocking, none new in S67)
+
+- **An episode page reads itself twice on every load** (both reports): two `GET …/episodes/{eid}` and
+  two `…/hq`, all 200, so two audit rows per view. The same shape as the staff pages' double fetch
+  below (React's development double effect); check it in a production build before chasing it.
+- **Pressing Back inside a form that opens in the page drops the focus to the body** instead of
+  giving it back to the control that opened the form (the status dropdown, Add comment, Re-open HQ
+  review). The mirror image of S67's `autoFocus` fix, and the same one-Tab cost. Cosmetic.
+- **A very long unbroken word makes one card scroll sideways:** a General note with a 120-character
+  run of letters gives that card `scrollWidth` 1000 against `clientWidth` 926. The **page** doesn't
+  scroll, so it isn't the Reflow failure WCAG 1.4.10 is about, and no real clinical note does it.
+  Cosmetic; an `overflow-wrap` on the note would end it.
+- **SurveyJS's empty-list text tells a keyboard user to click.** The patient's "Your allergies" and
+  "Medicines you take regularly" read *"Click the button below to add a new entry."* when empty. It
+  is the library's own string; overriding it is a translation entry, not a code change.
+- **The Episodes table scrolls sideways at 320 px and 390 px** (`scrollWidth` 885 either way), as it
+  does at 200 % zoom. A data table is an explicit exception to WCAG 1.4.10 Reflow, and the episode
+  page and the POA Summary reflow in full at both widths. Nothing to fix; paging or a card layout for
+  the list is a later choice.
+- **A full `make e2e` leaves Hospital A1 with no PROMs opt-ins.** The journeys set and clear trust and
+  hospital settings as they go, so PROMs, EQ-5D-5L and the Oxford Hip Score must be switched on again
+  before testing anything PROMs. Worth knowing for every tester, not only S67's.
+
+### From S67's verification (30 Dec; [verify.md](sessions/S67-accessibility-phones/verify.md); none blocking)
+
+- **A filled button's *hover* colour still misses AA.** S67's ink table in
+  `apps/web/src/theme.ts` overrides `--mantine-color-<c>-filled`, `-text`, `-light-color` and
+  `-outline`, but **not `--mantine-color-<c>-filled-hover`**, which Mantine still derives as the
+  shade above the primary one. Read from the running app: orange hover `#e8590c` is **3.58:1** on
+  white, yellow `#f08c00` **2.48:1**, green `#2f9e44` **3.45:1**, teal `#099268` **3.95:1** (red
+  `#e03131` scrapes 4.51:1; blue, grape, grey and brand pass comfortably). Two filled buttons on
+  pages held to AA use one of them — **"Create anyway"** (orange,
+  `apps/web/src/features/episodes/NewEpisodePage.tsx:235`) and **"Save anyway"** (yellow,
+  `apps/web/src/features/episodes/ObservationsPanel.tsx:110`) — so white-on-colour drops below
+  4.5:1 while the pointer is on them. **Nothing regressed:** before S67 both failed at rest *and*
+  on hover; S67 fixed the rest state only. axe reads a page at rest and `globals.test.ts` reads
+  `globals.css`, so neither can see it. *Fix:* add `-filled-hover` to the ink table (a shade or two
+  darker than the ink, so the button still lifts on hover) and extend `globals.test.ts` or a small
+  theme test to the hover token.
+- **The number box's `spinbutton` role was not looked at in C10's accessibility review.** S67's
+  brief names it under "What exists today" and the answer of 14 Nov (below, "For Rahul / C10
+  accessibility") was "keep it; check it in C10's accessibility review" — S67 *is* that review, and
+  neither the build notes nor the test reports say what was concluded. `lib/numberBoxes.ts` still
+  leaves every number answer an `<input type="number">` (so a screen reader announces a spin button)
+  while suppressing Up/Down. It belongs with **T-20, the VoiceOver hand check**: whoever runs that
+  should say whether the announcement misleads, and the answer go here.
+
 ### From S64's build (24–27 Dec; [build notes](sessions/S64-retention/build-notes.md); none blocking)
 
 - **The retention period is one number for the whole trust, and the clock doesn't know the
@@ -1379,12 +1472,12 @@ docker compose up -d --force-recreate db
 ### From S62 (22 Dec; the walkthrough's cosmetic leftovers, not built)
 
 - **The library's disclosures need a clinician's yes before go-live** (made up; [S62's brief](sessions/S62-walkthrough-fixes/brief.md)), above all "any regular medicine holds auto-triage", which sends most older patients to a person.
-- The auto-triage card says why the patient was moved on, not what they answered.
-- The POA Summary's first tab reads "Validated summary" for an auto-triaged episode too; the note under it says nobody validated it.
-- Patients see the questionnaire's own name ("EQ-5D-5L").
-- Pathway editor: "With the HQ (before the operation)" is cut short in its box.
-- Admitting a patient months before the planned date gives no warning.
-- The PDF title's rule touches the tail of a "y".
+- **Built in S67** (the card lists the suggested ASA from the patient's own answers): ~~The auto-triage card says why the patient was moved on, not what they answered.~~
+- **Built in S67** (the tab reads "Clinician's summary" until a Question Set is validated): ~~The POA Summary's first tab reads "Validated summary" for an auto-triaged episode too; the note under it says nobody validated it.~~
+- **Built in S67** (patients read "Your health today", "Your hip" and "Your knee"; staff still see the official name): ~~Patients see the questionnaire's own name ("EQ-5D-5L").~~
+- **Built in S67** (the option reads "With the HQ"): ~~Pathway editor: "With the HQ (before the operation)" is cut short in its box.~~
+- **Built in S67** (past 30 days before the planned date the admission form warns, and the move still goes through): ~~Admitting a patient months before the planned date gives no warning.~~
+- **Built in S67** (the gap is 10 pt, held against the font's own metrics by a unit test): ~~The PDF title's rule touches the tail of a "y".~~
 
 ### From S62's test report 1 (22 Dec; all 18 cases passed, these came from exploring)
 
