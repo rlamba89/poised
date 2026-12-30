@@ -8,5 +8,8 @@
   ],
   "scripts": {
     "evaluate": "npm run serve -w apps/evaluate"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1"
   }
 }
