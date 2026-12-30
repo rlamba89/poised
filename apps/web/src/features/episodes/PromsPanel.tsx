@@ -97,7 +97,7 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
         <Stack gap={0} mt="xs" data-testid="proms-result">
           {f.result
             ? resultLines(f.result, valueSet).map((line) => <Text key={line} size="sm">{line}</Text>)
-            : <Text size="sm" c="orange.8">The score couldn&apos;t be worked out. The answers are kept.</Text>}
+            : <Text size="sm" c="orange">The score couldn&apos;t be worked out. The answers are kept.</Text>}
         </Stack>
       )}
     </Card>
@@ -111,7 +111,7 @@ export function PromsPanel({ path, episode, proms, onChanged }: {
       )}
       <Stack gap="sm">
         {baselines.map(row)}
-        {note && <Text size="sm" c="orange.8" data-testid="proms-baseline-note">{note}</Text>}
+        {note && <Text size="sm" c="orange" data-testid="proms-baseline-note">{note}</Text>}
         {followUps.length > 0 && (
           <>
             <Title order={5} mt="xs">Questionnaires with a date</Title>

@@ -345,7 +345,7 @@ function SameAsRow({ c, onAdopt, lossesFor }: { c: Candidate; onAdopt: (c: Candi
             </Badge>
           )}
           {!c.compatible && (
-            <Text size="xs" c="orange.8" data-testid="candidate-reason">
+            <Text size="xs" c="orange" data-testid="candidate-reason">
               {c.reason}
             </Text>
           )}

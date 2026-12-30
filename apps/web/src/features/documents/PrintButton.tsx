@@ -34,7 +34,7 @@ export function PrintButton({ base, path }: { base: string; path: string }) {
   return (
     <Stack gap={4} align="flex-end">
       <Button leftSection={<IconPrinter size={16} />} onClick={open} loading={busy}>Print</Button>
-      {error && <Text size="sm" c="red.8" role="alert">{error}</Text>}
+      {error && <Text size="sm" c="red" role="alert">{error}</Text>}
     </Stack>
   );
 }

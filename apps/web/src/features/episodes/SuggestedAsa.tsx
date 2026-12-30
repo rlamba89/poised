@@ -13,7 +13,7 @@ export function SuggestedAsaBlock({ asa, link }: { asa: Suggested | undefined; l
   }
   return (
     <Stack gap={4} data-testid="suggested-asa">
-      <Text fw={700} c="blue.9">{asaHeading(asa)}</Text>
+      <Text fw={700} c="blue">{asaHeading(asa)}</Text>
       <List size="sm">
         {asa.reasons.map((r) => (
           <List.Item key={r.text}>{link ? link(r) : r.text}</List.Item>

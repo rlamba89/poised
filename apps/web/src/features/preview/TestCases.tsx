@@ -118,7 +118,7 @@ export function TestCases(props: {
                     <Text key={`m${x}`} size="xs" c="red">− expected, not produced: {x}</Text>
                   ))}
                   {r.unexpected.map((x) => (
-                    <Text key={`u${x}`} size="xs" c="orange.8">+ produced, not expected: {x}</Text>
+                    <Text key={`u${x}`} size="xs" c="orange">+ produced, not expected: {x}</Text>
                   ))}
                 </Stack>
               )}

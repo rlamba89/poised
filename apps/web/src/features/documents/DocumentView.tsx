@@ -30,7 +30,7 @@ function Block({ block: b }: { block: DocBlock }) {
   }
   return (
     <Stack gap="xs">
-      <Title order={4} c="blue.9">{b.title}</Title>
+      <Title order={4} c="blue">{b.title}</Title>
       {b.empty ? <Text size="sm" c="dimmed" data-testid="doc-empty">{b.empty}</Text> : <Body block={b} />}
     </Stack>
   );

@@ -31,7 +31,7 @@ export function DocumentsButton({ base, path }: { base: string; path: string }) 
       {open && (
         <Paper withBorder shadow="sm" p="sm" data-testid="documents-list" style={{ position: "absolute", right: 0, zIndex: 5, minWidth: 240 }}>
           <Stack gap={6}>
-            {error && <Text size="sm" c="red.8">{error}</Text>}
+            {error && <Text size="sm" c="red">{error}</Text>}
             {!error && !list && <Text size="sm" c="dimmed">Loading…</Text>}
             {list?.length === 0 && <Text size="sm" c="dimmed">This hospital has no document templates yet.</Text>}
             {list?.map((t) => (

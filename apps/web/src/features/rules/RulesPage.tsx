@@ -205,7 +205,7 @@ export function RulesPage({ base, questionnaireId }: { base: string; questionnai
                     {r && !r.pass && open === tc.id && (
                       <Stack gap={2} mt={4} pl="sm">
                         {r.missing.map((x) => <Text key={`m${x}`} size="xs" c="red">− expected, not produced: {x}</Text>)}
-                        {r.unexpected.map((x) => <Text key={`u${x}`} size="xs" c="orange.8">+ produced, not expected: {x}</Text>)}
+                        {r.unexpected.map((x) => <Text key={`u${x}`} size="xs" c="orange">+ produced, not expected: {x}</Text>)}
                       </Stack>
                     )}
                   </Card>

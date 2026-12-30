@@ -178,21 +178,21 @@ export function StaffPage() {
                     <Stack gap={4} align="flex-end">
                       {!editable && <Text size="xs" c="dimmed">View only</Text>}
                       {editable && <>
-                      <Button size="compact-xs" variant="subtle" aria-label={`Give ${p.name} more access`} onClick={() => open({ kind: "add", person: p })}>
+                      <Button size="compact-xs" variant="subtle" aria-label={`Add access for ${p.name}`} onClick={() => open({ kind: "add", person: p })}>
                         Add access
                       </Button>
                       {p.status !== "active" && (
-                        <Button size="compact-xs" variant="subtle" onClick={() => resend(p)} aria-label={`Send ${p.name} a new invitation`}>
+                        <Button size="compact-xs" variant="subtle" onClick={() => resend(p)} aria-label={`Resend invite to ${p.name}`}>
                           Resend invite
                         </Button>
                       )}
                       {p.status === "active" && (
-                        <Button size="compact-xs" variant="subtle" aria-label={`Sign ${p.name} out everywhere`}
+                        <Button size="compact-xs" variant="subtle" aria-label={`Sign out everywhere for ${p.name}`}
                           onClick={() => open({ kind: "signOut", person: p })}>
                           Sign out everywhere
                         </Button>
                       )}
-                      <Button size="compact-xs" variant="subtle" color="red" aria-label={`Remove ${p.name} from ${trust.name}`}
+                      <Button size="compact-xs" variant="subtle" color="red" aria-label={`Remove from trust: ${p.name} (${trust.name})`}
                         onClick={() => open({ kind: "removePerson", person: p })}>
                         Remove from trust
                       </Button>

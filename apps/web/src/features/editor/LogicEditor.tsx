@@ -168,7 +168,7 @@ function OptionLogic({ doc, el, readOnly, change }: { doc: ChapterJson; el: Elem
               <div style={{ minWidth: 0 }}>
                 <Text size="sm">{o.text}</Text>
                 {d ? (
-                  <Text size="xs" c="orange.8" component="div" style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                  <Text size="xs" c="orange" component="div" style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                     <IconGitBranch size={12} /> <DisplaysWhen condition={d} compact />
                   </Text>
                 ) : (

@@ -67,7 +67,7 @@ def test_an_admin_invites_a_clinician_who_sees_only_their_hospital_then_loses_ac
         # Ada sees the invite accepted, then removes her.
         page.reload()
         expect(page.get_by_role("row", name=name)).to_contain_text("Active")
-        page.get_by_role("button", name=f"Remove {name} from Trust A").click()
+        page.get_by_role("button", name=f"Remove from trust: {name}").click()  # S67: the label begins with the words on the button
         page.get_by_role("dialog").get_by_role("button", name="Remove").click()
         expect(page.get_by_role("status")).to_contain_text(f"{name} no longer has access to Trust A")
         expect(page.get_by_role("row", name=name)).to_have_count(0)
@@ -163,7 +163,7 @@ def test_someone_can_work_at_several_hospitals_of_a_trust(page: Page, browser: B
     zoe_id = ada.invite(email, name, a1_id(ada), "clinician")["userId"]
     try:
         open_staff(page, sign_in(page.context, "Ada Admin"))
-        page.get_by_role("button", name=f"Give {name} more access").click()
+        page.get_by_role("button", name=f"Add access for {name}").click()
         dialog = page.get_by_role("dialog")
         expect(dialog).to_contain_text(email)
         pick(page, "Access", "Hospital A2")

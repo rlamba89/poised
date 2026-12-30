@@ -110,7 +110,7 @@ def test_an_admin_signs_someone_out_everywhere(page: Page, browser: Browser, bas
         base = sign_in(page.context, "Ada Admin")
         page.goto(f"{base}/staff")
         row = page.get_by_role("row", name="Cara Clinician")
-        row.get_by_role("button", name="Sign Cara Clinician out everywhere").click()
+        row.get_by_role("button", name="Sign out everywhere for Cara Clinician").click()
         dialog = page.get_by_role("dialog")
         dialog.get_by_role("button", name="Sign out everywhere").click()
         expect(page.get_by_role("status")).to_contain_text("Cara Clinician has been signed out of")

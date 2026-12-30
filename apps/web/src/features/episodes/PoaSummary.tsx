@@ -33,7 +33,7 @@ import { hospitalBmiRow } from "./observations";
 import { poaLines, useAssessments } from "./assessments";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
 import { restoreSpot, saveSpot, takeSpot, validateAt } from "./jump";
-import { poaSetMarks, type PoaSetMarks } from "./poaDraft";
+import { poaSetMarks, validatedTabName, type PoaSetMarks } from "./poaDraft";
 import { sessionStore } from "@/lib/chunkError";
 import { SaveError, isStale, StatusControl } from "./StatusControl";
 import { asaRequirement, triageStamp } from "./status";
@@ -107,7 +107,7 @@ export default function PoaSummary({ base, episodeId }: { base: string; episodeI
           )}
           <Tabs value={tab} onChange={(v) => setTab((v as Tab) ?? "validated")}>
             <Tabs.List>
-              <Tabs.Tab value="validated">Validated summary</Tabs.Tab>
+              <Tabs.Tab value="validated">{validatedTabName(hq.clinician)}</Tabs.Tab>
               <Tabs.Tab value="patient">Patient answers</Tabs.Tab>
             </Tabs.List>
           </Tabs>
@@ -191,7 +191,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
 
       <Accordion multiple defaultValue={["notes", ...sets.map((s) => s.id), "asa", "files"]} chevronPosition="right" variant="default">
         <Accordion.Item value="notes">
-          <Accordion.Control><Title order={4} c="blue.9">General notes</Title></Accordion.Control>
+          <Accordion.Control><Title order={4} c="blue">General notes</Title></Accordion.Control>
           <Accordion.Panel>
             <GeneralNotes path={path} events={events} onAdded={onChanged} readOnly={e.status === "archived" || !editable} />
           </Accordion.Panel>
@@ -199,7 +199,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
 
         {sets.map((s) => (
           <Accordion.Item key={s.id} value={s.id} data-testid={`poa-set-${s.name}`}>
-            <Accordion.Control><Title order={4} c="blue.9">{s.name}</Title></Accordion.Control>
+            <Accordion.Control><Title order={4} c="blue">{s.name}</Title></Accordion.Control>
             <Accordion.Panel>
               <SetSection set={s} byLine={byLine(validated, e, hq, s.id)} validated={validated} answerLink={answerLink(path, episodeId, s.id)} path={path}
                 marks={poaSetMarks(validated, hq.clinician[s.id])} />
@@ -208,7 +208,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
         ))}
 
         <Accordion.Item value="asa">
-          <Accordion.Control><Title order={4} c="blue.9">Pre operative assessment ASA grades</Title></Accordion.Control>
+          <Accordion.Control><Title order={4} c="blue">Pre operative assessment ASA grades</Title></Accordion.Control>
           <Accordion.Panel>
             <Stack>
               {/* Each reason is a link to its question, as the other answers are (S27). */}
@@ -225,7 +225,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
 
         {files.view !== "off" && (
           <Accordion.Item value="files" data-testid="poa-files-section">
-            <Accordion.Control><Title order={4} c="blue.9">Files</Title></Accordion.Control>
+            <Accordion.Control><Title order={4} c="blue">Files</Title></Accordion.Control>
             <Accordion.Panel>
               <FilesList files={files} />
             </Accordion.Panel>
@@ -293,7 +293,7 @@ export function SetSection({ set, byLine, validated, answerLink = plainAnswer, p
   const fresh = startedFreshText(set.prefill, formatDay);
   return (
     <Stack gap="lg">
-      {marks.note && <Text size="sm" fw={600} c="orange.8" data-testid="poa-not-validated">{marks.note}</Text>}
+      {marks.note && <Text size="sm" fw={600} c="orange" data-testid="poa-not-validated">{marks.note}</Text>}
       {choice && <Text size="sm" c="dimmed" data-testid="poa-prefill-choice">{choice}</Text>}
       {fresh && <Text size="sm" c="dimmed" data-testid="poa-started-fresh">{fresh}</Text>}
       {set.pages.map((p) => (
@@ -301,7 +301,7 @@ export function SetSection({ set, byLine, validated, answerLink = plainAnswer, p
           {/* One block per Clinical Summary, with its own title, notes and comments (S32). */}
           {p.blocks.map((b) => (
             <Stack key={b.name} gap={4} mb="sm" data-testid={`poa-summary-${b.title}`}>
-              <Text fw={700} c="blue.9">{b.title}</Text>
+              <Text fw={700} c="blue">{b.title}</Text>
               <Text size="xs" c="dimmed">{byLine}</Text>
               {b.notes.map((n) => (
                 <Group key={n.text} gap={6}>
@@ -323,7 +323,7 @@ export function SetSection({ set, byLine, validated, answerLink = plainAnswer, p
           ))}
           {p.captures.map((c) => (
             <Stack key={c.questionId} gap={4} mb="sm">
-              <Text fw={700} c="blue.9">{answerLink(c.questionId, "capture", c.title)}</Text>
+              <Text fw={700} c="blue">{answerLink(c.questionId, "capture", c.title)}</Text>
               <Text size="xs" c="dimmed">{byLine}</Text>
               <Capture capture={c} path={path} />
             </Stack>

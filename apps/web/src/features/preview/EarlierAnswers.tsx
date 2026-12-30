@@ -42,7 +42,7 @@ export function EarlierAnswers(props: { earlier: ChapterJson | null; keys: strin
     <Alert color="blue" icon={<IconArrowBackUp size={16} />} mb="md" p="sm" data-testid="earlier-answers">
       <Text size="sm">Uses answers from earlier Question Sets, which count as unanswered here. To try them, give them below.</Text>
       {hidden.length > 0 && (
-        <Text size="sm" c="orange.8" mt={4} data-testid="earlier-hidden">
+        <Text size="sm" c="orange" mt={4} data-testid="earlier-hidden">
           The sample patient wouldn&apos;t see {hidden.map((n) => `“${n}”`).join(", ")}, so {hidden.length === 1 ? "its" : "their"} answers don&apos;t count.
         </Text>
       )}

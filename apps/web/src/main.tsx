@@ -8,7 +8,7 @@ import { routes } from "./routes";
 import { loadConfig } from "./lib/config";
 import { reloadWhenRestored } from "./lib/restore";
 import { plainNumberBoxes } from "./lib/numberBoxes";
-import { theme } from "./theme";
+import { cssVariablesResolver, theme } from "./theme";
 
 // Back to a page kept in the browser's back/forward cache reloads it, so a signed-out person's
 // screen is never shown again from memory (S12 test report 1, finding 1).
@@ -23,7 +23,7 @@ const router = createBrowserRouter(routes);
 function render() {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <MantineProvider theme={theme}>
+      <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver}>
         <RouterProvider router={router} />
       </MantineProvider>
     </StrictMode>,

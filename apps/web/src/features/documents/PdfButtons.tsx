@@ -86,7 +86,7 @@ export function PdfButtons({ path, template, episode: e, blocks }: {
       <Text size="xs" c="dimmed" ta="right" data-testid="pdf-help">
         Download PDF saves this document as a PDF file. Print opens the same PDF in a new tab: print it from there.
       </Text>
-      {error && <Text size="sm" c="red.8" role="alert" ta="right">{error}</Text>}
+      {error && <Text size="sm" c="red" role="alert" ta="right">{error}</Text>}
     </Stack>
   );
 }

@@ -104,8 +104,8 @@ export function TemplateEditor({ apiPath, pagePath, templateId, support }: { api
         </Group>
         {!readOnly && (
           <Group gap="sm">
-            {changed && <Text size="sm" c="orange.8" data-testid="unsaved">Unsaved changes</Text>}
-            {savedNote && !changed && <Text size="sm" c="teal.8" data-testid="saved">Saved</Text>}
+            {changed && <Text size="sm" c="orange" data-testid="unsaved">Unsaved changes</Text>}
+            {savedNote && !changed && <Text size="sm" c="teal" data-testid="saved">Saved</Text>}
             <Button onClick={save} disabled={!changed || problems.length > 0 || !name.trim() || saving}>Save</Button>
           </Group>
         )}
