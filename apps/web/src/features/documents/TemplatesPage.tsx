@@ -94,8 +94,9 @@ export function TemplatesPage({ apiPath, pagePath, platform, support }: { apiPat
           <Stack gap="sm">
             <Text fw={600}>{form.from ? `Copy “${form.from}”` : "New template"}</Text>
             {formError && <Alert color="red">{formError}</Alert>}
+            {/* autoFocus, not data-autofocus: this form is in the page, not a window (S67). */}
             <TextInput label="Name" placeholder="For example: GP letter" value={form.name} maxLength={100}
-              onChange={(e) => setForm({ ...form, name: e.currentTarget.value })} data-autofocus />
+              onChange={(e) => setForm({ ...form, name: e.currentTarget.value })} autoFocus />
             {!platform && (
               <NativeSelect label="For" data={forChoices} value={form.hospital} onChange={(e) => setForm({ ...form, hospital: e.currentTarget.value })} />
             )}

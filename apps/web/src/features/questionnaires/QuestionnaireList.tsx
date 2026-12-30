@@ -1,14 +1,15 @@
 // FRM-01 list, FRM-04 create, FRM-06 delete. Laid out like the incumbent's questionnaire list.
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useDebouncedValue } from "@mantine/hooks";
 import {
-  ActionIcon, Alert, Badge, Button, Drawer, Group, Menu, Modal, Pagination, Stack, Table, Text, Textarea, TextInput, Title,
+  ActionIcon, Alert, Anchor, Badge, Button, Drawer, Group, Menu, Modal, Pagination, Stack, Table, Text, Textarea, TextInput, Title,
 } from "@mantine/core";
 import { IconDots, IconEye, IconPencil, IconPlus, IconSearch, IconTrash } from "@tabler/icons-react";
 import { api } from "@/lib/api";
 import { canChange, useHospital, useMe } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
+import { rowOpens } from "@/lib/rows";
 
 type Row = {
   id: string;
@@ -96,10 +97,12 @@ export function QuestionnaireList({ base }: { base: string }) {
                 q.status === "draft" && ((q.createdBy === me.user.id && canEdit(q)) || canChange(here, q.hospitalId, "admin"));
               const editing = q.status === "draft" && canEdit(q);
               return (
-                <Table.Tr key={q.id} onClick={open} style={{ cursor: "pointer" }}>
+                // The row opens with the mouse, and its name is a real link, so a keyboard
+                // reaches it too (S67 test report 1, F1; WCAG 2.1.1).
+                <Table.Tr key={q.id} onClick={(ev) => { if (rowOpens(ev.target as HTMLElement)) open(); }} style={{ cursor: "pointer" }}>
                   <Table.Td>
                     <Group gap="xs">
-                      <Text fw={700}>{q.name}</Text>
+                      <Anchor component={Link} to={`${base}/questionnaires/${q.id}`} fw={700}>{q.name}</Anchor>
                       {q.checkin && <Badge variant="outline" color="grape" size="sm">Check-in</Badge>}
                     </Group>
                     {q.description && <Text size="sm" c="dimmed">{q.description}</Text>}

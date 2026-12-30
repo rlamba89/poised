@@ -16,5 +16,6 @@
     "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src"],
-  "exclude": ["node_modules"]
+  // globals.test.ts reads the stylesheet from disk, so it is checked with tsconfig.node.json.
+  "exclude": ["node_modules", "src/globals.test.ts"]
 }

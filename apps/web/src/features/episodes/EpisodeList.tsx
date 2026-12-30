@@ -12,11 +12,12 @@
 // ticked (?archived=1 in the URL) or the status filter asks for Archived.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Alert, Badge, Button, Checkbox, Group, SegmentedControl, Select, Stack, Table, Tabs, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Checkbox, Group, SegmentedControl, Select, Stack, Table, Tabs, Text, Title } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { api } from "@/lib/api";
 import { canEdit, hospitalBase, useHospital } from "@/lib/auth";
 import { formatDateTime, formatOptionalDate } from "@/lib/format";
+import { rowOpens } from "@/lib/rows";
 import { openTaskCount } from "./tasks";
 import { patientName, STATUS_COLORS, STATUS_LABELS, type EpisodeRow, type EpisodeStatus } from "./types";
 
@@ -67,6 +68,8 @@ export function EpisodeList({ base }: { base: string }) {
     setParams(next);
   };
   const tab = tabs?.find((t) => t.key === worklist);
+  // Every row goes to its episode at its own hospital, as every trust-wide list does.
+  const episodeHref = (e: ListRow) => `${hospitalBase(trust.id, e.hospitalId)}/episodes/${e.id}`;
 
   return (
     <Stack>
@@ -131,9 +134,12 @@ export function EpisodeList({ base }: { base: string }) {
           </Table.Thead>
           <Table.Tbody>
             {rows.map((e) => (
-              <Table.Tr key={e.id} onClick={() => navigate(`${hospitalBase(trust.id, e.hospitalId)}/episodes/${e.id}`)} style={{ cursor: "pointer" }}>
+              // The row opens with the mouse as it always has, and the patient's name is a real
+              // link, so a keyboard reaches it with Tab and opens it with Enter (S67 test report 1,
+              // F1; WCAG 2.1.1). rowOpens keeps the row from navigating a second time.
+              <Table.Tr key={e.id} onClick={(ev) => { if (rowOpens(ev.target as HTMLElement)) navigate(episodeHref(e)); }} style={{ cursor: "pointer" }}>
                 <Table.Td>
-                  <Text fw={700}>{patientName(e)}</Text>
+                  <Anchor component={Link} to={episodeHref(e)} fw={700}>{patientName(e)}</Anchor>
                   {e.hospitalNumber && <Text size="sm" c="dimmed">{e.hospitalNumber}</Text>}
                   {(e.flags?.length > 0 || e.amberFlags?.length > 0) && (
                     <Group gap={4} mt={2}>

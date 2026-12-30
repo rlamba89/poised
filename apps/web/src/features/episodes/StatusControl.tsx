@@ -16,7 +16,7 @@ import { formatDateTime } from "@/lib/format";
 import type { EpisodeDetail } from "./EpisodePage";
 import { partlyTypedDate } from "./dates";
 import {
-  CANCEL_REASONS, asaRequirement, historyText, historyWho, pickLabel, pickOptions, statusRequest, suggestionLines, type StatusEvent, type StatusForm,
+  CANCEL_REASONS, asaRequirement, earlyAdmission, historyText, historyWho, pickLabel, pickOptions, statusRequest, suggestionLines, type StatusEvent, type StatusForm,
 } from "./status";
 import { STATUS_LABELS } from "./types";
 
@@ -145,12 +145,12 @@ export function StatusControl({ path, detail, onChanged }: { path: string; detai
           <Button size="xs" variant="default" onClick={() => open({ kind: "unarchive" })}>Un-archive: back to {detail.unarchive.label}</Button>
         )}
       </Group>
-      {notice && <Text size="sm" c="orange.8" data-testid="status-notice">{notice}</Text>}
+      {notice && <Text size="sm" c="orange" data-testid="status-notice">{notice}</Text>}
       {/* S43: a rule asked for the anaesthetist's ASA grade before Ready for admission. */}
-      {requirement && !requirement.met && <Text size="sm" c="red.8" data-testid="asa-required">{requirement.text} Add it on the POA Summary.</Text>}
+      {requirement && !requirement.met && <Text size="sm" c="red" data-testid="asa-required">{requirement.text} Add it on the POA Summary.</Text>}
       {/* S43: the statuses the HQ's rules suggest; nothing moves by itself. Gone once reached or passed (S44a). */}
       {suggestionLines(e.ruleSuggestions ?? [], e, detail.statusHistory).map((l) => (
-        <Text key={l.text + l.rule} size="sm" c="blue.8" data-testid="rule-suggestion">
+        <Text key={l.text + l.rule} size="sm" c="blue" data-testid="rule-suggestion">
           {l.text} <Text span size="xs" c="dimmed">(the rule “{l.rule}”)</Text>
         </Text>
       ))}
@@ -159,7 +159,9 @@ export function StatusControl({ path, detail, onChanged }: { path: string; detai
       )}
 
       {form && (
-        <Card withBorder component="form" onSubmit={send} noValidate data-testid="status-form" bg="gray.0">
+        // Keyed by the move, so choosing another status opens the form afresh and its first box
+        // takes the focus again (S67 test report 1); typing in it changes neither.
+        <Card key={`${form.kind}:${form.to?.to ?? ""}`} withBorder component="form" onSubmit={send} noValidate data-testid="status-form" bg="gray.0">
           <Stack gap="sm">
             <Title order={5}>{title}</Title>
             {form.kind === "reopen" && (
@@ -175,14 +177,22 @@ export function StatusControl({ path, detail, onChanged }: { path: string; detai
               <Text size="sm" c="dimmed">The episode goes back to {detail.unarchive?.label}, the status it was archived from, and can be changed again. Reminders don&apos;t start again; resend the invite if the patient still needs it.</Text>
             )}
             {form.to?.needsDate && (
-              <TextInput
-                label={form.to.move === "discharge" ? "Discharge date" : "Admission date"}
-                type="date"
-                ref={dateRef}
-                value={form.date}
-                onChange={(ev) => setForm({ ...form, date: ev.currentTarget.value })}
-                w={220}
-              />
+              <div>
+                <TextInput
+                  label={form.to.move === "discharge" ? "Discharge date" : "Admission date"}
+                  type="date"
+                  autoFocus
+                  ref={dateRef}
+                  value={form.date}
+                  onChange={(ev) => setForm({ ...form, date: ev.currentTarget.value })}
+                  w={220}
+                />
+                {/* S67 (S62's leftover): admitting months before the planned date said nothing. It
+                    only warns — a patient really can come in early — so the move still goes. */}
+                {form.to.move === "admit" && earlyAdmission(form.date, e.plannedDate) && (
+                  <Text size="sm" c="orange" mt={4} data-testid="early-admission">{earlyAdmission(form.date, e.plannedDate)}</Text>
+                )}
+              </div>
             )}
             {form.kind === "cancel" ? (
               <>
@@ -204,7 +214,7 @@ export function StatusControl({ path, detail, onChanged }: { path: string; detai
                 maxLength={MAX_REASON}
                 value={form.reason}
                 onChange={(ev) => setForm({ ...form, reason: ev.currentTarget.value })}
-                data-autofocus
+                autoFocus={!form.to?.needsDate}
               />
             )}
             <SaveError error={error} stale={stale} onReload={() => { setError(""); setStale(false); onChanged(); }} />

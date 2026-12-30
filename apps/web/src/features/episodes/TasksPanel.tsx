@@ -117,8 +117,10 @@ export function TasksPanel({ path, episode, onChanged }: { path: string; episode
         <Card withBorder component="form" onSubmit={add} noValidate mt="sm" bg="gray.0" data-testid="task-form">
           <Stack gap="sm">
             <Group align="flex-end" gap="sm">
+              {/* autoFocus, not data-autofocus: Mantine honours data-autofocus only inside a
+                  window, so the focus stayed on the button (S67 test report 1). */}
               <TextInput label="Task" placeholder="e.g. Book anaesthetic review" maxLength={MAX_TASK_TITLE} value={title}
-                onChange={(e) => setTitle(e.currentTarget.value)} style={{ flex: 1, minWidth: 220 }} data-autofocus />
+                onChange={(e) => setTitle(e.currentTarget.value)} style={{ flex: 1, minWidth: 220 }} autoFocus />
               <NativeSelect label="Team" value={team} onChange={(e) => setTeam(e.currentTarget.value as Team | "")} w={180}
                 data={[{ value: "", label: "Choose a team" }, ...TEAMS]} />
             </Group>

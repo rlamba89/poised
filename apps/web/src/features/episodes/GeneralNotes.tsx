@@ -38,7 +38,9 @@ export function GeneralNotes({ path, events, onAdded, readOnly = false }: {
       {adding ? (
         <Stack gap={6} mt={6}>
           {error && <Alert color="red">{error}</Alert>}
-          <Textarea aria-label="Comment" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} data-autofocus />
+          {/* autoFocus: the box takes the focus as it appears (S67 test report 1; data-autofocus
+              works only inside a window). */}
+          <Textarea aria-label="Comment" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} autoFocus />
           <Group gap="xs">
             <Button size="xs" onClick={save} disabled={!text.trim()}>Save comment</Button>
             <Button size="xs" variant="default" onClick={() => setAdding(false)}>Cancel</Button>

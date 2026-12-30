@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { canEdit, useHospital } from "@/lib/auth";
 import { nationalIdLabel } from "@/lib/config";
 import { formatDate, formatDateTime } from "@/lib/format";
+import { rowOpens } from "@/lib/rows";
 import { StatusBadge } from "./EpisodeList";
 import { patientName, SEXES, type EpisodeStatus, type PatientRecord } from "./types";
 
@@ -87,8 +88,12 @@ export function PatientPage({ base, patientId }: { base: string; patientId: stri
         </Table.Thead>
         <Table.Tbody>
           {data.episodes.map((e) => (
-            <Table.Tr key={e.id} onClick={() => navigate(`${base}/episodes/${e.id}`)} style={{ cursor: "pointer" }}>
-              <Table.Td>{formatDateTime(e.createdAt)}</Table.Td>
+            // The row opens with the mouse, and the day it was created is a real link, so a
+            // keyboard reaches it too (S67 test report 1, F1; WCAG 2.1.1).
+            <Table.Tr key={e.id} onClick={(ev) => { if (rowOpens(ev.target as HTMLElement)) navigate(`${base}/episodes/${e.id}`); }} style={{ cursor: "pointer" }}>
+              <Table.Td>
+                <Anchor component={Link} to={`${base}/episodes/${e.id}`}>{formatDateTime(e.createdAt)}</Anchor>
+              </Table.Td>
               <Table.Td>{e.questionnaireName} v{e.versionNo}</Table.Td>
               <Table.Td>{e.procedure || "—"}</Table.Td>
               <Table.Td>{e.hospitalNumber || "—"}</Table.Td>
