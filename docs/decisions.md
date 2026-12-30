@@ -33,6 +33,16 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 30 Dec 2026: four small fixes after S67
+
+Rahul agreed the first three; the fourth is S67's own.
+
+- **The demo data's daily jobs go back to their real time after a tester's "run as of" date** (`Tick`, `DropFarDailyJobs`; local and QA only). *Reason:* that run rescheduled the auto-archive, the retention and the housekeeping from its pretend date, so QA's stopped running at night (none on 30 Dec), and the local ones waited until 31 January. The next run on the real clock drops any daily job waiting more than two days ahead, and the runner adds it again at its real next 02:00, 03:00 or 04:00.
+- **The seed publishes a new version of a demo HQ whose file has changed** (`updateDemoHQ`); the old version is retired and its episodes keep it, and an open draft moves up one number. *Reason:* a published version never changed, so QA and local kept the Demo pre-op HQ from before S62 and auto-triaged a patient with an allergy or a past anaesthetic problem. It also puts back a demo HQ a tester published a change to, as the seed does for the rest of the demo data.
+- **The Demo pre-op HQ suggests ASA III for a BMI of 40 or more** (a clinician-only Calculation, `demo_bmi`; the ASA's own published example), so that patient waits for a clinician. A smoker with a lower BMI is ASA II and still auto-triaged: that is the default rules' line, a clinician's to change. `packages/clinical/src/demoHq.test.ts` holds who waits and who doesn't.
+- **Save comment saves once on a double-click** (the only save on the episode page without the guard).
+- **The pipeline's browser tests install Firefox's system packages too** (`infra/pipeline_stack.py`): S67 added Firefox to the journeys but not to that step.
+
 ### 30 Dec 2026: S67's two failures, and three framework gotchas behind them
 
 [Test report 1](sessions/S67-accessibility-phones/test-report-1.md) found two faults that the automatic check could not see; both are fixed, each with a test that fails without the fix, and [test report 2](sessions/S67-accessibility-phones/test-report-2.md) passed every case (17 run, 1 blocked: VoiceOver).

@@ -103,6 +103,10 @@ docker compose up -d --force-recreate db
   on Validate come back *incomplete*, not failed). `apps/web/src/globals.test.ts` holds the colours
   we write by hand; anything SurveyJS itself colours is still only covered by eye.
 
+### From the fixes after S67 (30 Dec; not blocking)
+
+- **A journey's made-up NHS number can already be in the database** (`nhs_number()` in `e2e/support.py`: six random digits, with no look-up). J3 failed once in a full run with "The details don't match", because its number was a journey's patient from 27 October; the local database holds 512 such patients. Rare, and a re-run passes. The fix is to draw again when the trust already has the number.
+
 ### From S67's test reports (30 Dec; [report 1](sessions/S67-accessibility-phones/test-report-1.md), [report 2](sessions/S67-accessibility-phones/test-report-2.md); none blocking, none new in S67)
 
 - **An episode page reads itself twice on every load** (both reports): two `GET …/episodes/{eid}` and
@@ -438,7 +442,7 @@ docker compose up -d --force-recreate db
 ### From S49a's test report 1 (14 Nov; [report](sessions/S49a-c7-followups/test-report-1.md); none blocking, none new in S49a)
 
 - **For Rahul: in Validate, "Saved" shows while a changed number isn't saved yet** (exploring 1). The clinician's Validate copy saves a number only when its box loses focus (the patient's form saves while typing: `textUpdateMode = "onTyping"`, set only in `PatientHQ.tsx`). A reload with the cursor still in the box loses the change, and the header said "Saved". **Recommended:** the same "onTyping" in Validate (and a check that "Saved" waits for the save); a small follow-up.
-- **The seeded Demo HQs with a number question are always auto-triaged on send** (exploring 2): the default rules' Low risk fires and no answer gives a grade or a red flag, so a sent one goes to Ready for admission with read-only sets. A test plan that validates one needs another HQ.
+- **Fixed 30 Dec (the demo HQs have S62's disclosures, and the seed updates an old copy):** ~~**The seeded Demo HQs with a number question are always auto-triaged on send** (exploring 2): the default rules' Low risk fires and no answer gives a grade or a red flag, so a sent one goes to Ready for admission with read-only sets. A test plan that validates one needs another HQ.~~
 - **Cosmetic: the Preview's and Test the whole HQ's Sample patient → Age box keeps its up/down arrows** and Up/Down step it (Mantine `NumberInput`, `HqTestPage.tsx`; exploring 3). It's a sample patient's age, not an answer; `hideControls` would match the answer boxes.
 - **Cosmetic: the assessment cards' number boxes have no `inputMode`,** so a tablet shows the full keyboard (Observations use `inputMode="decimal"`; exploring 4).
 - **For C10: the audit log grows with every list view** (exploring 5): locally each Episodes list logs every id in the hospital (about 4,380), and each page load logs it twice in the same second (likely React's development double fetch; check in a production build). Cara's CSV alone was 441 MB. The split works; a busy clinician's export on a real trust will be large.
@@ -581,7 +585,7 @@ docker compose up -d --force-recreate db
 - **A repeated Complete review says "The HQ review is already complete, so the answers can't be changed."** (two at once: one 204, the other this 409). The wording suits a save, not a second Complete review; it's `notInReview` in `validation.go`, older than S44. A plainer line for this case would be "The HQ review is already complete." *Answered 27 Oct (Rahul): Fix → S44a.* *Built in [S44a](sessions/S44a-c6-followups/build-notes.md) (27 Oct).*
 - **The "Send your answers?" window's text stays in the page after a send** (`get_page_text` finds it below "Thank you"); it's closed and not visible. Cosmetic, probably older.
 - **Hand check for Rahul:** the patient's form at 390×844 (T-01, T-02, T-05); the tester's window couldn't be resized. S44 adds nothing visible.
-- **Data note:** Trust A's published Demo pre-op HQ in the local database is v5 (23 Oct) with no rules, so its sends aren't auto-triaged; re-seeding doesn't replace it.
+- **Fixed 30 Dec (the seed publishes the new version):** ~~**Data note:** Trust A's published Demo pre-op HQ in the local database is v5 (23 Oct) with no rules, so its sends aren't auto-triaged; re-seeding doesn't replace it.~~
 
 ### From S44's verification 1 (27 Oct; [verify.md](sessions/S44-server-checks/verify.md), none blocking)
 
@@ -638,7 +642,7 @@ docker compose up -d --force-recreate db
 
 ### From S24's build (22 Oct)
 
-- **QA's Neon database keeps its old Demo pre-op HQ** (q_smokes Yes/No…): the seed never changes a published demo HQ. Before demoing S25's pre-fill on QA, reset QA's demo HQs (or publish a library-based new version by hand).
+- **Fixed 30 Dec (the seed publishes the new version):** ~~**QA's Neon database keeps its old Demo pre-op HQ** (q_smokes Yes/No…): the seed never changes a published demo HQ. Before demoing S25's pre-fill on QA, reset QA's demo HQs (or publish a library-based new version by hand).~~
 - **From S24's test report 1:** a "Same as…" candidate refused for two reasons (its ID already in this HQ, and another kind of answer) shows only the first; and the seeded Demo pre-op HQ asks "Is there any chance you could be pregnant?" of every patient, men included (no condition on sex; authors add one with Logic). Neither changed.
 - **From S24's test report 2 (Rahul to judge; no change):**
   - ~~**"Same as…" is offered on a question that already has a key from the library or a published HQ,** and Use this replaces that key (the question stops being linked to its old one). Allowed in a draft, as any key change is; a warning ("This question is already linked to …") could be added if authors trip over it.~~ *Decided 25 Oct (Rahul): warn before Use this replaces the link. For S29 (decisions.md §2, "the open items after S28 answered").*
@@ -702,7 +706,7 @@ docker compose up -d --force-recreate db
 - **The refused Checked's message says "Reload to see the latest"** although the card already shows "Checked by…" (S42 test report 2, cosmetic): it's the app's standard stale wording. A Checked-specific message ("Someone checked this while you had it open.") would read better. *Answered 27 Oct (Rahul): Fix → S44a.* *Built in [S44a](sessions/S44a-c6-followups/build-notes.md) (27 Oct).*
 
 - **The hazard log (OPS-04, C10) must cover auto-triage.** *Hazard:* an episode goes to Ready for admission (or Ready for POA, POA complete) when the patient sends the HQ, with nobody involved, and by default the patient's status message goes at once (S42 answers 2); a wrong rule, a wrong ASA guide grade or an answer the rules can't see would move an unfit patient on. *Mitigations:* the rules are written, tested (whole-HQ test cases, checked again by the server at publish, S41) and signed off with the HQ by the trust's clinicians; the guards that can't be switched off (the server's check ran, no red or amber flag, no score Incomplete, no rule asking for the anaesthetist's ASA first); every auto-triaged episode is on the **Auto-triaged** worklist until a clinician clicks **Checked**; the HQ can hold the message until Checked; a super clinician can re-open the review (EPI-07); and if the evaluate service fails, nothing moves (Ready for review, "The automatic checks didn't run"). **Before go-live (C10) the trust's clinical safety officer signs off the default (send at once)** (DCB0160; NHS England expects supervised triage).
-- **The seeded demo HQs auto-triage every patient** (they give no ASA grade and have no flags, and the default rules count no grade as ASA I). Expected with the defaults; J5's started-fresh journey re-opens its episode before Cara validates it (`Api.review_by_hand`). On QA, `make deploy-qa` seeds the same rules (S40's note above).
+- **Fixed 30 Dec for the Demo pre-op and follow-up HQs:** ~~**The seeded demo HQs auto-triage every patient** (they give no ASA grade and have no flags, and the default rules count no grade as ASA I). Expected with the defaults; J5's started-fresh journey re-opens its episode before Cara validates it (`Api.review_by_hand`). On QA, `make deploy-qa` seeds the same rules (S40's note above).~~
 - **A non-required question feeding a guarded score stops auto-triage when skipped** (the score is Incomplete). As agreed ("no score is Incomplete"); authors who want such patients auto-triaged make the question required.
 - **The status message's default wording** ("…your pre-operative assessment is complete and you are ready for your operation") was written in S21 for a clinician's decision. It doesn't say "fit for surgery", so it was kept; a trust can change it per hospital. Rahul may want softer default words for auto-triage ("Your answers mean you don't need a pre-op appointment…", the research's example) before go-live.
 
@@ -1030,7 +1034,7 @@ docker compose up -d --force-recreate db
     - The viewer's ⋯ → View uses the pencil icon.
     - The State badge truncates to "D…" below about 760 px.
 - **Found by the S02 manual test, 8 Oct** (all older than S02; details in [test-report-1.md](sessions/S02-workflow-route-tests/test-report-1.md)):
-  - **A double-click on "Save comment" saves the note twice.** Notes are append-only, so the duplicate can't be removed, and it shows on the POA Summary. The button should be disabled while it saves.
+  - **Fixed 30 Dec:** ~~**A double-click on "Save comment" saves the note twice.** Notes are append-only, so the duplicate can't be removed, and it shows on the POA Summary. The button should be disabled while it saves.~~
   - ~~**The patient link's response (`GET /api/p/{token}`) includes the patient's last name, date of birth and sex,** though the page shows only the first name. **Decide before C2 (S14):** if patients sign in with magic link + date of birth, this response must not include the date of birth, or anyone holding the link can read the answer to the check.~~ *Done in S14 (13 Oct): the link alone returns only the hospital's name; after the date of birth, the HQ has the first name, full name, age and sex, never the date of birth or an identifier.*
   - **Sign out sometimes seemed not to sign out** (2 of about 10, on refusal pages reached by pasting an address). Unconfirmed; it may have been the testing tool's timing.
   - **Episode refusal pages:** the hospital picker is blank on "You don't have access to this hospital." (The questionnaire refusal pages have no header at all; see S01's item above.)
