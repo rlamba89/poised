@@ -129,10 +129,22 @@ export function paperBlocks(blocks: DocBlock[], day: (iso: string) => string): P
     switch (b.kind) {
       case "patientDetails":
       case "statusAsa":
-      case "observations":
       case "assessments":
       case "proms":
         return block(b.kind, b.title, [unit(undefined, { kind: "rows", rows: b.rows })]);
+      // S73: a table per clinical record box, a row per line and a column per entry.
+      case "observations": {
+        const tables = b.tables.filter((t) => t.rows.length > 0);
+        // Never a title with nothing under it: a block with no units could end a page on a heading.
+        if (tables.length === 0) return block(b.kind, b.title, [unit(undefined, lines(dimmed("No clinical records entered.")))]);
+        // The box's name is its own intro unit, as a Question Set's is: a unit heading above a table
+        // leaves React-PDF unable to break inside the table, which pushes the whole box to the next
+        // page and ends this one on a heading (S55's own rule).
+        return block(b.kind, b.title, tables.flatMap((t) => [
+          { ...unit(undefined, lines({ text: t.name, tone: "strong" })), intro: true },
+          unit(undefined, { kind: "table", columns: t.columns, rows: t.rows }),
+        ]));
+      }
       case "tasks":
       case "generalNotes":
       case "files":

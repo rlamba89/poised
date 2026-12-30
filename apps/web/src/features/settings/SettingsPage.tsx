@@ -16,7 +16,7 @@ import { isStale, SaveError } from "@/features/episodes/StatusControl";
 import { canEdit, canManageSettings, useHospital } from "@/lib/auth";
 import type { SettingDef } from "@/features/admin/types";
 import { documentChoices, documentName, type DocumentTemplateChoice } from "./documentChoices";
-import { LIMITS, rangesDraft, rangesForSave, sameRanges, withLimit, type Limit, type RangesValue } from "./obsRanges";
+import { limitsOf, rangesDraft, rangesForSave, sameRanges, withLimit, type Limit, type RangesValue } from "./obsRanges";
 import { isPlatformThresholds, sameThresholds, thresholdsDraft, thresholdsForSave, withThreshold, type ThresholdsValue } from "./promsThresholds";
 
 type Values = Record<string, unknown>;
@@ -334,7 +334,11 @@ function ThresholdsField({ def, value, disabled, onChange }: { def: SettingDef; 
   );
 }
 
-const LIMIT_LABELS: Record<Limit, string> = { softMin: "Usual from", softMax: "Usual to", hardMin: "Refused below", hardMax: "Refused above" };
+const LIMIT_LABELS: Record<Limit, string> = {
+  softMin: "Usual from", softMax: "Usual to", hardMin: "Refused below", hardMax: "Refused above",
+  // S73 answers 2: a line whose usual range differs by sex has one for men and one for women.
+  maleMin: "Men: usual from", maleMax: "Men: usual to", femaleMin: "Women: usual from", femaleMax: "Women: usual to",
+};
 
 /** The observation ranges (S46 answers 1): each measure's usual range and hard limits, in its stored unit. */
 function ObsRangesField({ def, value, disabled, onChange }: { def: SettingDef; value: RangesValue; disabled: boolean; onChange: (v: unknown) => void }) {
@@ -345,7 +349,7 @@ function ObsRangesField({ def, value, disabled, onChange }: { def: SettingDef; v
       {(def.measures ?? []).map((m) => (
         <Group key={m.key} gap="xs" align="flex-end" wrap="wrap">
           <Text size="sm" w={170} pb={8}>{m.label} ({m.unit})</Text>
-          {LIMITS.map((l) => (
+          {limitsOf(m.bySex).map((l) => (
             // A text box, not NumberInput: it keeps exactly what's typed, a minus sign included (F-3), and Go refuses
             // what it must ("a limit can't be below 0").
             <TextInput key={l} label={LIMIT_LABELS[l]} aria-label={`${m.label}: ${LIMIT_LABELS[l]}`} w={120} size="xs" disabled={disabled}

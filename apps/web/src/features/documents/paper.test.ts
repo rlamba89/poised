@@ -33,7 +33,9 @@ describe("paperBlocks: what a document puts on paper (S55)", () => {
     expect(blocks.map((b) => b.kind)).toEqual(full.blocks.map((b) => b.kind));
     const text = blocks.flatMap(words).join("\n");
     for (const expected of [
-      "Patient name: Sam Sample", "Suggested ASA: ASA II", "Hospital BMI: 27.4", "STOP-Bang: 3 (Intermediate risk)",
+      "Patient name: Sam Sample", "Suggested ASA: ASA II", "STOP-Bang: 3 (Intermediate risk)",
+      // S73: each clinical record box is a table, with its own heading.
+      "Vital signs", "Line | 1 February | 1 March", "Hospital BMI | 27.4 | 27.4", "Blood results", "Haemoglobin (g/L) | 118 Low",
       "Book an ECG", "Nurse · open · added by Nora Nurse", "Ex-smoker, stopped 5 years ago", "Validated by Nora Nurse",
       "About you | Do you smoke? | Yes | No, stopped 5 years ago", "ECG report.pdf",
     ]) {

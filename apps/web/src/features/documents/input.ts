@@ -2,13 +2,14 @@
 // into @poised/clinical's DocInput, with every date already formatted for the country (lib/format).
 // The same helpers the POA Summary uses give each line, so a block shows what the Summary shows.
 import {
-  ageFrom, asaHeading, hospitalBmi, latest, poaSummary, type DetailField, type DocItem, type DocRow, type DocSet, type SamplePatient, type SuggestedAsa,
+  ageFrom, asaHeading, DOC_COLUMNS, poaSummary,
+  type DetailField, type DocItem, type DocRow, type DocSet, type DocTable, type SamplePatient, type SuggestedAsa,
 } from "@poised/clinical";
-import { formatDate, formatDateTime, formatOptionalDate } from "@/lib/format";
+import { formatDate, formatDateTime, formatDay, formatOptionalDate } from "@/lib/format";
 import { asaLabel } from "@/features/episodes/asaGrades";
 import { addedLine, fileLabel, type FilesView } from "@/features/episodes/files";
 import { allCurrentAnswers, type EpisodeHQ } from "@/features/episodes/hq";
-import { valueText, type ObservationsView } from "@/features/episodes/observations";
+import { recordDocTables, type ObservationsView } from "@/features/episodes/observations";
 import { promsDocRows } from "@/features/episodes/promsResults";
 import type { PromsPanelData } from "@/features/episodes/promsWords";
 import { openFirst, taskHistory, teamLabel, type Task } from "@/features/episodes/tasks";
@@ -49,18 +50,17 @@ export function statusRows(e: Episode, suggested: SuggestedAsa | undefined): Doc
   ];
 }
 
-/** The latest reading that counts of each kind, then the hospital BMI; null with observations off. */
-export function observationRows(view: ObservationsView | "off" | null, error: string): DocRow[] | null {
+/**
+ * Each clinical record box as a table (S73): a row per line that has a value and a column per
+ * entry, the last DOC_COLUMNS of them, with the hospital BMI under Vital signs. null with clinical
+ * records off at the hospital, so the block says so rather than looking empty.
+ */
+export function observationTables(view: ObservationsView | "off" | null, error: string, sex: string): DocTable[] | null {
   if (view === "off") return null;
-  if (!view) return error ? [{ label: "Observations", value: "Couldn't be loaded" }] : [];
-  const rows: DocRow[] = [];
-  for (const kind of view.kinds) {
-    const r = latest(view.readings, kind.key);
-    if (r) rows.push({ label: kind.label, value: `${valueText(r, view)} (measured ${formatDateTime(r.takenAt)})` });
+  if (!view) {
+    return error ? [{ key: "vitals", name: "Vital signs", columns: ["Line"], rows: [["Couldn't be loaded"]] }] : [];
   }
-  const bmi = hospitalBmi(view.readings);
-  if (bmi) rows.push({ label: "Hospital BMI", value: `${bmi.bmi} (measured ${formatDateTime(bmi.at)})` });
-  return rows;
+  return recordDocTables(view, sex, formatDay, formatDateTime, DOC_COLUMNS);
 }
 
 /** Each assessment's result as the POA Summary words it (poaLines); null with assessments off. */

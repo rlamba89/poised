@@ -26,10 +26,10 @@ import { SuggestedAsaBlock } from "./SuggestedAsa";
 import { useEpisode } from "./EpisodePage";
 import { GeneralNotes } from "./GeneralNotes";
 import { useEditable } from "./readOnly";
-import { useObservations } from "./ObservationsPanel";
+import { RecordsSummary, useObservations } from "./ClinicalRecords";
 import { FilesList, useFiles } from "./FilesPanel";
 import { fileLink } from "./files";
-import { hospitalBmiRow } from "./observations";
+import { hospitalBmiRow, type ObservationsView } from "./observations";
 import { poaLines, useAssessments } from "./assessments";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ, type EpisodeHQ } from "./hq";
 import { restoreSpot, saveSpot, takeSpot, validateAt } from "./jump";
@@ -112,7 +112,8 @@ export default function PoaSummary({ base, episodeId }: { base: string; episodeI
             </Tabs.List>
           </Tabs>
           <Summary key={tab} tab={tab} episode={e} events={data.events} grades={data.anaesthetistAsaGrades} hq={hq} path={path} onChanged={reload}
-            episodeId={episodeId} hospitalBmi={hospitalBmiRow(obs.view, obs.error)} assessments={assessmentLines} files={files} />
+            episodeId={episodeId} hospitalBmi={hospitalBmiRow(obs.view, obs.error)} assessments={assessmentLines} files={files}
+            records={obs.view === "off" || !obs.view ? null : { view: obs.view, sex: e.sex }} />
         </Stack>
       </Card>
     </Stack>
@@ -126,9 +127,11 @@ type SummaryProps = {
   assessments: { name: string; text: string }[];
   /** S50: the episode's files (FIL-05). */
   files: ReturnType<typeof useFiles>;
+  /** S73: the clinical records, or null with them off at the hospital (or still loading). */
+  records: { view: ObservationsView; sex: string } | null;
 };
 
-function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episodeId, hospitalBmi, assessments, files }: SummaryProps) {
+function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episodeId, hospitalBmi, assessments, files, records }: SummaryProps) {
   const editable = useEditable(); // S65: Preopsis support reads the summary and changes nothing
   const vars = useMemo(() => hqPatient(e), [e]);
   const validated = tab === "validated";
@@ -189,7 +192,7 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
         </Stack>
       </SimpleGrid>
 
-      <Accordion multiple defaultValue={["notes", ...sets.map((s) => s.id), "asa", "files"]} chevronPosition="right" variant="default">
+      <Accordion multiple defaultValue={["notes", ...sets.map((s) => s.id), "asa", "records", "files"]} chevronPosition="right" variant="default">
         <Accordion.Item value="notes">
           <Accordion.Control><Title order={4} c="blue">General notes</Title></Accordion.Control>
           <Accordion.Panel>
@@ -222,6 +225,15 @@ function Summary({ tab, episode: e, events, grades, hq, path, onChanged, episode
             </Stack>
           </Accordion.Panel>
         </Accordion.Item>
+
+        {records && (
+          <Accordion.Item value="records" data-testid="poa-records-section">
+            <Accordion.Control><Title order={4} c="blue">Clinical records</Title></Accordion.Control>
+            <Accordion.Panel>
+              <RecordsSummary view={records.view} sex={records.sex} />
+            </Accordion.Panel>
+          </Accordion.Item>
+        )}
 
         {files.view !== "off" && (
           <Accordion.Item value="files" data-testid="poa-files-section">

@@ -24,7 +24,7 @@ import { StatusControl, StatusHistory } from "./StatusControl";
 import { isStale, SaveError } from "./StatusControl";
 import { SuggestedAsaLine } from "./SuggestedAsa";
 import { TasksPanel } from "./TasksPanel";
-import { ObservationsPanel, useObservations } from "./ObservationsPanel";
+import { ClinicalRecords, useObservations } from "./ClinicalRecords";
 import { AssessmentsPanel } from "./AssessmentsPanel";
 import { PromsPanel, usePromsPanel } from "./PromsPanel";
 import { FilesPanel, useFiles } from "./FilesPanel";
@@ -229,7 +229,7 @@ export function EpisodePage({ base, episodeId }: { base: string; episodeId: stri
 
       <TasksPanel path={path} episode={e} onChanged={reload} />
 
-      <ObservationsPanel path={path} episode={e} obs={obs} />
+      <ClinicalRecords path={path} episode={e} obs={obs} />
 
       <AssessmentsPanel path={path} episode={e} assessments={assessments} hq={hq.hq}
         readings={obs.view && obs.view !== "off" ? obs.view.readings : undefined} inputs={inputsState(hq, obs)} />

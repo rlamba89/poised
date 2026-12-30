@@ -219,20 +219,23 @@ describe("a block kept on one page really fits one (verification 1, V-1)", SWEEP
 
   it("each kind of part at the estimate's limit", async () => {
     const rows = Array.from({ length: FITS_ON_A_PAGE - 3 }, (_, i) => ({ label: `Reading ${i}`, value: "120/80 mmHg" }));
-    await expectSoundPages([header, { kind: "observations", title: "Observations", rows }]);
+    await expectSoundPages([header, { kind: "statusAsa", title: "Status and ASA", rows }]);
     const items = Array.from({ length: Math.floor((FITS_ON_A_PAGE - 2) / 2) }, (_, i) => ({ text: `Note ${i}`, detail: "Nora Nurse" }));
     await expectSoundPages([header, { kind: "generalNotes", title: "General notes", items }]);
     for (let n = 25; n <= 44; n++) {
       await expectSoundPages([header, corrections(n)]);
       await expectSoundPages([header, corrections(n)], "LETTER"); // the shorter paper
     }
-    await expectSoundPages([header, { kind: "observations", title: "Observations", rows }], "LETTER");
+    await expectSoundPages([header, { kind: "statusAsa", title: "Status and ASA", rows }], "LETTER");
   });
 });
 
 describe("a table that runs onto the next page (test report 4)", SWEEP, () => {
   const header: DocBlock = { kind: "header", title: "Full POA", hospital: "Example Hospital", templateName: "Full POA" };
-  const readings = (n: number): DocBlock => ({ kind: "observations", title: "Observations", rows: Array.from({ length: n }, (_, i) => ({ label: `Reading ${i}`, value: "120/80 mmHg" })) });
+  // Filler of a growing height, so the tables under it start at every point down the page.
+  const readings = (n: number): DocBlock => ({
+    kind: "statusAsa", title: "Status and ASA", rows: Array.from({ length: n }, (_, i) => ({ label: `Reading ${i}`, value: "120/80 mmHg" })),
+  });
   const medicines = (n: number): DocInput => ({
     ...SAMPLE_DOCUMENT,
     sets: [{
@@ -264,6 +267,18 @@ describe("a table that runs onto the next page (test report 4)", SWEEP, () => {
       ...SAMPLE_DOCUMENT, templateName: "Full POA", notes: Array.from({ length: n }, (_, i) => ({ text: `Note ${i}`, detail: "Nora Nurse" })),
     });
     for (let n = 0; n <= 44; n += 2) await expectWholeTables([header, readings(n), ...notes(30)], 99);
+  });
+
+  // S73: a clinical record box is a table too, a row per line and a column per entry.
+  it("a clinical records box is a whole table, wherever it starts", async () => {
+    const records: DocBlock = {
+      kind: "observations", title: "Clinical records",
+      tables: [
+        { key: "vitals", name: "Vital signs", columns: ["Line", "1 March", "8 March"], rows: Array.from({ length: 12 }, (_, i) => [`Line ${i}`, "120/80", "124/84"]) },
+        { key: "bloods", name: "Blood results", columns: ["Line", "1 March"], rows: Array.from({ length: 10 }, (_, i) => [`Blood ${i}`, "140 High"]) },
+      ],
+    };
+    for (let n = 0; n <= 44; n += 4) await expectWholeTables([header, readings(n), records], 2);
   });
 
   it("a short table that fits is a closed box", async () => {

@@ -40,10 +40,33 @@ function Body({ block: b }: { block: Exclude<DocBlock, { kind: "header" }> }) {
   switch (b.kind) {
     case "patientDetails":
     case "statusAsa":
-    case "observations":
     case "assessments":
     case "proms":
       return <Stack gap={6}>{b.rows.map((r) => <Detail key={r.label} label={r.label} value={r.value} />)}</Stack>;
+    // S73: a table per clinical record box, its last entries side by side.
+    case "observations":
+      return (
+        <Stack gap="md">
+          {b.tables.filter((t) => t.rows.length > 0).map((t) => (
+            <Stack key={t.key} gap={4} data-testid={`doc-box-${t.key}`}>
+              <Text fw={700}>{t.name}</Text>
+              <Table withTableBorder withColumnBorders striped>
+                <Table.Thead>
+                  <Table.Tr>{t.columns.map((c) => <Table.Th key={c} scope="col">{c}</Table.Th>)}</Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {t.rows.map((row) => (
+                    <Table.Tr key={row[0]}>
+                      <Table.Th scope="row">{row[0]}</Table.Th>
+                      {row.slice(1).map((cell, i) => <Table.Td key={t.columns[i + 1]}>{cell}</Table.Td>)}
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Stack>
+          ))}
+        </Stack>
+      );
     case "tasks":
     case "generalNotes":
     case "files":

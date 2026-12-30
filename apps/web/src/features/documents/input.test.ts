@@ -6,7 +6,7 @@ import type { FileRow, FilesView } from "@/features/episodes/files";
 import type { ObservationsView } from "@/features/episodes/observations";
 import type { Task } from "@/features/episodes/tasks";
 import type { Episode, EpisodeEvent } from "@/features/episodes/types";
-import { assessmentRows, detailValues, fileItems, noteItems, observationRows, statusRows, taskItems } from "./input";
+import { assessmentRows, detailValues, fileItems, noteItems, observationTables, statusRows, taskItems } from "./input";
 
 afterEach(() => resetConfigForTests());
 
@@ -17,12 +17,13 @@ const episode = {
 } as unknown as Episode;
 
 const reading = (over: Partial<Reading>): Reading => ({
-  id: "r", kind: "weight", value: 80, value2: null, unit: "kg", note: null, takenAt: "2026-11-10T09:00:00Z", enteredAt: "2026-11-10T09:00:00Z",
+  id: "r", entryId: over.entryId ?? over.id ?? "r", kind: "weight", value: 80, value2: null, unit: "kg", note: null, takenAt: "2026-11-10T09:00:00Z", enteredAt: "2026-11-10T09:00:00Z",
   enteredByName: "Cara Clinician", corrects: null, reason: null, supersededBy: null, errorAt: null, errorByName: null, errorReason: null, ...over,
 } as Reading);
 
 const view = (readings: Reading[]): ObservationsView => ({
   readings, maxNote: 20, ranges: {},
+  boxes: [{ key: "vitals", label: "Vital signs", kinds: ["height", "weight", "bp"] }],
   kinds: [
     { key: "height", label: "Height", measures: ["height"], note: false },
     { key: "weight", label: "Weight", measures: ["weight"], note: false },
@@ -59,23 +60,28 @@ describe("a document's lines", () => {
     expect(statusRows(unsent, { grade: "III", emergency: false, reasons: [{ text: "Angina" }] } as never)[1])
       .toEqual({ label: "Suggested ASA", value: "Not yet: the patient hasn't sent their answers" });
   });
-  it("observations: the latest reading that counts of each kind, then the hospital BMI", () => {
-    const rows = observationRows(view([
+  // S73: each box as a table, a column per entry; an entry entered in error isn't one.
+  it("clinical records: a table per box, the newest entries, with the hospital BMI", () => {
+    const tables = observationTables(view([
       reading({ id: "w1", value: 80, takenAt: "2026-11-10T09:00:00Z" }),
       reading({ id: "w2", value: 82.5, takenAt: "2026-11-12T09:00:00Z" }),
       reading({ id: "w3", value: 99, takenAt: "2026-11-13T09:00:00Z", errorAt: "2026-11-13T10:00:00Z" }),
       reading({ id: "h1", kind: "height", value: 170, unit: "cm" }),
-    ]), "");
-    expect(rows).toEqual([
-      { label: "Height", value: `170 cm (measured ${formatDateTime("2026-11-10T09:00:00Z")})` },
-      { label: "Weight", value: `82.5 kg (measured ${formatDateTime("2026-11-12T09:00:00Z")})` },
-      { label: "Hospital BMI", value: `28.5 (measured ${formatDateTime("2026-11-12T09:00:00Z")})` },
+    ]), "", "male");
+    expect(tables).toHaveLength(1);
+    const [t] = tables ?? [];
+    expect(t.name).toBe("Vital signs");
+    expect(t.columns).toHaveLength(3); // Line, then the two entries that count
+    expect(t.rows).toEqual([
+      ["Height (cm)", "170", "\u2014"],
+      ["Weight (kg)", "80.0", "82.5"],
+      ["Hospital BMI", "\u2014", "28.5"],
     ]);
   });
-  it("observations: none recorded is an empty list; off is null; a failed load says so", () => {
-    expect(observationRows(view([]), "")).toEqual([]);
-    expect(observationRows("off", "")).toBeNull();
-    expect(observationRows(null, "Boom")).toEqual([{ label: "Observations", value: "Couldn't be loaded" }]);
+  it("clinical records: none entered is an empty table; off is null; a failed load says so", () => {
+    expect(observationTables(view([]), "", "male")?.map((t) => t.rows)).toEqual([[]]);
+    expect(observationTables("off", "", "male")).toBeNull();
+    expect(observationTables(null, "Boom", "male")).toEqual([{ key: "vitals", name: "Vital signs", columns: ["Line"], rows: [["Couldn't be loaded"]] }]);
   });
   it("assessments: each one's line; off is null", () => {
     expect(assessmentRows([{ name: "STOP-Bang", text: "5 (High risk)" }], true)).toEqual([{ label: "STOP-Bang", value: "5 (High risk)" }]);

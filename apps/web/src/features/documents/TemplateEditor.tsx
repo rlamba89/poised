@@ -11,7 +11,8 @@ import {
 } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconTrash } from "@tabler/icons-react";
 import {
-  blockDef, checkTemplate, DOCUMENT_BLOCKS, documentBlocks, MAX_BLOCKS, newBlock, SAMPLE_DOCUMENT, type BlockKind, type OptionSpec, type TemplateBlock,
+  blockDef, checkTemplate, DOCUMENT_BLOCKS, documentBlocks, listValues, MAX_BLOCKS, newBlock, SAMPLE_DOCUMENT,
+  type BlockKind, type OptionSpec, type TemplateBlock,
 } from "@poised/clinical";
 import { api } from "@/lib/api";
 import { nationalIdLabel } from "@/lib/config";
@@ -197,7 +198,7 @@ function Option({ spec, value, disabled, onChange }: { spec: OptionSpec; value: 
     );
   }
   const all = spec.values.map((v) => v.value);
-  const chosen = Array.isArray(value) ? (value as string[]) : all; // left out: all of them
+  const chosen = listValues(spec, value); // left out: the option's own meaning (S73: Vital signs only)
   return (
     <Stack gap={4} mt="xs">
       <Text size="xs" fw={500}>{spec.label}</Text>

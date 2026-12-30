@@ -14,8 +14,8 @@ export type SettingDef = {
   default: unknown;
   min?: number;
   max?: number;
-  /** An obsRanges setting's measures (S46), for its editor. */
-  measures?: { key: string; label: string; unit: string; decimals: number }[];
+  /** An obsRanges setting's measures (S46), for its editor; bySex: a usual range per sex (S73). */
+  measures?: { key: string; label: string; unit: string; decimals: number; bySex?: boolean }[];
   /** A licence note's instrument opt-in (S56), e.g. "instrument.eq5d5l". */
   for?: string;
   /** A team setting's choices (S59): the three task teams. */

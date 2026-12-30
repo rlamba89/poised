@@ -13,14 +13,14 @@ import { poaLines, useAssessments } from "@/features/episodes/assessments";
 import { useEpisode } from "@/features/episodes/EpisodePage";
 import { useFiles } from "@/features/episodes/FilesPanel";
 import { allCurrentAnswers, hqPatient, useEpisodeHQ } from "@/features/episodes/hq";
-import { useObservations } from "@/features/episodes/ObservationsPanel";
+import { useObservations } from "@/features/episodes/ClinicalRecords";
 import { usePromsPanel } from "@/features/episodes/PromsPanel";
 import { byLine } from "@/features/episodes/PoaSummary";
 import type { Task } from "@/features/episodes/tasks";
 import { patientName } from "@/features/episodes/types";
 import { DocumentView } from "./DocumentView";
 import { PdfButtons } from "./PdfButtons";
-import { assessmentRows, detailValues, docSets, fileItems, noteItems, observationRows, promsRows, statusRows, taskItems } from "./input";
+import { assessmentRows, detailValues, docSets, fileItems, noteItems, observationTables, promsRows, statusRows, taskItems } from "./input";
 import { needs, type OfferedTemplate } from "./templates";
 
 /**
@@ -94,7 +94,7 @@ function EpisodeDocument({ base, episodeId, template }: { base: string; episodeI
       details: detailValues(e, bmi),
       status: statusRows(e, hqSuggestedAsa(hq.chapters, allCurrentAnswers(hq), "clinician", vars)),
       // A block the hospital hasn't turned on says so (null); one the template hasn't got isn't drawn at all.
-      observations: data.observationsOn ? observationRows(obs.view, obs.error) : null,
+      observations: data.observationsOn ? observationTables(obs.view, obs.error, data.episode.sex) : null,
       assessments: assessmentRows(poaLines(assessments.view, e, assessments.error), data.assessmentsOn),
       tasks: tasksError ? [{ text: "The tasks couldn't be loaded.", detail: "" }] : taskItems(tasks ?? []),
       notes: noteItems(data.events),

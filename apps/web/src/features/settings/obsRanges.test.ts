@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { rangesDraft, rangesForSave, sameRanges, withLimit } from "./obsRanges";
+import { limitsOf, rangesDraft, rangesForSave, sameRanges, withLimit } from "./obsRanges";
 
 const platform = {
   weight: { softMin: 35, softMax: 200, hardMin: 1, hardMax: 400 },
   heartRate: { softMin: 50, softMax: 120, hardMin: 20, hardMax: 300 },
+};
+
+// S73 answers 2: haemoglobin's usual range is one for men and one for women.
+const bySex = {
+  ...platform,
+  haemoglobin: { softMin: 120, softMax: 170, hardMin: 20, hardMax: 250, maleMin: 130, maleMax: 170, femaleMin: 120, femaleMax: 150 },
 };
 
 describe("the observation ranges editor (S46)", () => {
@@ -23,6 +29,24 @@ describe("the observation ranges editor (S46)", () => {
   });
   it("keeps what's typed even if it isn't a number yet, for the API to refuse", () => {
     expect(withLimit(rangesDraft(platform, platform), "weight", "softMin", "")).toHaveProperty("weight.softMin", "");
+  });
+});
+
+describe("a line with a usual range per sex (S73 answers 2)", () => {
+  it("takes six limits in place of four, and drops the usual range it works out", () => {
+    expect(limitsOf(true)).toEqual(["maleMin", "maleMax", "femaleMin", "femaleMax", "hardMin", "hardMax"]);
+    expect(limitsOf(false)).toEqual(["softMin", "softMax", "hardMin", "hardMax"]);
+    const draft = rangesDraft(bySex, bySex);
+    expect(Object.keys(draft.haemoglobin)).toEqual(["maleMin", "maleMax", "femaleMin", "femaleMax", "hardMin", "hardMax"]);
+    expect(draft.weight).toEqual(platform.weight);
+  });
+  it("sends only the line that differs, by its own six limits", () => {
+    const next = withLimit(rangesDraft(bySex, bySex), "haemoglobin", "maleMin", "135");
+    expect(rangesForSave(next, bySex)).toEqual({
+      haemoglobin: { maleMin: 135, maleMax: 170, femaleMin: 120, femaleMax: 150, hardMin: 20, hardMax: 250 },
+    });
+    expect(sameRanges(next, bySex, bySex)).toBe(false);
+    expect(sameRanges(rangesDraft(bySex, bySex), bySex, bySex)).toBe(true);
   });
 });
 
