@@ -26,6 +26,13 @@ describe("the library", () => {
     }
     expect(promsContent("nope")).toBeUndefined();
   });
+  it("gives each one a plain name for patients (S67): staff keep the official one", () => {
+    expect(PROMS.map((p) => [p.name, p.patientName])).toEqual([
+      ["EQ-5D-5L", "Your health today"],
+      ["Oxford Hip Score", "Your hip"],
+      ["Oxford Knee Score", "Your knee"],
+    ]);
+  });
   it("is what Go holds (apps/api/internal/proms): regenerate it with `npm run proms -w packages/clinical`", () => {
     expect(goList).toEqual(JSON.parse(JSON.stringify(PROMS)));
     expect(goEq5d).toEqual(JSON.parse(JSON.stringify(promsContent("eq5d5l"))));

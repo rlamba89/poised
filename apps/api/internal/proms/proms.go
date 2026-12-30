@@ -26,13 +26,17 @@ const CheckIn = "checkin"
 
 // Def is one instrument.
 type Def struct {
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	OptIn   string          `json:"optIn"` // the instrument's opt-in setting, e.g. instrument.eq5d5l
-	Owner   string          `json:"owner"`
-	Licence string          `json:"licence"`
-	Source  string          `json:"source"`
-	Content json.RawMessage `json:"-"`
+	ID string `json:"id"`
+	// Name is the official one, which staff always see.
+	Name string `json:"name"`
+	// PatientName is the plain name the patient is told (S67): "Your health today", because
+	// "EQ-5D-5L" means nothing to them.
+	PatientName string          `json:"patientName"`
+	OptIn       string          `json:"optIn"` // the instrument's opt-in setting, e.g. instrument.eq5d5l
+	Owner       string          `json:"owner"`
+	Licence     string          `json:"licence"`
+	Source      string          `json:"source"`
+	Content     json.RawMessage `json:"-"`
 }
 
 // All are the instruments, in list.json's order.
@@ -105,6 +109,23 @@ func AllowedKey(v settings.Values, key string) bool {
 		return Allowed(v, CheckIn)
 	}
 	return Allowed(v, key)
+}
+
+// PatientName is what the patient is told a PROMs questionnaire is called (S67; Rahul, 29 Dec):
+// a plain name on their home, their form and the thank-you page, because the official one means
+// nothing to them. Staff keep the official name everywhere — the episode, the documents, the
+// report and its CSV. key is the form's stored key (episode_forms.proms); name is the version's
+// own name, which is what a trust's check-in keeps, since the trust wrote it for patients.
+// Neither licence requires the official name in the respondent's view, and the instrument's own
+// wording isn't touched (S67 build notes).
+func PatientName(key, name string) string {
+	if strings.HasPrefix(key, CheckInPrefix) {
+		return name
+	}
+	if d, ok := Lookup(key); ok && d.PatientName != "" {
+		return d.PatientName
+	}
+	return name
 }
 
 func on(v settings.Values, key string) bool {

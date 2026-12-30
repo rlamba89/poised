@@ -71,6 +71,15 @@ func promsTimeWords(at string, days *int32) string {
 	return pathway.TimeWords(at, int(*days))
 }
 
+// promsFormName is what the form's own page and its thank-you call it: a PROMs form in the plain
+// words the patient knows (S67), the HQ and a check-in by their own name.
+func promsFormName(f form) string {
+	if f.Proms == nil {
+		return f.QuestionnaireName
+	}
+	return proms.PatientName(*f.Proms, f.QuestionnaireName)
+}
+
 // lastAnswerDay is the last day a follow-up can be answered, as the hospital's own date: its
 // window closes at the start of the next day there, so the day before it is the last. "" for a
 // form with no window (a baseline). The patient is told this day, and a browser in another time
@@ -226,8 +235,8 @@ func (s *server) hqProms(ctx context.Context, f form) ([]hqPromsForm, error) {
 		if err != nil {
 			return nil, err
 		}
-		item := hqPromsForm{FormID: r.ID, Instrument: r.Proms, Name: r.Name, Revision: r.Revision, Answers: r.Answers,
-			Chapter: patientChapter{ID: r.ChapterID, Name: r.ChapterName, Content: content}}
+		item := hqPromsForm{FormID: r.ID, Instrument: r.Proms, Name: proms.PatientName(r.Proms, r.Name), Revision: r.Revision, Answers: r.Answers,
+			Chapter: patientChapter{ID: r.ChapterID, Name: proms.PatientName(r.Proms, r.ChapterName), Content: content}}
 		if item.Answers == nil {
 			item.Answers = json.RawMessage("{}")
 		}
@@ -600,7 +609,7 @@ func (s *server) homePromsOf(ctx context.Context, episode uuid.UUID, v settings.
 		if (f.PromsAt == pathway.Baseline && !hqSent) || (pathway.Scheduled(f.PromsAt) && !f.OpenedAt.Valid) {
 			continue
 		}
-		item := homeProms{ID: f.ID, Name: f.Name, At: f.PromsAt, Days: f.PromsDays,
+		item := homeProms{ID: f.ID, Name: proms.PatientName(f.Proms, f.Name), At: f.PromsAt, Days: f.PromsDays,
 			State: map[string]string{"completed": "sent", "started": "in_progress", "not_started": "to_do"}[state]}
 		if item.State == "" {
 			item.State = state // missed, opted_out, closed: ended without an answer (S58)

@@ -82,7 +82,10 @@ type FormPatient = { firstName: string; name: string; age: number; sex: string }
 type HQ = {
   patient: FormPatient;
   hospital: string;
+  /** What the person reading the form is told it is: a PROMs form's plain name for the patient (S67). */
   questionnaireName: string;
+  /** The questionnaire's official name, for the line addressed to staff filling it in (S67). */
+  officialName: string;
   submitted: boolean;
   /** The episode is archived (S28): its sent answers' View no longer says the hospital will be in touch. */
   archived?: boolean;
@@ -419,7 +422,9 @@ export default function PatientHQ({ path, onBehalf, promsForm }: Props) {
     <>
         {onBehalf && !hq.submitted && (
           <Alert color={onBehalf.support ? "grape" : "blue"} mb="md" data-testid="on-behalf-banner">
-            {onBehalfWords(hq.patient.name, promsForm ? hq.questionnaireName : "health questionnaire", !!onBehalf.support)}
+            {/* S67: staff are told which questionnaire it is by its official name ("Oxford Knee Score"),
+                even though the form itself is in the patient's own plain words. */}
+            {onBehalfWords(hq.patient.name, promsForm ? hq.officialName : "health questionnaire", !!onBehalf.support)}
           </Alert>
         )}
         {/* The cleared card already says the page couldn't load: no network banner over it (S29, S30). */}
@@ -485,6 +490,10 @@ export default function PatientHQ({ path, onBehalf, promsForm }: Props) {
                   : `Hello ${hq.patient.firstName}. Please complete each section. Your answers are saved as you go, so you can come back later.`}
               </Text>
             </div>
+            {/* The HQ's own Question Sets, in a box of their own: a PROMs section below may carry the
+                same name (S67 — the Oxford Hip Score reads "Your hip", and an HQ may have a set
+                called that too), so a journey needs to tell the two apart. */}
+            <Stack gap="md" data-testid="hq-sets">
             {sets.map((s) => {
               const started = Object.keys(drafts[s.id] ?? saved[s.id] ?? {}).length > 0;
               return (
@@ -513,6 +522,7 @@ export default function PatientHQ({ path, onBehalf, promsForm }: Props) {
                 </Card>
               );
             })}
+            </Stack>
             {extra.length > 0 && (
               <Stack gap="sm" data-testid="hq-proms">
                 <div>

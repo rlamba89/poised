@@ -23,8 +23,10 @@ import (
 // promsFormView is the form's GET, as the patient's screens read it.
 type promsFormView struct {
 	QuestionnaireName string
-	Submitted         bool
-	Chapters          []struct {
+	// S67: the version's own name, for staff filling the form in on the patient's behalf.
+	OfficialName string
+	Submitted    bool
+	Chapters     []struct {
 		ID   uuid.UUID
 		Name string
 	}
@@ -37,9 +39,12 @@ type promsFormView struct {
 		FormID     uuid.UUID
 		Instrument string
 		Name       string
-		Chapter    struct{ ID uuid.UUID }
-		Answers    map[string]any
-		Revision   int32
+		Chapter    struct {
+			ID   uuid.UUID
+			Name string
+		}
+		Answers  map[string]any
+		Revision int32
 	}
 }
 
@@ -102,7 +107,7 @@ func TestPatientPromsForm(t *testing.T) {
 
 	t.Run("happy path: the patient fills in and sends the Oxford Hip Score; its result is stored", func(t *testing.T) {
 		v := getPromsForm(t, pat, promsPath(eid, hip, ""))
-		if v.QuestionnaireName != "Oxford Hip Score" || len(v.Chapters) != 1 || v.Submitted {
+		if v.QuestionnaireName != "Your hip" || len(v.Chapters) != 1 || v.Submitted { // S67: the patient's plain name
 			t.Fatalf("form = %+v", v)
 		}
 		cid := v.Chapters[0].ID
@@ -256,7 +261,7 @@ func TestHQSendsItsProms(t *testing.T) {
 	eid, pat := w.patientEpisode(t, w.cara, w.a)
 	hqPath := "/api/p/episodes/" + eid.String()
 	hq := getPromsForm(t, pat, hqPath)
-	if len(hq.Proms) != 2 || hq.Proms[0].Instrument != "eq5d5l" || hq.Proms[1].Name != "Oxford Hip Score" {
+	if len(hq.Proms) != 2 || hq.Proms[0].Instrument != "eq5d5l" || hq.Proms[1].Name != "Your hip" { // S67: the patient's plain name
 		t.Fatalf("the HQ's PROMs = %+v", hq.Proms)
 	}
 	hip := hq.Proms[1]
@@ -734,7 +739,8 @@ func TestHomeListsProms(t *testing.T) {
 	pat.Do("PUT", promsPath(eid, hip.FormID, "/answers/"+hip.Chapter.ID.String()), map[string]any{"data": oxfordAnswers("ohs"), "revision": hip.Revision}).Want(t, http.StatusOK)
 	pat.Do("POST", "/api/p/episodes/"+eid.String()+"/submit", nil).Want(t, http.StatusNoContent)
 	got := home(t)
-	if len(got) != 2 || got[0].Name != "EQ-5D-5L" || got[0].State != "to_do" || got[1].State != "sent" {
+	// S67: the patient's own plain name for it, never "EQ-5D-5L".
+	if len(got) != 2 || got[0].Name != "Your health today" || got[0].State != "to_do" || got[1].State != "sent" {
 		t.Errorf("after the HQ: %+v", got)
 	}
 }

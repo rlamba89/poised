@@ -95,3 +95,28 @@ func TestAllowedKey(t *testing.T) {
 		}
 	}
 }
+
+// The plain name a patient is told (S67, Rahul 29 Dec): "EQ-5D-5L" means nothing to them, so
+// their home, their form and the thank-you page say "Your health today". Staff keep the official
+// name. A trust's own check-in keeps the name the trust gave it, because the trust wrote it for
+// patients in the first place.
+func TestPatientName(t *testing.T) {
+	cases := []struct{ key, name, want string }{
+		{"eq5d5l", "EQ-5D-5L", "Your health today"},
+		{"oxfordhip", "Oxford Hip Score", "Your hip"},
+		{"oxfordknee", "Oxford Knee Score", "Your knee"},
+		{CheckInPrefix + "0f5f0b3a-0000-0000-0000-000000000000", "Six-week check-in", "Six-week check-in"},
+		{"nope", "Something else", "Something else"},
+		{"", "The health questionnaire", "The health questionnaire"},
+	}
+	for _, c := range cases {
+		if got := PatientName(c.key, c.name); got != c.want {
+			t.Errorf("PatientName(%q, %q) = %q, want %q", c.key, c.name, got, c.want)
+		}
+	}
+	for _, p := range All {
+		if p.PatientName == "" {
+			t.Errorf("%s has no patient name", p.ID)
+		}
+	}
+}

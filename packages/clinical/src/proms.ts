@@ -17,6 +17,13 @@ import { withoutSurveyHtml } from "./information";
 export type PromsInstrument = {
   id: string;
   name: string;
+  /**
+   * What a patient is told it is (S67, Rahul 29 Dec): "EQ-5D-5L" means nothing to them. Staff keep
+   * the official `name` everywhere — the episode, the documents, the report and its CSV. The
+   * instrument's own wording isn't touched, so neither licence's "don't change the questionnaire"
+   * is in play (build notes).
+   */
+  patientName: string;
   /** The trust or hospital opt-in that lets a hospital use it (PRM-08), a setting's key in Go. */
   optIn: string;
   /** Who owns it. */
@@ -31,6 +38,7 @@ export const PROMS: PromsInstrument[] = [
   {
     id: "eq5d5l",
     name: "EQ-5D-5L",
+    patientName: "Your health today",
     optIn: "instrument.eq5d5l",
     owner: "EuroQol Research Foundation",
     licence: "© EuroQol Research Foundation. EQ-5D™ is a trade mark of the EuroQol Research Foundation. Free for non-commercial users after registration; commercial use needs a paid licence from EuroQol, which also supplies the digital version's wording.",
@@ -39,6 +47,7 @@ export const PROMS: PromsInstrument[] = [
   {
     id: "oxfordhip",
     name: "Oxford Hip Score",
+    patientName: "Your hip",
     optIn: "instrument.oxfordHip",
     owner: "Oxford University Innovation",
     licence: "© Oxford University Innovation Limited. Free for publicly funded healthcare (such as NHS trusts); commercial use needs a licence from Oxford University Innovation.",
@@ -47,6 +56,7 @@ export const PROMS: PromsInstrument[] = [
   {
     id: "oxfordknee",
     name: "Oxford Knee Score",
+    patientName: "Your knee",
     optIn: "instrument.oxfordKnee",
     owner: "Oxford University Innovation",
     licence: "© Oxford University Innovation Limited. Free for publicly funded healthcare (such as NHS trusts); commercial use needs a licence from Oxford University Innovation.",

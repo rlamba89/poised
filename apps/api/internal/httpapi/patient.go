@@ -480,7 +480,11 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 			serverError(w, "strip chapter", err)
 			return
 		}
-		chapters = append(chapters, patientChapter{ID: c.ID, Name: c.Name, Description: c.Description, Icon: c.Icon, Content: content})
+		name := c.Name
+		if f.Proms != nil { // S67: a PROMs instrument's one Question Set is headed in the patient's own words
+			name = proms.PatientName(*f.Proms, name)
+		}
+		chapters = append(chapters, patientChapter{ID: c.ID, Name: name, Description: c.Description, Icon: c.Icon, Content: content})
 	}
 	answers := map[uuid.UUID]json.RawMessage{}
 	revisions := map[uuid.UUID]int32{} // what the next save of each set sends back (S02a)
@@ -510,8 +514,13 @@ func (s *server) writeForm(w http.ResponseWriter, r *http.Request, f form) {
 		"files": map[string]any{"on": on, "types": files.Types, "maxSize": files.MaxSize},
 		"patient": formPatient{FirstName: f.FirstName, Name: f.FirstName + " " + f.LastName,
 			Age: ageOn(f.DateOfBirth, s.today(f.Timezone)), Sex: f.Sex},
-		"hospital":          f.HospitalName,
-		"questionnaireName": f.QuestionnaireName,
+		"hospital": f.HospitalName,
+		// S67: a PROMs form is named for the patient in plain words ("Your health today"); the
+		// HQ and a trust's own check-in keep the name they were given. officialName is the
+		// version's own, for the line that tells staff which questionnaire they are filling in
+		// on the patient's behalf — the only words on this page addressed to them.
+		"questionnaireName": promsFormName(f),
+		"officialName":      f.QuestionnaireName,
 		"submitted":         f.PatientSubmittedAt.Valid,
 		"archived":          f.Status == episode.Archived,  // S28: the read-only View of a sent HQ says no more about a review
 		"logic":             logic.Of(int(f.VersionLogic)), // S66: the clinical logic this version is worked out with
