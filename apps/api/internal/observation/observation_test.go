@@ -17,7 +17,8 @@ var (
 func TestKindsAndMeasures(t *testing.T) {
 	// OBS-01's list: every measured kind has its measures, the notes have none, and every measure
 	// has a default range.
-	want := []string{"height", "weight", "bp", "heartRate", "spo2", "temperature", "respiratoryRate", "glucose", "peakFlow", "ecg", "urinalysis"}
+	want := []string{"height", "weight", "bp", "heartRate", "spo2", "temperature", "respiratoryRate", "glucose", "peakFlow", "ecg", "urinalysis",
+		"haemoglobin", "whiteCells", "platelets", "hba1c", "ferritin", "sodium", "potassium", "urea", "creatinine", "egfr"}
 	if len(Kinds) != len(want) {
 		t.Fatalf("%d kinds, want %d", len(Kinds), len(want))
 	}

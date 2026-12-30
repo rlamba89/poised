@@ -33,6 +33,9 @@ type Measure struct {
 	Label    string `json:"label"`
 	Unit     string `json:"unit"`     // the stored unit
 	Decimals int    `json:"decimals"` // the most decimal places a value may have
+	// BySex: the usual range differs for men and women (S73 answers 2), so the line's Range holds
+	// a band for each in place of the plain one.
+	BySex bool `json:"bySex,omitempty"`
 }
 
 // Kind is one thing a clinician records.
@@ -45,16 +48,27 @@ type Kind struct {
 
 // Measures are every measure, in the order screens show them.
 var Measures = []Measure{
-	{"height", "Height", "cm", 1},
-	{"weight", "Weight", "kg", 1},
-	{"systolic", "Systolic", "mmHg", 0},
-	{"diastolic", "Diastolic", "mmHg", 0},
-	{"heartRate", "Heart rate", "beats/min", 0},
-	{"spo2", "SpO₂", "%", 0},
-	{"temperature", "Temperature", "°C", 1},
-	{"respiratoryRate", "Respiratory rate", "breaths/min", 0},
-	{"glucose", "Blood glucose", "mmol/L", 1},
-	{"peakFlow", "Peak flow", "L/min", 0},
+	{Key: "height", Label: "Height", Unit: "cm", Decimals: 1},
+	{Key: "weight", Label: "Weight", Unit: "kg", Decimals: 1},
+	{Key: "systolic", Label: "Systolic", Unit: "mmHg"},
+	{Key: "diastolic", Label: "Diastolic", Unit: "mmHg"},
+	{Key: "heartRate", Label: "Heart rate", Unit: "beats/min"},
+	{Key: "spo2", Label: "SpO₂", Unit: "%"},
+	{Key: "temperature", Label: "Temperature", Unit: "°C", Decimals: 1},
+	{Key: "respiratoryRate", Label: "Respiratory rate", Unit: "breaths/min"},
+	{Key: "glucose", Label: "Blood glucose", Unit: "mmol/L", Decimals: 1},
+	{Key: "peakFlow", Label: "Peak flow", Unit: "L/min"},
+	// Blood results (S73 answers 1), in the UK's stored units. Three have a usual range per sex.
+	{Key: "haemoglobin", Label: "Haemoglobin", Unit: "g/L", BySex: true},
+	{Key: "whiteCells", Label: "White cells", Unit: "×10⁹/L", Decimals: 1},
+	{Key: "platelets", Label: "Platelets", Unit: "×10⁹/L"},
+	{Key: "hba1c", Label: "HbA1c", Unit: "mmol/mol"},
+	{Key: "ferritin", Label: "Ferritin", Unit: "µg/L", BySex: true},
+	{Key: "sodium", Label: "Sodium", Unit: "mmol/L"},
+	{Key: "potassium", Label: "Potassium", Unit: "mmol/L", Decimals: 1},
+	{Key: "urea", Label: "Urea", Unit: "mmol/L", Decimals: 1},
+	{Key: "creatinine", Label: "Creatinine", Unit: "µmol/L", BySex: true},
+	{Key: "egfr", Label: "eGFR", Unit: "mL/min/1.73m²"},
 }
 
 // Kinds are what a clinician records (OBS-01), in the order the panel offers them.
@@ -70,17 +84,36 @@ var Kinds = []Kind{
 	{Key: "peakFlow", Label: "Peak flow", Measures: []string{"peakFlow"}},
 	{Key: "ecg", Label: "ECG", Measures: []string{}, Note: true}, // [], never null: the web app reads a list
 	{Key: "urinalysis", Label: "Urinalysis", Measures: []string{}, Note: true},
+	// Blood results (S73): one measure each, of the same name.
+	{Key: "haemoglobin", Label: "Haemoglobin", Measures: []string{"haemoglobin"}},
+	{Key: "whiteCells", Label: "White cells", Measures: []string{"whiteCells"}},
+	{Key: "platelets", Label: "Platelets", Measures: []string{"platelets"}},
+	{Key: "hba1c", Label: "HbA1c", Measures: []string{"hba1c"}},
+	{Key: "ferritin", Label: "Ferritin", Measures: []string{"ferritin"}},
+	{Key: "sodium", Label: "Sodium", Measures: []string{"sodium"}},
+	{Key: "potassium", Label: "Potassium", Measures: []string{"potassium"}},
+	{Key: "urea", Label: "Urea", Measures: []string{"urea"}},
+	{Key: "creatinine", Label: "Creatinine", Measures: []string{"creatinine"}},
+	{Key: "egfr", Label: "eGFR", Measures: []string{"egfr"}},
 }
 
 // MaxNote is the most characters an ECG or urinalysis note may have.
 const MaxNote = 2000
 
-// Range is one measure's soft range (a warning) and hard limits (refused), in its stored unit.
+// Range is one measure's usual range (outside it a reading warns before it's saved, and the
+// clinical record marks it High or Low) and hard limits (refused), in its stored unit.
 type Range struct {
 	SoftMin float64 `json:"softMin"`
 	SoftMax float64 `json:"softMax"`
 	HardMin float64 `json:"hardMin"`
 	HardMax float64 `json:"hardMax"`
+	// A line whose usual range differs by sex (Measure.BySex, S73 answers 2) carries one band for
+	// men and one for women. All four are set together, and SoftMin and SoftMax are then the two
+	// bands together (Normalise), so anything reading only those sees a sensible range.
+	MaleMin   *float64 `json:"maleMin,omitempty"`
+	MaleMax   *float64 `json:"maleMax,omitempty"`
+	FemaleMin *float64 `json:"femaleMin,omitempty"`
+	FemaleMax *float64 `json:"femaleMax,omitempty"`
 }
 
 // Ranges are ranges by measure key.
@@ -98,14 +131,30 @@ var defaults = Ranges{
 	"respiratoryRate": {SoftMin: 10, SoftMax: 24, HardMin: 4, HardMax: 80},
 	"glucose":         {SoftMin: 4, SoftMax: 11, HardMin: 0.5, HardMax: 50},
 	"peakFlow":        {SoftMin: 200, SoftMax: 700, HardMin: 50, HardMax: 1000},
+	// The blood results (S73 answers 1 and 2). Made up for testing, like the rest, until a
+	// clinician checks them (pending.md, S68's clinician's checklist).
+	"haemoglobin": {HardMin: 20, HardMax: 250, MaleMin: p(130), MaleMax: p(170), FemaleMin: p(120), FemaleMax: p(150)},
+	"whiteCells":  {SoftMin: 4, SoftMax: 11, HardMin: 0, HardMax: 200},
+	"platelets":   {SoftMin: 150, SoftMax: 400, HardMin: 0, HardMax: 2000},
+	"hba1c":       {SoftMin: 20, SoftMax: 41, HardMin: 10, HardMax: 200},
+	"ferritin":    {HardMin: 1, HardMax: 10000, MaleMin: p(30), MaleMax: p(400), FemaleMin: p(15), FemaleMax: p(200)},
+	"sodium":      {SoftMin: 133, SoftMax: 146, HardMin: 90, HardMax: 200},
+	"potassium":   {SoftMin: 3.5, SoftMax: 5.3, HardMin: 1, HardMax: 10},
+	"urea":        {SoftMin: 2.5, SoftMax: 7.8, HardMin: 0.5, HardMax: 60},
+	"creatinine":  {HardMin: 10, HardMax: 2000, MaleMin: p(59), MaleMax: p(104), FemaleMin: p(45), FemaleMax: p(84)},
+	"egfr":        {SoftMin: 60, SoftMax: 150, HardMin: 1, HardMax: 200},
 }
 
-// Defaults is a copy of the platform's ranges.
+// p is one band limit, which is a pointer so that a line without bands has none at all.
+func p(v float64) *float64 { return &v }
+
+// Defaults is a copy of the platform's ranges, with every line's plain usual range filled in.
 func Defaults() Ranges {
 	out := Ranges{}
 	for k, v := range defaults {
 		out[k] = v
 	}
+	Normalise(out)
 	return out
 }
 
@@ -117,6 +166,7 @@ func Effective(trust Ranges) Ranges {
 			out[k] = v
 		}
 	}
+	Normalise(out)
 	return out
 }
 
@@ -148,7 +198,21 @@ func CheckRanges(r Ranges) string {
 			return fmt.Sprintf("%q isn't a measurement.", k)
 		}
 		v := r[k]
-		for _, n := range []float64{v.SoftMin, v.SoftMax, v.HardMin, v.HardMax} {
+		nums := []float64{v.SoftMin, v.SoftMax, v.HardMin, v.HardMax}
+		bands := [4]*float64{v.MaleMin, v.MaleMax, v.FemaleMin, v.FemaleMax}
+		some := slices.ContainsFunc(bands[:], func(b *float64) bool { return b != nil })
+		switch {
+		case some && !m.BySex:
+			return m.Label + ": this line doesn't have a usual range per sex."
+		case m.BySex && slices.Contains(bands[:], nil):
+			return m.Label + ": give a usual range for men and one for women."
+		}
+		for _, b := range bands {
+			if b != nil {
+				nums = append(nums, *b)
+			}
+		}
+		for _, n := range nums {
 			switch {
 			case math.IsNaN(n) || math.IsInf(n, 0):
 				return m.Label + ": enter numbers."
@@ -158,7 +222,8 @@ func CheckRanges(r Ranges) string {
 				return m.Label + ": " + decimalsText(m.Decimals) + "."
 			}
 		}
-		if !(v.HardMin <= v.SoftMin && v.SoftMin <= v.SoftMax && v.SoftMax <= v.HardMax) {
+		inside := func(lo, hi float64) bool { return v.HardMin <= lo && lo <= hi && hi <= v.HardMax }
+		if !inside(v.SoftMin, v.SoftMax) || (m.BySex && (!inside(*v.MaleMin, *v.MaleMax) || !inside(*v.FemaleMin, *v.FemaleMax))) {
 			return m.Label + ": the usual range must be inside its hard limits, lowest first."
 		}
 		if m.Key == "spo2" && v.HardMax > 100 {

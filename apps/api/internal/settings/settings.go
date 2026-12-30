@@ -134,7 +134,7 @@ const (
 	gStatus    = "Messages when the status changes"
 	gFiles     = "Message when a file is shared"
 	gProms     = "Messages for PROMs follow-ups"
-	gObs       = "Observations"
+	gObs       = "Clinical records"
 	gDocs      = "Documents"
 	gPromsOut  = "PROMs results"
 )
@@ -167,19 +167,21 @@ var Defs = []Def{
 		Default: j(8), Min: 1, Max: 100},
 
 	// S46 answers 1: the platform's ranges until the trust's admins set their own (hospitals follow).
-	{Key: "observations.ranges", Label: "Observation ranges", Group: gObs, Level: TrustOnly, Kind: ObsRanges,
-		Help:     "Outside the usual range, a reading is saved with a warning; outside the hard limits, it's refused.",
+	{Key: "observations.ranges", Label: "Clinical record ranges", Group: gObs, Level: TrustOnly, Kind: ObsRanges,
+		// S73 answers 2: haemoglobin, ferritin and creatinine have a usual range for men and one for women.
+		Help:     "Outside the usual range, a value is saved with a warning and marked High or Low; outside the hard limits, it's refused. Some lines have a usual range for men and one for women.",
 		Default:  j(observation.Defaults()),
-		Changed:  "the observation ranges",
+		Changed:  "the clinical record ranges",
 		Measures: observation.Measures},
 	// OBS-04 (S47 answers 3): which BMI an assessment's score uses, e.g. STOP-Bang's "over 35".
-	{Key: "observations.precedence", Label: "Observations take precedence in scores", Group: gObs, Level: TrustOnly, Kind: Bool,
+	{Key: "observations.precedence", Label: "Clinical records take precedence in scores", Group: gObs, Level: TrustOnly, Kind: Bool,
 		Help:    "On: a score uses the hospital's measurement (such as the hospital BMI) when there is one, else the patient's own answer. Off: the patient's own answer, else the hospital's.",
 		Default: j(true)},
 	{Key: "feature.assessments", Label: "Assessments", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(true)},
 	{Key: "feature.proms", Label: "PROMs", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(false)},
 	{Key: "feature.files", Label: "Files", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(true)},
-	{Key: "feature.observations", Label: "Observations", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(true)},
+	// S73: the switch for every clinical record box (Vital signs and Blood results).
+	{Key: "feature.observations", Label: "Clinical records", Group: gOptIns, Level: Hospital, Kind: Bool, OptIn: true, Default: j(true)},
 	// S61 answers 5: the care pathway's own switch. Off, a pathway's questionnaires still run (they
 	// follow PROMs and each instrument's opt-in), but nothing else does: the HQ goes out when the
 	// episode is made, as it always has, and no message, information, task or missed-form flag
@@ -583,30 +585,49 @@ func parseRanges(d Def, raw json.RawMessage) (observation.Ranges, string) {
 	}
 	out := observation.Ranges{}
 	for _, key := range slices.Sorted(maps.Keys(all)) {
-		r, ok := rangeOf(all[key])
+		m, known := observation.MeasureOf(key)
+		r, ok := rangeOf(m, all[key])
 		if !ok {
-			if m, known := observation.MeasureOf(key); known {
-				return nil, m.Label + ": give all four limits as numbers." // names the row (S46 test report 2)
+			if !known {
+				return nil, bad
 			}
-			return nil, bad
+			// Names the row (S46 test report 2), and how many limits it takes: a line with a usual
+			// range per sex takes six, not four (S73 answers 2).
+			if m.BySex {
+				return nil, m.Label + ": give its six limits as numbers."
+			}
+			return nil, m.Label + ": give all four limits as numbers."
 		}
 		out[key] = r
 	}
+	observation.Normalise(out)
 	return out, ""
 }
 
-// rangeOf reads one measure's four limits: exactly those, each a number.
-func rangeOf(row map[string]json.RawMessage) (observation.Range, bool) {
+// rangeOf reads one measure's limits: exactly the ones its line takes (observation.Limits), each a
+// number. A line with a usual range per sex may also carry the plain usual range it works out from
+// its two bands, which is ignored here and set again by Normalise.
+func rangeOf(m observation.Measure, row map[string]json.RawMessage) (observation.Range, bool) {
 	var r observation.Range
-	limits := map[string]*float64{"softMin": &r.SoftMin, "softMax": &r.SoftMax, "hardMin": &r.HardMin, "hardMax": &r.HardMax}
-	if len(row) != len(limits) {
-		return r, false
+	var male, maleMax, female, femaleMax float64
+	into := map[string]*float64{
+		"softMin": &r.SoftMin, "softMax": &r.SoftMax, "hardMin": &r.HardMin, "hardMax": &r.HardMax,
+		"maleMin": &male, "maleMax": &maleMax, "femaleMin": &female, "femaleMax": &femaleMax,
 	}
-	for k, limit := range limits {
-		v, ok := row[k]
-		if !ok || string(v) == "null" || json.Unmarshal(v, limit) != nil {
+	need := observation.Limits(m)
+	for k := range row {
+		if !slices.Contains(need, k) && !(m.BySex && (k == "softMin" || k == "softMax")) {
 			return r, false
 		}
+	}
+	for _, k := range need {
+		v, ok := row[k]
+		if !ok || string(v) == "null" || json.Unmarshal(v, into[k]) != nil {
+			return r, false
+		}
+	}
+	if m.BySex {
+		r.MaleMin, r.MaleMax, r.FemaleMin, r.FemaleMax = &male, &maleMax, &female, &femaleMax
 	}
 	return r, true
 }

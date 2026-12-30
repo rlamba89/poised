@@ -1,0 +1,19 @@
+[
+  { "name": "inside the usual range",            "range": { "softMin": 50, "softMax": 120, "hardMin": 20, "hardMax": 300 }, "value": 72,  "sex": "male",    "level": "usual" },
+  { "name": "at the bottom of the usual range",  "range": { "softMin": 50, "softMax": 120, "hardMin": 20, "hardMax": 300 }, "value": 50,  "sex": "female",  "level": "usual" },
+  { "name": "at the top of the usual range",     "range": { "softMin": 50, "softMax": 120, "hardMin": 20, "hardMax": 300 }, "value": 120, "sex": "unknown", "level": "usual" },
+  { "name": "just below it is Low",              "range": { "softMin": 50, "softMax": 120, "hardMin": 20, "hardMax": 300 }, "value": 49,  "sex": "male",    "level": "low" },
+  { "name": "just above it is High",             "range": { "softMin": 50, "softMax": 120, "hardMin": 20, "hardMax": 300 }, "value": 121, "sex": "other",   "level": "high" },
+  { "name": "one range for everyone: the sex doesn't matter", "range": { "softMin": 50, "softMax": 120, "hardMin": 20, "hardMax": 300 }, "value": 130, "sex": "unknown", "level": "high" },
+
+  { "name": "a man inside the men's range",      "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 135, "sex": "male",    "level": "usual" },
+  { "name": "a man at the bottom of the men's range", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 130, "sex": "male", "level": "usual" },
+  { "name": "a man just below the men's range is Low", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 129, "sex": "male", "level": "low" },
+  { "name": "the same value is usual for a woman", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 129, "sex": "female", "level": "usual" },
+  { "name": "a woman at the top of the women's range", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 150, "sex": "female", "level": "usual" },
+  { "name": "a woman just above the women's range is High", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 151, "sex": "female", "level": "high" },
+  { "name": "that value is still usual for a man", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 151, "sex": "male", "level": "usual" },
+  { "name": "a sex recorded as other: no range applies", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 100, "sex": "other", "level": "noRange" },
+  { "name": "a sex not known: no range applies", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 200, "sex": "unknown", "level": "noRange" },
+  { "name": "no sex sent at all: no range applies", "range": { "softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150 }, "value": 200, "sex": "", "level": "noRange" }
+]

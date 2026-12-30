@@ -414,7 +414,7 @@ func TestObservationRanges(t *testing.T) {
 	}{
 		{"one measure", `{"heartRate": {"softMin": 50, "softMax": 110, "hardMin": 25, "hardMax": 250}}`, ""},
 		{"none: the platform's", `{}`, ""},
-		{"not an object", `[1]`, "Observation ranges"},
+		{"not an object", `[1]`, "Clinical record ranges"},
 		// A missing or non-number limit names its measurement (S46 test report 2).
 		{"a missing limit", `{"heartRate": {"softMin": 50, "softMax": 110, "hardMin": 25}}`, "Heart rate: give all four limits as numbers."},
 		{"text for a number", `{"heartRate": {"softMin": "50", "softMax": 110, "hardMin": 25, "hardMax": 250}}`, "Heart rate: give all four limits as numbers."},
@@ -423,6 +423,13 @@ func TestObservationRanges(t *testing.T) {
 		{"an unknown field", `{"heartRate": {"softMin": 50, "softMax": 110, "hardMin": 25, "hardMax": 250, "x": 1}}`, "Heart rate: give all four limits as numbers."},
 		{"a fixed rule", `{"heartRate": {"softMin": 50, "softMax": 110, "hardMin": -1, "hardMax": 250}}`, "below 0"},
 		{"an unknown measure", `{"pulse": {"softMin": 50, "softMax": 110, "hardMin": 25, "hardMax": 250}}`, "isn't a measurement"},
+		// S73 answers 2: a line with a usual range per sex takes six limits, not four.
+		{"a line by sex", `{"haemoglobin": {"maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150, "hardMin": 20, "hardMax": 250}}`, ""},
+		{"a line by sex, with the usual range it works out", `{"haemoglobin": {"softMin": 120, "softMax": 170, "maleMin": 130, "maleMax": 170, "femaleMin": 120, "femaleMax": 150, "hardMin": 20, "hardMax": 250}}`, ""},
+		{"a band missing", `{"haemoglobin": {"maleMin": 130, "maleMax": 170, "femaleMin": 120, "hardMin": 20, "hardMax": 250}}`, "Haemoglobin: give its six limits as numbers."},
+		{"one range for everyone on a line by sex", `{"haemoglobin": {"softMin": 120, "softMax": 170, "hardMin": 20, "hardMax": 250}}`, "Haemoglobin: give its six limits as numbers."},
+		{"bands on a line that has one range for everyone", `{"weight": {"softMin": 35, "softMax": 200, "hardMin": 1, "hardMax": 400, "maleMin": 40, "maleMax": 90, "femaleMin": 35, "femaleMax": 80}}`, "Weight: give all four limits as numbers."},
+		{"a band outside the hard limits", `{"haemoglobin": {"maleMin": 130, "maleMax": 900, "femaleMin": 120, "femaleMax": 150, "hardMin": 20, "hardMax": 250}}`, "lowest first"},
 	} {
 		v, msg := Validate("observations.ranges", raw(c.in))
 		if (c.want == "") != (msg == "") || !strings.Contains(msg, c.want) {
