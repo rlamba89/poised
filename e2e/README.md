@@ -34,6 +34,8 @@ User journeys through the real app in real browsers, with Playwright and pytest 
 | Patients | `journeys/test_patient_records.py` | **Patient records (S13):** on the New episode page, a clinician at Hospital A1 types the details of a patient known only at A2 (A1's search can't find them) and the episode links silently, showing nothing of A2; a wrong NHS number and a mismatched date of birth are refused without the stored details; a possible duplicate known elsewhere names nobody (Create anyway), and one at this hospital offers Use this record; the search by surname, NHS number, hospital number and short surname + date of birth, and a second open episode. | Desktop Chromium |
 | Cognito | `journeys/test_cognito_signin.py` | **Staff sign-in on QA (S12), QA only:** a clinician signs in with a password and an authenticator code and signs out (out of the managed login too); a wrong password and a wrong code are refused; a suspended trust's staff are refused at sign-in; there's no dev login and the testers' tools need a platform admin; the web app's security headers. | Desktop Chromium |
 | Trusts | `journeys/test_trusts.py` | **Trusts and hospitals (S08):** a member of two trusts picks a hospital and switches trust from the header, with their role in each; a trust admin's **All hospitals** list; a clinician at Hospital A1 can't open Hospital A2's episode by its URL; a super clinician of one hospital can view but not change the trust's questionnaires, in the editor or the Preview; the header fits a 390px window. | Desktop Chromium (one case at 390px) |
+| Accessibility | `journeys/test_accessibility.py` | **WCAG 2.2 AA (S67; PX-02, NFR-11):** axe-core runs on every page a patient or a clinician sees and the journey fails on a **serious or critical** fault. The patient's pages (the invite link, the date-of-birth check and its refusal, the sections list, an open Question Set with and without its errors, the send confirmation, the thank-you, `/signin`, the home, an episode, and the home again at **320 px** with no sideways scrolling; it asks for no sign-in link, so it spends none of the 10 messages an hour this network is allowed); the clinician's (the sign-in page, the worklists, New episode, the episode, Validate, the POA Summary, the documents list, a document, the patient's record, the questionnaires list, and the episode page with Add task, Add comment, Add a reading and Add assessment open, and the status form); and the trust's management pages (Staff, Settings, Audit, Procedures, Care pathways, Content library, Templates, Due for deletion) with the console's (Trusts, Content library, Templates). The authoring tool is keyboard-only, not held to the full standard (Rahul, 29 Dec), so it isn't scanned. | Patient: **iPhone 13** (WebKit). Staff: desktop Chromium |
+| J17 | `journeys/test_j17_firefox.py` | **Firefox (S67, NFR-12):** the third engine always runs two rounds — the clinician signs in, opens a sent episode, validates a Question Set (the patient's answer is there, the correction kept) and reads the POA Summary's two tabs; and the patient, at 390 px, opens the invite link, confirms their date of birth, answers both Question Sets and sends. | Desktop **Firefox** |
 
 ## Set up (once)
 
@@ -43,7 +45,7 @@ You need Python 3.12 or newer. On a Mac with Homebrew: `brew install python@3.12
 make e2e-setup
 ```
 
-This makes a virtual environment in `e2e/.venv`, installs the pinned packages in `requirements.txt`, and downloads Chromium and WebKit for Playwright. If your Python 3.12+ isn't called `python3.12`, name it: `make e2e-setup PYTHON=/path/to/python3.13`.
+This makes a virtual environment in `e2e/.venv`, installs the pinned packages in `requirements.txt`, and downloads Chromium, WebKit and Firefox for Playwright. If your Python 3.12+ isn't called `python3.12`, name it: `make e2e-setup PYTHON=/path/to/python3.13`.
 
 ## Run
 
@@ -65,6 +67,13 @@ Then:
 | Run one journey | `make e2e ARGS=journeys/test_j3_patient.py` |
 | Run against another address | `E2E_BASE_URL=https://qa.example make e2e` |
 | Run against QA (Cognito sign-in, S12) | `make e2e-users PROFILE=<profile>` once, then `make e2e E2E_BASE_URL=<QA's address>` |
+| Run the whole suite in **Firefox** (S67) | `make e2e ARGS="--browser firefox"` |
+
+**A network may ask for only 10 sign-in links an hour** (PAT-11), and one `make e2e` uses several, so
+two runs in quick succession can refuse one. Clear the count with
+`curl -X DELETE http://localhost:3000/api/qa/rate-limits` (capture mode only).
+
+The accessibility check needs `axe-core`, which `npm install` puts in `node_modules` at the repo root; nothing is downloaded while the journeys run.
 
 A run takes about 20 seconds. Each test prints a dot as it passes, and the last line says how many passed. If the app isn't running, the run stops at once with one line: "ERROR: The app isn't answering at …".
 

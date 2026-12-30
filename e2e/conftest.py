@@ -7,7 +7,8 @@ Added here:
     named), for setting up data (support.Api);
   - `patient_link(episode)`: the patient's API session, through the link in their captured invite
     and their date of birth (support.Patient, S14);
-  - `phone`: a browser context on an emulated iPhone 13 (WebKit), for the patient's journeys.
+  - `phone`: a browser context on an emulated iPhone 13 (WebKit), for the patient's journeys;
+  - `firefox_page`: a desktop Firefox tab (S67), for the journeys that check the third engine.
 """
 
 import json
@@ -112,6 +113,24 @@ def patient_link(playwright, base_url):
     yield make
     for p in sessions:
         p.dispose()
+
+
+@pytest.fixture
+def firefox_page(playwright, base_url, browser_type_launch_args, browser_context_args, _artifacts_recorder):
+    """A desktop Firefox tab (S67, NFR-12): the third engine, beside Chromium and WebKit.
+
+    The whole suite can run there too (`make e2e ARGS="--browser firefox"`); this fixture is for the
+    journeys that always check it. It's registered with pytest-playwright's recorder, like `phone`,
+    so a failing test keeps this context's trace.
+    """
+    browser = playwright.firefox.launch(**browser_type_launch_args)
+    context = browser.new_context(**{**browser_context_args, "base_url": base_url})
+    _artifacts_recorder.on_did_create_browser_context(context)
+    page = context.new_page()
+    yield page
+    _artifacts_recorder.on_will_close_browser_context(context)
+    context.close()
+    browser.close()
 
 
 @pytest.fixture
