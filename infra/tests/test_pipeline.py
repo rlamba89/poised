@@ -207,7 +207,7 @@ def test_e2e_runs_the_journeys_against_the_environments_web_address(template):
     p = project(template, "E2E")
     cmds = commands(p)
     assert any("make e2e-setup" in c for c in cmds)
-    assert any("playwright install-deps" in c for c in cmds)
+    assert any("playwright install-deps chromium webkit firefox" in c for c in cmds)  # Firefox since S67
     assert any(c.startswith("make e2e ") and "--junitxml" in c for c in cmds)
     # E2E_BASE_URL comes from WebStack's AppUrl output, through the pipeline's action.
     action = stage_actions(template, "ca-qa")["E2E"]
