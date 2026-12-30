@@ -33,6 +33,10 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 30 Dec 2026: feature work before the safety file (Rahul)
+
+- **S68 (the clinical safety file) waits; features come first.** Rahul has already arranged the clinical safety officer, so S68's one question is answered when it's planned. Nothing else in C10 changes: S69–S72 still wait until a first customer is close.
+
 ### 30 Dec 2026: four small fixes after S67
 
 Rahul agreed the first three; the fourth is S67's own.
