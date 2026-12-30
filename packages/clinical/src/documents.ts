@@ -16,12 +16,12 @@ export type TemplateBlock = { kind: BlockKind } & Record<string, unknown>;
 type Choice = { value: string; label: string };
 /**
  * One option of a block:
- * - list: several of `values` (at least one, none twice); left out means all of them;
+ * - list: several of `values` (at least one, none twice); left out means `whenMissing`, or all of them;
  * - choice: one of `values`; left out means `default`;
  * - text: free text up to `max` characters; left out means "".
  */
 export type OptionSpec =
-  | { type: "list"; label: string; values: Choice[] }
+  | { type: "list"; label: string; values: Choice[]; whenMissing?: string[] }
   | { type: "choice"; label: string; values: Choice[]; default: string }
   | { type: "text"; label: string; max: number; help: string };
 
@@ -44,6 +44,18 @@ export const DETAIL_FIELDS = [
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number]["key"];
 
+/**
+ * The clinical record boxes a document may show (S73). A fixed list, because a document template's
+ * options are checked against one on both sides; S74's trust-made boxes will come from the trust.
+ */
+export const RECORD_BOXES: Choice[] = [
+  { value: "vitals", label: "Vital signs" },
+  { value: "bloods", label: "Blood results" },
+];
+
+/** How many entries of a box a document shows: the last three columns, which fit on paper (S73). */
+export const DOC_COLUMNS = 3;
+
 /** Which answers a Question Set block shows (S54 answers 3). */
 export const ANSWER_CHOICES: Choice[] = [
   { value: "validated", label: "Validated answers" },
@@ -62,7 +74,12 @@ export const DOCUMENT_BLOCKS: BlockDef[] = [
     options: { fields: { type: "list", label: "Fields", values: DETAIL_FIELDS.map((f) => ({ value: f.key, label: f.label })) } },
   },
   { kind: "statusAsa", label: "Status and ASA", description: "The episode's status, the suggested ASA and the nurse's and anaesthetist's grades.", options: {} },
-  { kind: "observations", label: "Observations", description: "The latest reading of each kind, and the hospital BMI.", options: {} },
+  {
+    // S73: a block saved before clinical records has no "boxes", and shows Vital signs only, as it did.
+    kind: "observations", label: "Clinical records",
+    description: `Each box you choose as a table: its last ${DOC_COLUMNS} entries with their dates, High or Low, and the hospital BMI.`,
+    options: { boxes: { type: "list", label: "Boxes", values: RECORD_BOXES, whenMissing: ["vitals"] } },
+  },
   { kind: "assessments", label: "Assessments and scores", description: "Each assessment's result, as confirmed.", options: {} },
   { kind: "tasks", label: "Tasks", description: "The episode's tasks, open ones first.", options: {} },
   { kind: "generalNotes", label: "General notes", description: "The episode's history and clinicians' comments.", options: {} },
@@ -81,6 +98,20 @@ export const DOCUMENT_BLOCKS: BlockDef[] = [
 ];
 
 export const blockDef = (kind: string): BlockDef | undefined => DOCUMENT_BLOCKS.find((b) => b.kind === kind);
+
+/**
+ * A list option's values: what the template stored, else what the option says it means left out
+ * (every value, or, for the clinical records' boxes, Vital signs only, so a template saved before
+ * S73 keeps showing what it did). The editor and the document read it the same way.
+ */
+export const listValues = (spec: Extract<OptionSpec, { type: "list" }>, value: unknown): string[] =>
+  (Array.isArray(value) ? (value as string[]) : (spec.whenMissing ?? spec.values.map((v) => v.value)));
+
+/** The same, for a block's option by name. */
+export function listOption(kind: string, name: string, value: unknown): string[] {
+  const o = blockDef(kind)?.options[name];
+  return !o || o.type !== "list" ? [] : listValues(o, value);
+}
 
 /** A block as the editor adds it: every option at its default, written out. */
 export function newBlock(kind: BlockKind): TemplateBlock {
@@ -158,6 +189,11 @@ function optionProblems(o: OptionSpec, value: unknown): string[] {
 // --- What a document shows ---
 
 export type DocRow = { label: string; value: string };
+/**
+ * One box as a document shows it (S73): its name, the column headings (the line, then each entry's
+ * date) and a row per line that has a value. `empty` says why it has no rows.
+ */
+export type DocTable = { key: string; name: string; columns: string[]; rows: string[][]; empty?: string };
 /** A line with a smaller one under it: a task and who added it, a note and who wrote it, a file and its size. */
 export type DocItem = { text: string; detail: string };
 /**
@@ -182,8 +218,8 @@ export type DocInput = {
   details: Partial<Record<DetailField, string>>;
   /** Status, the suggested ASA, and the nurse's and anaesthetist's grades. */
   status: DocRow[];
-  /** null: not turned on at the hospital. */
-  observations: DocRow[] | null;
+  /** Each clinical record box as a table (S73); null: not turned on at the hospital. */
+  observations: DocTable[] | null;
   assessments: DocRow[] | null;
   tasks: DocItem[];
   notes: DocItem[];
@@ -200,7 +236,8 @@ export type DocChange = { set: string; question: string; patient: string; clinic
 /** A block ready to draw. `empty` is set when it has nothing to show: the block says so, and isn't dropped. */
 export type DocBlock = { title: string; empty?: string } & (
   | { kind: "header"; hospital: string; templateName: string }
-  | { kind: "patientDetails" | "statusAsa" | "observations" | "assessments" | "proms"; rows: DocRow[] }
+  | { kind: "patientDetails" | "statusAsa" | "assessments" | "proms"; rows: DocRow[] }
+  | { kind: "observations"; tables: DocTable[] }
   | { kind: "tasks" | "generalNotes" | "files"; items: DocItem[] }
   | { kind: "questionSet"; sections: DocSection[] }
   | { kind: "corrections"; changes: DocChange[] }
@@ -221,8 +258,8 @@ export function documentBlocks(blocks: TemplateBlock[], input: DocInput): DocBlo
         out.push({ kind: b.kind, title, hospital: input.hospital, templateName: input.templateName });
         break;
       case "patientDetails": {
-        const chosen = Array.isArray(b.fields) ? new Set(b.fields as string[]) : null; // left out: every field
-        const rows = DETAIL_FIELDS.filter((f) => !chosen || chosen.has(f.key)).map((f) => ({
+        const chosen = new Set(listOption(b.kind, "fields", b.fields)); // left out: every field
+        const rows = DETAIL_FIELDS.filter((f) => chosen.has(f.key)).map((f) => ({
           label: f.key === "nationalId" ? input.nationalIdLabel : f.label, value: input.details[f.key] || "—",
         }));
         out.push({ kind: b.kind, title, rows, ...none(rows, "No patient details chosen.") });
@@ -231,9 +268,14 @@ export function documentBlocks(blocks: TemplateBlock[], input: DocInput): DocBlo
       case "statusAsa":
         out.push({ kind: b.kind, title, rows: input.status, ...none(input.status, "No status.") });
         break;
-      case "observations":
-        out.push({ kind: b.kind, title, rows: input.observations ?? [], ...none(input.observations, "No observations recorded.", "Observations aren't turned on at this hospital.") });
+      case "observations": {
+        // Left out means Vital signs only, so a template saved before S73 keeps showing what it did.
+        const chosen = listOption(b.kind, "boxes", b.boxes);
+        const tables = (input.observations ?? []).filter((t) => chosen.includes(t.key));
+        const anything = input.observations === null ? null : tables.filter((t) => t.rows.length > 0);
+        out.push({ kind: b.kind, title, tables, ...none(anything, "No clinical records entered.", "Clinical records aren't turned on at this hospital.") });
         break;
+      }
       case "assessments":
         out.push({ kind: b.kind, title, rows: input.assessments ?? [], ...none(input.assessments, "No assessments added.", "Assessments aren't turned on at this hospital.") });
         break;
@@ -354,9 +396,18 @@ export const SAMPLE_DOCUMENT: DocInput = {
     { label: "Anaesthetist ASA grade", value: "Not recorded" },
   ],
   observations: [
-    { label: "Blood pressure", value: "128/82 mmHg" },
-    { label: "Heart rate", value: "72 bpm" },
-    { label: "Hospital BMI", value: "27.4" },
+    {
+      key: "vitals", name: "Vital signs", columns: ["Line", "1 February", "1 March"],
+      rows: [
+        ["Blood pressure (mmHg)", "128/82", "132/84"],
+        ["Heart rate (beats/min)", "72", "88 High"],
+        ["Hospital BMI", "27.4", "27.4"],
+      ],
+    },
+    {
+      key: "bloods", name: "Blood results", columns: ["Line", "1 February"],
+      rows: [["Haemoglobin (g/L)", "118 Low"], ["Sodium (mmol/L)", "140"]],
+    },
   ],
   assessments: [
     { label: "STOP-Bang", value: "3 (Intermediate risk)" },

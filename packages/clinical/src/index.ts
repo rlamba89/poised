@@ -29,6 +29,7 @@ export * from "./rules";
 export * from "./evaluate";
 export * from "./warnings";
 export * from "./observations";
+export * from "./records";
 export * from "./assessments";
 export * from "./files";
 export * from "./documents";

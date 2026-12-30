@@ -37,8 +37,17 @@
     },
     {
       "kind": "observations",
-      "label": "Observations",
-      "options": {}
+      "label": "Clinical records",
+      "options": {
+        "boxes": {
+          "type": "list",
+          "label": "Boxes",
+          "values": [
+            "vitals",
+            "bloods"
+          ]
+        }
+      }
     },
     {
       "kind": "assessments",

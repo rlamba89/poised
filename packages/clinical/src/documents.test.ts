@@ -101,12 +101,30 @@ describe("documentBlocks", () => {
       rows: [{ label: "Patient name", value: "Pat Example" }, { label: "NHS number", value: "—" }, { label: "Age", value: "56" }, { label: "Mobile", value: "—" }],
     });
   });
+  // S73: the clinical record boxes the block names, each as a table.
+  it("clinical records show the boxes chosen, and Vital signs only where none is chosen", () => {
+    const tables = [
+      { key: "vitals", name: "Vital signs", columns: ["Line", "1 March"], rows: [["Heart rate (beats/min)", "72"]] },
+      { key: "bloods", name: "Blood results", columns: ["Line", "1 March"], rows: [["Sodium (mmol/L)", "140"]] },
+    ];
+    const both = one({ kind: "observations", boxes: ["vitals", "bloods"] }, { observations: tables });
+    expect(both.kind === "observations" && both.tables.map((t) => t.key)).toEqual(["vitals", "bloods"]);
+    expect(both.empty).toBeUndefined();
+    const chosen = one({ kind: "observations", boxes: ["bloods"] }, { observations: tables });
+    expect(chosen.kind === "observations" && chosen.tables.map((t) => t.key)).toEqual(["bloods"]);
+    // A template saved before S73 names no box, and keeps showing Vital signs only.
+    const old = one({ kind: "observations" }, { observations: tables });
+    expect(old.kind === "observations" && old.tables.map((t) => t.key)).toEqual(["vitals"]);
+    // A box chosen that has nothing in it: the block says so rather than drawing an empty table.
+    const none = one({ kind: "observations", boxes: ["bloods"] }, { observations: [{ ...tables[1], rows: [] }] });
+    expect(none.empty).toBe("No clinical records entered.");
+  });
   it("patient details with no fields option show every field", () => {
     const b = one({ kind: "patientDetails" });
     expect(b.kind === "patientDetails" && b.rows.length).toBe(DETAIL_FIELDS.length);
   });
   it("a block with nothing to show says so and isn't dropped", () => {
-    expect(one({ kind: "observations" }).empty).toBe("No observations recorded.");
+    expect(one({ kind: "observations" }).empty).toBe("No clinical records entered.");
     expect(one({ kind: "assessments" }).empty).toBe("No assessments added.");
     expect(one({ kind: "tasks" }).empty).toBe("No tasks.");
     expect(one({ kind: "generalNotes" }).empty).toBe("No general notes.");
@@ -115,14 +133,11 @@ describe("documentBlocks", () => {
     expect(one({ kind: "files" }).empty).toBe("No files.");
   });
   it("says when the hospital doesn't use observations, assessments or files", () => {
-    expect(one({ kind: "observations" }, { observations: null }).empty).toBe("Observations aren't turned on at this hospital.");
+    expect(one({ kind: "observations" }, { observations: null }).empty).toBe("Clinical records aren't turned on at this hospital.");
     expect(one({ kind: "assessments" }, { assessments: null }).empty).toBe("Assessments aren't turned on at this hospital.");
     expect(one({ kind: "files" }, { files: null }).empty).toBe("Files aren't turned on at this hospital.");
   });
-  it("observations, assessments, tasks, notes and files pass their lines through", () => {
-    const rows = [{ label: "Blood pressure", value: "120/80 mmHg" }];
-    expect(one({ kind: "observations" }, { observations: rows })).toMatchObject({ rows });
-    expect(one({ kind: "observations" }, { observations: rows }).empty).toBeUndefined();
+  it("assessments, tasks, notes and files pass their lines through", () => {
     expect(one({ kind: "assessments" }, { assessments: [{ label: "STOP-Bang", value: "5 (High risk)" }] })).toMatchObject({ rows: [{ label: "STOP-Bang", value: "5 (High risk)" }] });
     const items = [{ text: "Book an ECG", detail: "Nurse · open" }];
     expect(one({ kind: "tasks" }, { tasks: items })).toMatchObject({ items });

@@ -26,7 +26,11 @@
         "kind": "statusAsa"
       },
       {
-        "kind": "observations"
+        "kind": "observations",
+        "boxes": [
+          "vitals",
+          "bloods"
+        ]
       },
       {
         "kind": "assessments"
@@ -73,7 +77,11 @@
         "kind": "statusAsa"
       },
       {
-        "kind": "observations"
+        "kind": "observations",
+        "boxes": [
+          "vitals",
+          "bloods"
+        ]
       },
       {
         "kind": "assessments"
@@ -108,7 +116,11 @@
         "set": ""
       },
       {
-        "kind": "observations"
+        "kind": "observations",
+        "boxes": [
+          "vitals",
+          "bloods"
+        ]
       }
     ]
   }

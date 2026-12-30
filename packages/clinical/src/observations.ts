@@ -6,6 +6,8 @@
 /** A reading as GET …/observations sends it. value is in the kind's stored unit; null for a note. */
 export type Reading = {
   id: string;
+  /** S73: what groups the values saved together into one entry; a reading saved on its own has its own. */
+  entryId: string;
   kind: string;
   value: number | null;
   value2: number | null;
@@ -25,8 +27,38 @@ export type Reading = {
   errorReason: string | null;
 };
 
-export type ObservationRange = { softMin: number; softMax: number; hardMin: number; hardMax: number };
+/**
+ * One line's usual range and hard limits. A line whose usual range differs by sex (S73 answers 2)
+ * also carries a band for men and one for women, which are the ones that apply; softMin and softMax
+ * are then the two bands together.
+ */
+export type ObservationRange = {
+  softMin: number; softMax: number; hardMin: number; hardMax: number;
+  maleMin?: number; maleMax?: number; femaleMin?: number; femaleMax?: number;
+};
 export type ObservationRanges = Record<string, ObservationRange>;
+
+/** Where a value sits against the usual range that applies (Go's observation.Level). */
+export type Level = "usual" | "high" | "low" | "noRange";
+
+/**
+ * High, Low, usual, or no range at all, for the patient's recorded sex ("male", "female", "other",
+ * "unknown"). A line with a band per sex gives "noRange" for anyone whose sex is neither, so the
+ * table says why rather than marking a woman's normal result Low (S73 answers 2). Go says the same
+ * (internal/observation's LevelOf; the cases are shared in its testdata/levels.json).
+ */
+export function levelOf(r: ObservationRange, value: number, sex: string): Level {
+  let min = r.softMin;
+  let max = r.softMax;
+  if (r.maleMin !== undefined) {
+    if (sex === "male") [min, max] = [r.maleMin, r.maleMax as number];
+    else if (sex === "female") [min, max] = [r.femaleMin as number, r.femaleMax as number];
+    else return "noRange";
+  }
+  if (value < min) return "low";
+  if (value > max) return "high";
+  return "usual";
+}
 
 /**
  * The heights (cm) and weights (kg) a person can have: the hard limits of internal/observation, and
@@ -77,10 +109,11 @@ export function hospitalBmi(readings: Reading[]): { bmi: number; at: string } | 
 }
 
 /**
- * The measures whose value is outside its usual range (OBS-03's soft warning): the reading can still
- * be saved. None when any value is outside its hard limits: the server refuses that, with its reason.
+ * The measures whose value is outside the usual range that applies to this patient (OBS-03's soft
+ * warning): the reading can still be saved. None when any value is outside its hard limits: the
+ * server refuses that, with its reason.
  */
-export function outsideUsual(ranges: ObservationRanges, measures: string[], values: (number | undefined)[]): string[] {
+export function outsideUsual(ranges: ObservationRanges, measures: string[], values: (number | undefined)[], sex = ""): string[] {
   const refused = measures.some((m, i) => {
     const v = values[i];
     const r = ranges[m];
@@ -90,6 +123,8 @@ export function outsideUsual(ranges: ObservationRanges, measures: string[], valu
   return measures.filter((m, i) => {
     const v = values[i];
     const r = ranges[m];
-    return r !== undefined && v !== undefined && Number.isFinite(v) && (v < r.softMin || v > r.softMax);
+    // S73: by the range that applies to this patient, so a line with a band per sex warns by theirs
+    // and says nothing at all where neither applies.
+    return r !== undefined && v !== undefined && Number.isFinite(v) && ["high", "low"].includes(levelOf(r, v, sex));
   });
 }
