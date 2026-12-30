@@ -121,6 +121,39 @@
                     "text": "Please enter a number at least 1 and at most 400."
                   }
                 ]
+              },
+              {
+                "type": "expression",
+                "name": "demo_bmi",
+                "title": "BMI",
+                "clinicianOnly": true,
+                "expression": "bmi({height}, {weight})",
+                "bands": [
+                  {
+                    "id": "b_under_40",
+                    "label": "Under 40",
+                    "max": 39.9
+                  },
+                  {
+                    "id": "b_40_or_more",
+                    "label": "40 or more",
+                    "clinicalOutputs": [
+                      {
+                        "id": "out_bmi_40",
+                        "codes": [],
+                        "note": {
+                          "text": "BMI {answer}",
+                          "category": "Lifestyle"
+                        },
+                        "asa": {
+                          "grade": "III",
+                          "emergency": false,
+                          "reason": "BMI 40 or more"
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             ]
           }

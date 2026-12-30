@@ -18,6 +18,7 @@ import (
 
 	"github.com/rlamba89/poised/apps/api/internal/asarules"
 	"github.com/rlamba89/poised/apps/api/internal/document"
+	"github.com/rlamba89/poised/apps/api/internal/logic"
 )
 
 // Fixed ids keep the seed idempotent and the demo data recognisable.
@@ -497,8 +498,8 @@ func seedDemo(ctx context.Context, tx pgx.Tx) error {
 }
 
 // seedHQs adds each trust's published demo HQ, and Trust A's follow-up, sleep and STOP-Bang HQs (S47), fitness HQ (S48) and risk HQ (S49), the first time. Later
-// runs leave them as they are: a published version can't change, and a tester may have made a new
-// version of one.
+// runs publish a new version of one whose file has changed since, or whose published version a
+// tester changed (updateDemoHQ).
 func seedHQs(ctx context.Context, tx pgx.Tx, orgs map[string]string) error {
 	for _, h := range []struct {
 		file   string
@@ -510,8 +511,9 @@ func seedHQs(ctx context.Context, tx pgx.Tx, orgs map[string]string) error {
 		var hq struct {
 			Name, Description string
 			Chapters          []struct {
-				Name, Audience string
-				Content        json.RawMessage
+				Name     string          `json:"name"`
+				Audience string          `json:"audience"`
+				Content  json.RawMessage `json:"content"`
 			}
 		}
 		if err := json.Unmarshal(h.raw, &hq); err != nil {
@@ -538,9 +540,48 @@ func seedHQs(ctx context.Context, tx pgx.Tx, orgs map[string]string) error {
 					return fmt.Errorf("%s set %s: %w", h.file, ch.Name, err)
 				}
 			}
+			sets, err := json.Marshal(hq.Chapters)
+			if err != nil {
+				return fmt.Errorf("%s: %w", h.file, err)
+			}
+			if err := updateDemoHQ(ctx, tx, d.questionnaire, d.author, sets); err != nil {
+				return fmt.Errorf("%s: %w", h.file, err)
+			}
 		}
 	}
 	return nil
+}
+
+// updateDemoHQ publishes the file's Question Sets as a new version when the published ones differ,
+// as New version and Publish would: a published version can't change, and the episodes on it keep
+// it, retired. A draft a tester has open stays the latest version: it moves up one number.
+func updateDemoHQ(ctx context.Context, tx pgx.Tx, questionnaire, author string, sets []byte) error {
+	var same bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('name', c.name, 'audience', c.audience, 'content', c.content) ORDER BY c.position)
+			FROM chapters c JOIN questionnaire_versions v ON v.id = c.version_id
+			WHERE v.questionnaire_id = $1 AND v.status = 'published') = $2::jsonb, false)`, questionnaire, sets).Scan(&same); err != nil {
+		return err
+	}
+	if same {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE questionnaire_versions SET version_no = version_no + 1
+		WHERE questionnaire_id = $1 AND status NOT IN ('published', 'retired')`, questionnaire); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE questionnaire_versions SET status = 'retired' WHERE questionnaire_id = $1 AND status = 'published'`, questionnaire); err != nil {
+		return err
+	}
+	var version string
+	if err := tx.QueryRow(ctx, `INSERT INTO questionnaire_versions (questionnaire_id, version_no, status, updated_by, rules, logic)
+		SELECT $1, coalesce(max(version_no), 0) + 1, 'published', $2, $3, $4 FROM questionnaire_versions WHERE questionnaire_id = $1 AND status = 'retired'
+		RETURNING id`, questionnaire, author, asarules.Defaults(), logic.Current()).Scan(&version); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO chapters (version_id, position, name, audience, content, updated_by)
+		SELECT $1, s.position, s.set ->> 'name', s.set ->> 'audience', s.set -> 'content', $3
+		FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS s(set, position)`, version, sets, author)
+	return err
 }
 
 // seedProcedures puts each demo procedure back as seeded: in use, with its fields and default HQ.

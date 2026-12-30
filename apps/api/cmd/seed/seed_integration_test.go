@@ -226,3 +226,57 @@ func counts(t *testing.T, c *apitest.Client) map[string]int {
 	}
 	return out
 }
+
+// A database seeded before a demo HQ changed gets the changed one as a new published version (QA
+// and local kept the demo HQ from before S62, whose allergies and anaesthetic problems meant
+// nothing, so everyone was auto-triaged). The old version stays, retired, for the episodes on it,
+// and a draft a tester has open stays the latest version.
+func TestSeedUpdatesAnOldDemoHQ(t *testing.T) {
+	c, _ := apitest.New(t)
+	ctx := context.Background()
+	run := func() {
+		t.Helper()
+		if err := seed(ctx, c.DB, "../../db/seed/codes"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	a, b := demoHQs[0], demoHQs[1]
+	if _, err := c.DB.Exec(ctx, `UPDATE chapters SET content = '{"pages":[{"name":"p","elements":[{"type":"text","name":"q_old","title":"Old"}]}]}'
+		WHERE version_id IN ($1, $2) AND position = 2`, a.version, b.version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DB.Exec(ctx, `INSERT INTO questionnaire_versions (questionnaire_id, version_no, status, updated_by) VALUES ($1, 2, 'draft', $2)`,
+		b.questionnaire, b.author); err != nil {
+		t.Fatal(err)
+	}
+
+	versions := func(questionnaire string) (out []string) {
+		t.Helper()
+		rows, err := c.DB.Query(ctx, `SELECT version_no || ' ' || status || ' ' || (SELECT count(*) FROM chapters c WHERE c.version_id = v.id)
+				|| CASE WHEN EXISTS (SELECT 1 FROM chapters c WHERE c.version_id = v.id AND c.content::text LIKE '%out_allergies%') THEN ' new' ELSE '' END
+				|| CASE WHEN v.rules IS NULL THEN ' no rules' ELSE '' END
+			FROM questionnaire_versions v WHERE questionnaire_id = $1 ORDER BY version_no`, questionnaire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	for range 2 { // the second run finds nothing to change
+		run()
+		if got, want := versions(a.questionnaire), []string{"1 retired 3", "2 published 3 new"}; !slices.Equal(got, want) {
+			t.Errorf("Trust A's versions: %q, want %q", got, want)
+		}
+		if got, want := versions(b.questionnaire), []string{"1 retired 3", "2 published 3 new", "3 draft 0 no rules"}; !slices.Equal(got, want) {
+			t.Errorf("Trust B's versions: %q, want %q", got, want)
+		}
+	}
+}
