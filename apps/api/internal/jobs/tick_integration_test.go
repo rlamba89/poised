@@ -68,3 +68,41 @@ func TestTick(t *testing.T) {
 		}
 	})
 }
+
+// A tester's "run the jobs as of" a later date reschedules each daily job from that date, so QA's
+// auto-archive, retention and housekeeping stopped running at night (30 Dec). The next run on the
+// real clock puts them back to their real next time.
+func TestTickPutsDailyJobsBackAfterAPretendDate(t *testing.T) {
+	c, fx := apitest.New(t)
+	ctx := t.Context()
+	fx.Hospital(t)
+	r := jobs.Runner{Pool: c.DB, DefaultZone: "Europe/London", Storage: c.Storage, Inviter: invite.Sender{Pool: c.DB, SMS: c.Messages, Email: c.Messages,
+		AppURL: "http://localhost:3000", PhoneCountry: "GB"}}
+	noon := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	daily := func() (n, late int) {
+		t.Helper()
+		if err := c.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE run_at > $1) FROM jobs
+			WHERE kind IN ('auto_archive', 'retention', 'housekeeping') AND done_at IS NULL`, noon.Add(24*time.Hour)).Scan(&n, &late); err != nil {
+			t.Fatal(err)
+		}
+		return n, late
+	}
+	if _, err := r.RunAllAsOf(ctx, noon.AddDate(9, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	before, late := daily()
+	if before < 3 || late != before {
+		t.Fatalf("%d daily jobs, %d after the pretend date: want at least 3, all of them", before, late)
+	}
+	if _, err := r.Tick(ctx, noon, true); err != nil {
+		t.Fatal(err)
+	}
+	if n, late := daily(); n != before || late != 0 {
+		t.Errorf("%d daily jobs, %d still waiting for the pretend date; want %d and 0", n, late, before)
+	}
+	// They really run that night.
+	s, err := r.Tick(ctx, time.Date(2026, 12, 31, 4, 5, 0, 0, time.UTC), true)
+	if err != nil || s.AutoArchives == 0 || s.Retentions == 0 || s.Housekeepings != 1 || s.Failed != 0 {
+		t.Errorf("that night: %+v, err %v", s, err)
+	}
+}

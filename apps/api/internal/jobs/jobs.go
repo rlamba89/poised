@@ -464,6 +464,11 @@ func (r Runner) Tick(ctx context.Context, real time.Time, qaClock bool) (Summary
 			return Summary{}, err
 		}
 		now = real.Add(time.Duration(c.OffsetMinutes) * time.Minute)
+		// A tester's "run as of" (RunAllAsOf) leaves the daily jobs waiting for its pretend date, so
+		// QA's never ran at night (30 Dec). None is really due more than a day or so ahead.
+		if err := q.DropFarDailyJobs(ctx, now.Add(48*time.Hour)); err != nil {
+			return Summary{}, err
+		}
 	}
 	sum, err := r.RunDue(ctx, now)
 	if err != nil {

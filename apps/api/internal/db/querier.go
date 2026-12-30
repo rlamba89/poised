@@ -299,6 +299,10 @@ type Querier interface {
 	DeleteUnstartedFollowupForms(ctx context.Context, arg DeleteUnstartedFollowupFormsParams) ([]DeleteUnstartedFollowupFormsRow, error)
 	DeleteUserOrgMemberships(ctx context.Context, arg DeleteUserOrgMembershipsParams) error
 	DraftNameExists(ctx context.Context, arg DraftNameExistsParams) (bool, error)
+	// MESSAGING=capture only: a "run as of" reschedules each daily job from its pretend date, which
+	// could be years away. One waiting past `latest` goes, and the runner adds it again at its real
+	// next time (as it does for a new hospital).
+	DropFarDailyJobs(ctx context.Context, latest time.Time) error
 	DropOldHits(ctx context.Context, arg DropOldHitsParams) error
 	// A clinician has taken a video or leaflet off this episode's Information (S36). Any information
 	// step naming it goes from the episode's own copy of the steps too (S60), so a later re-scheduling

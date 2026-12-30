@@ -207,6 +207,19 @@ func (q *Queries) DeletePatientIfLast(ctx context.Context, arg DeletePatientIfLa
 	return items, nil
 }
 
+const dropFarDailyJobs = `-- name: DropFarDailyJobs :exec
+DELETE FROM jobs
+WHERE kind IN ('auto_archive', 'retention', 'housekeeping') AND done_at IS NULL AND run_at > $1::timestamptz
+`
+
+// MESSAGING=capture only: a "run as of" reschedules each daily job from its pretend date, which
+// could be years away. One waiting past `latest` goes, and the runner adds it again at its real
+// next time (as it does for a new hospital).
+func (q *Queries) DropFarDailyJobs(ctx context.Context, latest time.Time) error {
+	_, err := q.db.Exec(ctx, dropFarDailyJobs, latest)
+	return err
+}
+
 const episodeFileKeys = `-- name: EpisodeFileKeys :many
 SELECT storage_key FROM files WHERE episode_id = $1 ORDER BY created_at, id
 `

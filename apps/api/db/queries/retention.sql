@@ -28,6 +28,13 @@ ON CONFLICT DO NOTHING;
 UPDATE jobs SET run_at = sqlc.arg(as_of)::timestamptz
 WHERE kind IN ('retention', 'housekeeping') AND done_at IS NULL AND run_at > sqlc.arg(as_of)::timestamptz;
 
+-- name: DropFarDailyJobs :exec
+-- MESSAGING=capture only: a "run as of" reschedules each daily job from its pretend date, which
+-- could be years away. One waiting past `latest` goes, and the runner adds it again at its real
+-- next time (as it does for a new hospital).
+DELETE FROM jobs
+WHERE kind IN ('auto_archive', 'retention', 'housekeeping') AND done_at IS NULL AND run_at > sqlc.arg(latest)::timestamptz;
+
 -- name: ListRetentionCandidates :many
 -- The hospital's archived episodes, oldest archive first, with what episode.DeleteDue needs. A
 -- held one is listed so the screen and the job can say why it stays.
