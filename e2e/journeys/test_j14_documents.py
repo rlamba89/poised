@@ -119,7 +119,7 @@ def test_an_admin_builds_a_template_and_a_clinician_opens_it_on_an_episode(page:
     text = "\n".join(p.extract_text() for p in pages)
     order = [text.find(h) for h in [name, "Tasks", "Patient details", "Files list"]]
     assert -1 not in order and order == sorted(order), f"headings out of order or missing: {order}\n{text}"
-    for absent in ["Status and ASA", "General notes", "Observations", "Corrections", "Sign-off", "Signature", "Mobile"]:
+    for absent in ["Status and ASA", "General notes", "Clinical records", "Corrections", "Sign-off", "Signature", "Mobile"]:
         assert absent not in text, f"{absent!r} is in the PDF, though the template didn't choose it"
     today = page.evaluate("""async () => {
         const c = await (await fetch('/api/config')).json();

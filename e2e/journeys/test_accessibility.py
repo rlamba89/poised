@@ -154,12 +154,18 @@ def test_the_clinicians_pages_meet_wcag_22_aa(page: Page, as_user, patient_link)
     expect(page.get_by_role("button", name="Download PDF")).to_be_visible()
     axe.check(page, "a document")
 
-    # The episode page's cards with a form open: tasks, observations, assessments, a comment, and
-    # the status form. Each is where an unlabelled box or an unnamed button would hide.
+    # The episode page's cards with a form open: tasks, clinical records, assessments, a comment,
+    # and the status form. Each is where an unlabelled box or an unnamed button would hide.
     page.goto(f"{base}/episodes/{episode['id']}")
     page.get_by_role("button", name="Add task").click()
     page.get_by_role("button", name="Add comment").click()
-    pick(page, "Add a reading", "Blood pressure")
+    # S73: the clinical records form (every line of a box) and the table it saves into.
+    page.get_by_test_id("box-bloods").get_by_role("button", name="Add an entry").click()
+    form = page.get_by_test_id("box-bloods").get_by_test_id("observation-add")
+    form.get_by_label("Haemoglobin (g/L)").fill("130")  # inside the usual range, so no "Save anyway?"
+    form.get_by_role("button", name="Save entry").click()
+    expect(page.get_by_test_id("box-bloods").get_by_test_id("cell-haemoglobin")).to_contain_text("130")
+    page.get_by_test_id("box-vitals").get_by_role("button", name="Add an entry").click()
     page.get_by_role("combobox", name="Add assessment").click()
     expect(page.get_by_role("option", name="STOP-Bang").first).to_be_visible()
     # Mantine draws a dropdown's options inside a scrolling box whose items carry no tabindex: the
@@ -168,6 +174,10 @@ def test_the_clinicians_pages_meet_wcag_22_aa(page: Page, as_user, patient_link)
     # test plan's keyboard-only pass is what really checks a dropdown.
     axe.check(page, "the episode page with its forms open", ignore=[".mantine-ScrollArea-viewport"])
     page.keyboard.press("Escape")
+    # S73: the table, its scroll box and the panel a cell opens.
+    page.get_by_test_id("box-bloods").get_by_role("button", name="Haemoglobin (g/L) 130").click()
+    expect(page.get_by_test_id("value-history")).to_be_visible()
+    axe.check(page, "a clinical record value's history", ignore=[".mantine-ScrollArea-viewport"])
     page.get_by_role("combobox", name="Episode status").click()
     page.get_by_role("option", name="POA complete", exact=True).click()
     expect(page.get_by_test_id("status-form")).to_be_visible()

@@ -1,11 +1,17 @@
-"""J12: observations (plan C7, session S46; OBS-01–04), and STOP-Bang as an assessment (S47; §9).
+"""J12: clinical records (plan C7, session S46; plan C11, session S73; OBS-01–04), and STOP-Bang as
+an assessment (S47; §9).
 
-  - Cara records height, weight and two blood pressures on an episode. A negative weight is refused
-    with Go's reason; a heart rate of 220 warns ("outside the usual range"), then saves with Save
-    anyway. The episode page shows the hospital BMI.
-  - She corrects the weight, with a reason: the old reading stays, struck through, and the hospital
-    BMI follows the corrected weight. A blood pressure marked entered in error stays in the history.
-  - The POA Summary shows the hospital BMI beside the patient's own (their HQ's BMI question).
+  - Cara adds entries to the Vital signs box on an episode: height, weight and two blood pressures.
+    A negative weight is refused with Go's reason; a heart rate of 220 warns ("outside the usual
+    range"), then saves with Save anyway. The episode page shows the hospital BMI.
+  - S73: she adds a Blood results entry of several lines at once; a haemoglobin under the women's
+    range says Low, a later one is read beside it with the change, a value is corrected in place and
+    a whole entry is marked entered in error.
+  - She corrects the weight, with a reason: the old value stays in the cell's history, and the
+    hospital BMI follows the corrected weight. A blood pressure marked entered in error leaves the
+    table and stays in the history.
+  - The POA Summary shows the hospital BMI beside the patient's own (their HQ's BMI question), and
+    the Clinical records section shows both boxes.
   - S47: on a sent HQ that asked S, T, O and P, Cara records height and weight and adds STOP-Bang:
     it opens with 7 of 8 items filled, each with its source, the neck missing. She answers it and
     confirms; the score and band show on the POA Summary beside the hospital BMI. A change needs a
@@ -23,17 +29,59 @@
 """
 
 from playwright.sync_api import BrowserContext, Page, expect
+from pypdf import PdfReader
 
-from support import choose, invite_path, pick, sign_in, unique
+from support import choose, invite_path, sign_in, unique
+
+
+#: Which box each line belongs to (S73; Go's internal/observation).
+BLOOD_LINES = {"Haemoglobin", "White cells", "Platelets", "HbA1c", "Ferritin", "Sodium", "Potassium", "Urea", "Creatinine", "eGFR"}
+
+
+def box_of(kind: str) -> str:
+    return "bloods" if kind in BLOOD_LINES else "vitals"
+
+
+def add_form(page: Page, box: str):
+    """Opens the box's Add an entry form if it isn't open, and returns it."""
+    section = page.get_by_test_id(f"box-{box}")
+    if section.get_by_test_id("observation-add").count() == 0:
+        section.get_by_role("button", name="Add an entry").click()
+    return section.get_by_test_id("observation-add")
 
 
 def add(page: Page, kind: str, values: dict[str, str]) -> None:
-    """Adds a reading on the episode page: the kind, then each box by its label ("Weight (kg)")."""
-    form = page.get_by_test_id("observation-add")
-    pick(page, "Add a reading", kind)
+    """Adds an entry of one line to its box: each box by its label ("Weight (kg)"), then Save entry."""
+    add_entry(page, box_of(kind), values)
+
+
+def add_entry(page: Page, box: str, values: dict[str, str]) -> None:
+    """Adds one entry of a box: every line filled in at once (S73)."""
+    section = page.get_by_test_id(f"box-{box}")
+    form = add_form(page, box)
     for label, value in values.items():
         form.get_by_label(label).fill(value)
-    form.get_by_role("button", name="Save reading").click()
+    form.get_by_role("button", name="Save entry").click()
+    # Wait for the save to settle, so the next entry isn't typed into a form that's about to close:
+    # either it saved (the form closes and Add an entry is back) or it's still open with a reason.
+    expect(section.get_by_role("button", name="Add an entry")
+           .or_(form.get_by_role("alert"))
+           .or_(form.get_by_test_id("observation-warning")).first).to_be_visible()
+
+
+def open_value(page: Page, label: str, value: str, box: str = "vitals"):
+    """Opens one cell's history from the table, and returns the panel."""
+    page.get_by_test_id(f"box-{box}").get_by_role("button", name=f"{label} {value} on").click()
+    return page.get_by_test_id("value-history")
+
+
+def correct(page: Page, label: str, value: str, new: str, reason: str, box: str = "vitals") -> None:
+    """Corrects one value: its history, Correct, the new value and a reason."""
+    open_value(page, label, value, box).get_by_role("button", name="Correct", exact=True).click()
+    fix = page.get_by_test_id("observation-correct")
+    fix.get_by_label(label).fill(new)
+    fix.get_by_label("Why is it corrected?").fill(reason)
+    fix.get_by_role("button", name="Save correction").click()
 
 
 def test_a_clinician_records_corrects_and_sees_the_hospital_bmi(page: Page, as_user, patient_link):
@@ -45,49 +93,64 @@ def test_a_clinician_records_corrects_and_sees_the_hospital_bmi(page: Page, as_u
     base = sign_in(page.context, "Cara Clinician")
     page.goto(f"{base}/episodes/{episode['id']}")
     obs = page.get_by_test_id("observations")
-    expect(obs.get_by_text("No readings yet.")).to_be_visible()
+    expect(obs).to_contain_text("Clinical records")
+    expect(page.get_by_test_id("box-vitals").get_by_text("No entries yet.")).to_be_visible()
+    expect(page.get_by_test_id("box-bloods").get_by_text("No entries yet.")).to_be_visible()
     expect(page.get_by_test_id("hospital-bmi")).to_contain_text("Not measured yet")
 
     # A negative weight is refused with Go's reason; nothing is saved.
     add(page, "Weight", {"Weight (kg)": "-3"})
     expect(obs.get_by_role("alert")).to_contain_text("Weight must be from")
-    expect(obs.get_by_text("No readings yet.")).to_be_visible()
-    # Measured at says it's the time of Save until it's changed (test report 2).
+    expect(page.get_by_test_id("box-vitals").get_by_text("No entries yet.")).to_be_visible()
+    # Measured at says it's the time of Save until it's changed (S46 test report 2).
     expect(obs.get_by_text("The time you save it, unless you change it.")).to_be_visible()
+    # An entry with nothing filled in is refused here, before anything is sent.
+    add_form(page, "vitals").get_by_label("Weight (kg)").fill("")
+    add_form(page, "vitals").get_by_role("button", name="Save entry").click()
+    expect(obs.get_by_role("alert")).to_have_text("Fill in at least one line.")
 
-    # Height and weight: the hospital BMI (180 cm, 100 kg → 30.9).
-    add(page, "Height", {"Height (cm)": "180"})
-    expect(obs.get_by_test_id("observation")).to_have_count(1)
-    add(page, "Weight", {"Weight (kg)": "100"})
+    # S73: height and weight in one entry, so one column holds both: the hospital BMI (180 cm, 100 kg → 30.9).
+    add_entry(page, "vitals", {"Height (cm)": "180", "Weight (kg)": "100"})
+    vitals = page.get_by_test_id("box-vitals")
+    expect(vitals.get_by_test_id("cell-height")).to_have_count(1)
+    expect(vitals.get_by_test_id("cell-height")).to_contain_text("180.0")
+    expect(vitals.get_by_test_id("cell-weight")).to_contain_text("100.0")
     expect(page.get_by_test_id("hospital-bmi")).to_contain_text("30.9")
+    # A line this patient has no value on is behind "Show all lines".
+    expect(vitals.get_by_test_id("cell-heartRate")).to_have_count(0)
+    vitals.get_by_role("button", name="Show all lines").click()
+    expect(vitals.get_by_test_id("cell-heartRate")).to_have_count(1)
+    vitals.get_by_role("button", name="Hide the lines with no values").click()
 
-    # Two blood pressures.
+    # Two blood pressures. S73: entries of one day share a column while no line repeats, so the
+    # first joins the height-and-weight column and the second, repeating the line, starts its own.
     add(page, "Blood pressure", {"Systolic (mmHg)": "128", "Diastolic (mmHg)": "82"})
+    expect(vitals.get_by_test_id("cell-bp")).to_have_count(1)
     add(page, "Blood pressure", {"Systolic (mmHg)": "132", "Diastolic (mmHg)": "84"})
-    expect(obs.get_by_test_id("observation").filter(has_text="Blood pressure")).to_have_count(2)
-    expect(obs.get_by_text("Blood pressure: 128/82 mmHg")).to_be_visible()
+    expect(vitals.get_by_test_id("cell-bp")).to_have_count(2)
+    expect(vitals.get_by_test_id("cell-bp").first).to_contain_text("128/82")
+    expect(vitals.get_by_test_id("cell-bp").last).to_contain_text("132/84")
 
     # A diastolic above the systolic is refused at once, with no "usual range" warning first
-    # (test report 1, F-2).
+    # (S46 test report 1, F-2).
     add(page, "Blood pressure", {"Systolic (mmHg)": "80", "Diastolic (mmHg)": "120"})
     expect(obs.get_by_role("alert")).to_have_text("The diastolic must be lower than the systolic.")
     expect(page.get_by_test_id("observation-warning")).to_have_count(0)
+    add_form(page, "vitals").get_by_role("button", name="Back").click()
 
-    # An ECG note (test report 1, F-1: the note kinds couldn't be saved).
-    pick(page, "Add a reading", "ECG")
-    page.get_by_test_id("observation-add").get_by_label("ECG note").fill("Made-up: sinus rhythm")
-    page.get_by_test_id("observation-add").get_by_role("button", name="Save reading").click()
-    expect(obs.get_by_text("ECG: Made-up: sinus rhythm")).to_be_visible()
+    # An ECG note (S46 test report 1, F-1: the note kinds couldn't be saved).
+    add(page, "ECG", {"ECG note": "Made-up: sinus rhythm"})
+    expect(vitals.get_by_test_id("cell-ecg").last).to_contain_text("Made-up: sinus rhythm")
 
     # An implausible heart rate warns; Save anyway saves it.
     add(page, "Heart rate", {"Heart rate (beats/min)": "220"})
     expect(page.get_by_test_id("observation-warning")).to_contain_text("outside the usual range")
-    expect(obs.get_by_test_id("observation").filter(has_text="Heart rate")).to_have_count(0)
+    expect(vitals.get_by_test_id("cell-heartRate")).to_have_count(0)
     page.get_by_role("button", name="Save anyway").click()
-    expect(obs.get_by_text("Heart rate: 220 beats/min")).to_be_visible()
+    expect(vitals.get_by_test_id("cell-heartRate").last).to_contain_text("220 High")
 
-    # Correct the weight, with a reason: the old one stays struck through, the BMI follows.
-    page.get_by_role("button", name="Correct Weight 100.0 kg").click()
+    # Correct the weight, with a reason: the old value stays in the cell's history, the BMI follows.
+    open_value(page, "Weight (kg)", "100.0").get_by_role("button", name="Correct", exact=True).click()
     fix = page.get_by_test_id("observation-correct")
     fix.get_by_label("Weight (kg)").fill("90")
     fix.get_by_role("button", name="Save correction").click()
@@ -95,15 +158,15 @@ def test_a_clinician_records_corrects_and_sees_the_hospital_bmi(page: Page, as_u
     fix.get_by_label("Why is it corrected?").fill("Made-up: scale not zeroed")
     fix.get_by_role("button", name="Save correction").click()
     expect(page.get_by_test_id("hospital-bmi")).to_contain_text("27.8")  # 90 / 1.80²
-    old = obs.get_by_test_id("observation").filter(has_text="100.0 kg")
-    expect(old).to_have_attribute("data-counts", "false")
-    expect(old).to_contain_text("Corrected to 90.0 kg")
-    expect(obs.get_by_test_id("observation").filter(has_text="90.0 kg").first).to_contain_text("Made-up: scale not zeroed")
-    expect(old.get_by_role("alert")).to_have_count(0)  # the "Say why…" goes once it's saved (test report 2, F-4)
+    expect(vitals.get_by_test_id("cell-weight").first).to_contain_text("90.0")
+    expect(vitals.get_by_test_id("cell-weight").first).to_contain_text("Corrected")
+    history = open_value(page, "Weight (kg)", "90.0")
+    expect(history).to_contain_text("100.0 kg")
+    expect(history).to_contain_text("Made-up: scale not zeroed")
+    history.get_by_role("button", name="Close").click()
 
-    # A correction typed outside the usual range asks first, like a new reading (verification, F-1).
-    fix2 = "Correct Weight 90.0 kg"
-    page.get_by_role("button", name=fix2).click()
+    # A correction typed outside the usual range asks first, like a new entry (S46 verification, F-1).
+    open_value(page, "Weight (kg)", "90.0").get_by_role("button", name="Correct", exact=True).click()
     fixing = page.get_by_test_id("observation-correct")
     fixing.get_by_label("Weight (kg)").fill("380")
     fixing.get_by_label("Why is it corrected?").fill("Made-up: a typing test")
@@ -116,47 +179,34 @@ def test_a_clinician_records_corrects_and_sees_the_hospital_bmi(page: Page, as_u
     fixing.get_by_role("button", name="Save correction").click()
     warned.get_by_role("button", name="Save anyway").click()
     expect(page.get_by_test_id("hospital-bmi")).to_contain_text("117.6")
-    # Marking that correction entered in error says the old value won't come back (verification, F-2).
-    page.get_by_role("button", name="Mark Weight 381.0 kg entered in error").click()
-    wrong_fix = page.get_by_test_id("observation-error-form")
-    expect(wrong_fix).to_contain_text("The value it corrected won't count again. To put a value back, use Correct.")
-    wrong_fix.get_by_role("button", name="Back").click()
-    # Correcting it again is the way back.
-    page.get_by_role("button", name="Correct Weight 381.0 kg").click()
-    fixing.get_by_label("Weight (kg)").fill("90")
-    fixing.get_by_label("Why is it corrected?").fill("Made-up: back to the right value")
-    fixing.get_by_role("button", name="Save correction").click()
+    correct(page, "Weight (kg)", "381.0 High", "90", "Made-up: back to the right value")
     expect(page.get_by_test_id("hospital-bmi")).to_contain_text("27.8")
 
-    # Back clears a refusal too.
-    page.get_by_role("button", name="Correct Heart rate 220 beats/min").click()
-    page.get_by_test_id("observation-correct").get_by_role("button", name="Save correction").click()
-    expect(obs.get_by_role("alert")).to_have_count(1)
-    page.get_by_test_id("observation-correct").get_by_role("button", name="Back").click()
-    expect(obs.get_by_role("alert")).to_have_count(0)
-
-    # A blood pressure entered in error stays in the history, with who and why.
-    page.get_by_role("button", name="Mark Blood pressure 128/82 mmHg entered in error").click()
+    # A blood pressure entered in error leaves the table and stays in the history, with who and why.
+    open_value(page, "Blood pressure (mmHg)", "128/82").get_by_role("button", name="Entered in error").click()
     wrong = page.get_by_test_id("observation-error-form")
     wrong.get_by_role("button", name="Mark entered in error").click()
     expect(wrong.get_by_role("alert")).to_have_text("Say why the reading was entered in error.")
     wrong.get_by_label("Why was it entered in error?").fill("Made-up: another patient's")
     wrong.get_by_role("button", name="Mark entered in error").click()
-    marked = obs.get_by_test_id("observation").filter(has_text="128/82")
-    expect(marked).to_have_attribute("data-counts", "false")
-    expect(marked.get_by_test_id("observation-error")).to_contain_text("marked by Cara Clinician")
-    expect(obs.get_by_role("alert")).to_have_count(0)
+    expect(vitals.get_by_text("128/82")).to_have_count(0)
+    expect(vitals.get_by_test_id("in-error-entries")).to_contain_text("1 entry entered in error")
+    vitals.get_by_test_id("in-error-entries").click()
+    expect(vitals.get_by_test_id("observation-error")).to_contain_text("marked by Cara Clinician")
 
     # Reload keeps it all.
     page.reload()
-    expect(obs.get_by_test_id("observation")).to_have_count(9)  # height, weight and its three corrections, two blood pressures, an ECG, a heart rate
     expect(page.get_by_test_id("hospital-bmi")).to_contain_text("27.8")
+    expect(page.get_by_test_id("box-vitals").get_by_test_id("cell-weight").first).to_contain_text("90.0")
 
-    # The POA Summary: the hospital BMI beside the patient's own.
+    # The POA Summary: the hospital BMI beside the patient's own, and the Clinical records section.
     page.goto(f"{base}/episodes/{episode['id']}/poa")
     expect(page.get_by_test_id("poa-detail-Patient reported BMI")).to_contain_text("28.4")
     expect(page.get_by_test_id("poa-detail-Hospital BMI")).to_contain_text("27.8")
-    # Switching tabs neither reloads the readings nor writes an audit row (verification, F-4).
+    records = page.get_by_test_id("poa-records-section")
+    expect(records.get_by_test_id("poa-box-vitals")).to_contain_text("Weight (kg)")
+    expect(records.get_by_test_id("poa-box-vitals")).to_contain_text("Hospital BMI")
+    # Switching tabs neither reloads the readings nor writes an audit row (S46 verification, F-4).
     loads: list[str] = []
     page.on("request", lambda q: loads.append(q.url) if q.url.endswith("/observations") else None)
     page.get_by_role("tab", name="Patient answers").click()
@@ -167,9 +217,136 @@ def test_a_clinician_records_corrects_and_sees_the_hospital_bmi(page: Page, as_u
     assert loads == []
 
 
-def test_a_stale_tab_is_told_and_shown_the_list_as_it_is(page: Page, as_user):
-    """Test report 1: correcting a reading another tab corrected meanwhile says so, and the list
-    reloads (the reading shows as corrected, with no buttons)."""
+def test_blood_results_read_side_by_side(page: Page, as_user):
+    """S73: an entry of several blood lines at once, High and Low by the patient's own range, the
+    change between the last two values, a value corrected in place, and a whole entry in error."""
+    hq = as_user("Alex Author").published_hq("hidden-bmi-hq.json", f"E2E J12 bloods {unique()}")
+    # Sal Sample is female in the fixture, so the women's haemoglobin range applies (120 to 150).
+    episode = as_user("Cara Clinician").episode(hq, f"J12 bloods {unique()}")
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes/{episode['id']}")
+    bloods = page.get_by_test_id("box-bloods")
+
+    # One request, several lines: one column with all of them. The haemoglobin is under the women's
+    # range, so the warning names it (and only it) before Save anyway.
+    form = add_form(page, "bloods")
+    form.get_by_label("Haemoglobin (g/L)").fill("118")
+    form.get_by_label("Sodium (mmol/L)").fill("140")
+    form.get_by_label("Potassium (mmol/L)").fill("4.2")
+    form.get_by_role("button", name="Save entry").click()
+    warned = form.get_by_test_id("observation-warning")
+    expect(warned).to_contain_text("Haemoglobin 118 g/L is outside the usual range (120 to 150).")
+    expect(warned).not_to_contain_text("Sodium")
+    warned.get_by_role("button", name="Save anyway").click()
+    expect(bloods.get_by_test_id("cell-haemoglobin")).to_contain_text("118 Low")
+    expect(bloods.get_by_test_id("cell-sodium")).to_contain_text("140")
+    expect(bloods.get_by_test_id("cell-sodium")).not_to_contain_text("High")
+    expect(bloods.get_by_test_id("cell-potassium")).to_contain_text("4.2")
+    expect(bloods.get_by_test_id("change-haemoglobin")).to_have_text("")
+
+    # One bad line saves nothing at all.
+    add_form(page, "bloods").get_by_label("Haemoglobin (g/L)").fill("130")
+    add_form(page, "bloods").get_by_label("Potassium (mmol/L)").fill("99")
+    add_form(page, "bloods").get_by_role("button", name="Save entry").click()
+    expect(page.get_by_test_id("observations").get_by_role("alert")).to_contain_text("Potassium must be from")
+    expect(bloods.get_by_test_id("cell-haemoglobin")).to_have_count(1)
+
+    # A second entry, measured a day earlier, is read beside the first with the change.
+    yesterday = page.evaluate("() => { const d = new Date(Date.now() - 864e5); d.setSeconds(0, 0);"
+                              " return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); }")
+    form = add_form(page, "bloods")
+    form.get_by_label("Haemoglobin (g/L)").fill("126")
+    form.get_by_label("Potassium (mmol/L)").fill("")
+    form.get_by_label("Measured at").fill(yesterday)
+    form.get_by_role("button", name="Save entry").click()
+    expect(bloods.get_by_test_id("cell-haemoglobin")).to_have_count(2)
+    expect(bloods.get_by_test_id("cell-haemoglobin").first).to_contain_text("126")  # yesterday, oldest first
+    expect(bloods.get_by_test_id("cell-haemoglobin").last).to_contain_text("118 Low")
+    expect(bloods.get_by_test_id("change-haemoglobin")).to_have_text("\u22128")
+
+    # Corrected in place: it stays in the same column, marked, with its history.
+    correct(page, "Haemoglobin (g/L)", "118 Low", "122", "Made-up: the lab reissued it", box="bloods")
+    expect(bloods.get_by_test_id("cell-haemoglobin").last).to_contain_text("122")
+    expect(bloods.get_by_test_id("cell-haemoglobin").last).to_contain_text("Corrected")
+    expect(bloods.get_by_test_id("cell-haemoglobin")).to_have_count(2)  # still two columns
+    expect(bloods.get_by_test_id("change-haemoglobin")).to_have_text("\u22124")
+
+    # S73 verification 1, F-1: a second entry measured the same day joins today's column, because
+    # no line repeats. The column's one … must then name BOTH entries and mark each on its own.
+    add_entry(page, "bloods", {"White cells (\u00d710\u2079/L)": "7.0", "Platelets (\u00d710\u2079/L)": "250"})
+    expect(bloods.get_by_test_id("cell-whiteCells")).to_have_count(2)  # still two columns, not three
+    expect(bloods.get_by_test_id("cell-haemoglobin")).to_have_count(2)
+
+    bloods.get_by_role("button", name="what can be done with it").last.click()
+    actions = page.get_by_test_id("entry-actions")
+    expect(actions).to_contain_text("The 2 entries of")
+    entries = actions.get_by_test_id("column-entry")
+    expect(entries).to_have_count(2)
+    expect(entries.first).to_contain_text("Haemoglobin (g/L): 122")
+    expect(entries.first).to_contain_text("Sodium (mmol/L): 140")
+    expect(entries.last).to_contain_text("White cells (\u00d710\u2079/L): 7.0")
+    expect(entries.last).not_to_contain_text("Haemoglobin")
+
+    # The first entry only: its values go, and the other entry's stay where they were.
+    entries.first.get_by_role("button", name="Mark the entry entered in error").click()
+    entries.first.get_by_role("button", name="Mark the entry entered in error").click()
+    expect(entries.first.get_by_role("alert")).to_have_text("Say why the entry was entered in error.")
+    entries.first.get_by_label("Why was the entry entered in error?").fill("Made-up: another patient's results")
+    entries.first.get_by_role("button", name="Mark the entry entered in error").click()
+    expect(entries).to_have_count(1)  # the panel stays open on the entry that is left
+    expect(actions).to_contain_text("The entry of")
+    expect(bloods.get_by_test_id("cell-sodium")).to_have_count(0)  # that entry held the only sodium
+    expect(bloods.get_by_test_id("cell-haemoglobin").last).to_contain_text("\u2014")  # today's is gone
+    expect(bloods.get_by_test_id("cell-whiteCells").last).to_contain_text("7.0")  # the other entry stayed
+    expect(bloods.get_by_test_id("in-error-entries")).to_contain_text("1 entry entered in error")
+
+    # The entry that is left: one entry, so its reason box is open from the start, as it always was.
+    actions.get_by_label("Why was the entry entered in error?").fill("Made-up: the whole column was wrong")
+    actions.get_by_role("button", name="Mark the entry entered in error").click()
+    expect(page.get_by_test_id("entry-actions")).to_have_count(0)  # nothing of the column is left
+    expect(bloods.get_by_test_id("cell-haemoglobin")).to_have_count(1)
+    expect(bloods.get_by_test_id("cell-haemoglobin")).to_contain_text("126")
+    expect(bloods.get_by_test_id("cell-whiteCells")).to_have_count(0)
+    expect(bloods.get_by_test_id("in-error-entries")).to_contain_text("2 entries entered in error")
+
+    # The POA Summary shows both boxes' latest entries.
+    page.goto(f"{base}/episodes/{episode['id']}/poa")
+    expect(page.get_by_test_id("poa-box-bloods")).to_contain_text("Haemoglobin (g/L)")
+    expect(page.get_by_test_id("poa-box-bloods")).to_contain_text("126")
+
+    # S73: a document's Clinical records block, and the same tables on paper.
+    name = f"J12 records {unique()}"
+    admin = sign_in(page.context, "Ada Admin")
+    page.goto(f"{admin}/document-templates")
+    page.get_by_role("button", name="New template").click()
+    form = page.get_by_test_id("template-form")
+    form.get_by_label("Name").fill(name)
+    form.get_by_role("button", name="Create").click()
+    page.get_by_label("Add a block").select_option(label="Clinical records")
+    page.get_by_role("button", name="Add", exact=True).click()
+    # A new block names both boxes; a template saved before S73 names none and shows Vital signs only.
+    block = page.get_by_test_id("template-block").last
+    expect(block.get_by_label("Vital signs")).to_be_checked()
+    expect(block.get_by_label("Blood results")).to_be_checked()
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_test_id("saved")).to_be_visible()
+
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes/{episode['id']}")
+    page.get_by_role("button", name="Documents").click()
+    page.get_by_test_id("documents-list").get_by_role("link", name=name).click()
+    document = page.get_by_test_id("document")
+    expect(document.get_by_test_id("doc-box-bloods")).to_contain_text("Haemoglobin (g/L)")
+    expect(document.get_by_test_id("doc-box-bloods")).to_contain_text("126")
+    with page.expect_download() as download:
+        page.get_by_role("button", name="Download PDF").click()
+    text = "\n".join(p.extract_text() for p in PdfReader(download.value.path()).pages)
+    assert "Blood results" in text and "Haemoglobin (g/L)" in text and "126" in text, text
+
+
+def test_a_stale_tab_is_told_and_shown_the_table_as_it_is(page: Page, as_user):
+    """S46 test report 1: correcting a value another tab corrected meanwhile says so, and the table
+    reloads (the corrected value is shown, with no buttons for the old one)."""
     hq = as_user("Alex Author").published_hq("hidden-bmi-hq.json", f"E2E J12 {unique()}")
     episode = as_user("Cara Clinician").episode(hq, f"J12 {unique()}")
     base = sign_in(page.context, "Cara Clinician")
@@ -177,43 +354,40 @@ def test_a_stale_tab_is_told_and_shown_the_list_as_it_is(page: Page, as_user):
     add(page, "Weight", {"Weight (kg)": "80"})
     other = page.context.new_page()
     other.goto(f"{base}/episodes/{episode['id']}")
-    other.get_by_role("button", name="Correct Weight 80.0 kg").click()
-    other.get_by_test_id("observation-correct").get_by_label("Weight (kg)").fill("81")
-    other.get_by_test_id("observation-correct").get_by_label("Why is it corrected?").fill("Made-up: first tab")
-    other.get_by_test_id("observation-correct").get_by_role("button", name="Save correction").click()
-    expect(other.get_by_text("Weight: 81.0 kg")).to_be_visible()
+    correct(other, "Weight (kg)", "80.0", "81", "Made-up: first tab")
+    expect(other.get_by_test_id("box-vitals").get_by_test_id("cell-weight").first).to_contain_text("81.0")
 
-    page.get_by_role("button", name="Correct Weight 80.0 kg").click()
-    page.get_by_test_id("observation-correct").get_by_label("Weight (kg)").fill("82")
-    page.get_by_test_id("observation-correct").get_by_label("Why is it corrected?").fill("Made-up: second tab")
-    page.get_by_test_id("observation-correct").get_by_role("button", name="Save correction").click()
-    obs = page.get_by_test_id("observations")
-    expect(obs.get_by_role("alert")).to_have_text("This reading has already been corrected or marked entered in error.")
-    old = obs.get_by_test_id("observation").filter(has_text="80.0 kg")
-    expect(old).to_have_attribute("data-counts", "false")
-    expect(old.get_by_role("button", name="Correct Weight 80.0 kg")).to_have_count(0)
-    expect(obs.get_by_text("Weight: 81.0 kg")).to_be_visible()
+    open_value(page, "Weight (kg)", "80.0").get_by_role("button", name="Correct", exact=True).click()
+    fix = page.get_by_test_id("observation-correct")
+    fix.get_by_label("Weight (kg)").fill("82")
+    fix.get_by_label("Why is it corrected?").fill("Made-up: second tab")
+    fix.get_by_role("button", name="Save correction").click()
+    expect(page.get_by_test_id("value-history").get_by_role("alert")).to_have_text(
+        "This reading has already been corrected or marked entered in error.")
+    expect(page.get_by_test_id("box-vitals").get_by_test_id("cell-weight").first).to_contain_text("81.0")
 
 
 def test_a_long_unbroken_note_wraps(page: Page, as_user):
-    """Test report 3: a pasted link or code stays readable on the card."""
+    """S46 test report 3: a pasted link or code stays readable on the card."""
     hq = as_user("Alex Author").published_hq("hidden-bmi-hq.json", f"E2E J12 note {unique()}")
     episode = as_user("Cara Clinician").episode(hq, f"J12 note {unique()}")
     base = sign_in(page.context, "Cara Clinician")
     page.goto(f"{base}/episodes/{episode['id']}")
     add(page, "ECG", {"ECG note": "x" * 400})
-    entry = page.get_by_test_id("observations").get_by_test_id("observation")
-    expect(entry).to_have_count(1)
-    assert entry.evaluate("e => e.scrollWidth <= e.clientWidth")
-    text = entry.get_by_text("xxx")
-    assert text.evaluate("e => e.scrollWidth <= e.clientWidth")
-    # Too long: said so, and what was pasted stays (test report 4: it was cut with no message).
-    form = page.get_by_test_id("observation-add")
+    cell = page.get_by_test_id("box-vitals").get_by_test_id("cell-ecg")
+    expect(cell).to_have_count(1)
+    expect(cell).to_contain_text("xxx")
+    scroller = page.get_by_test_id("records-vitals")
+    # The table scrolls sideways inside its card, so the card itself never does (S73).
+    assert page.get_by_test_id("observations").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    assert scroller.evaluate("e => e.scrollWidth >= e.clientWidth")
+    # Too long: said so, and what was pasted stays (S46 test report 4: it was cut with no message).
+    form = add_form(page, "vitals")
     form.get_by_label("ECG note").fill("y" * 2200)
-    form.get_by_role("button", name="Save reading").click()
+    form.get_by_role("button", name="Save entry").click()
     expect(page.get_by_test_id("observations").get_by_role("alert")).to_have_text("The note is too long (2000 characters at most).")
     expect(form.get_by_label("ECG note")).to_have_value("y" * 2200)
-    expect(entry).to_have_count(1)
+    expect(cell).to_have_count(1)
 
 
 def test_the_poa_summary_says_when_the_readings_did_not_load(page: Page, as_user):
@@ -248,11 +422,23 @@ def test_observations_off_never_calls_the_route(page: Page, as_user):
     assert calls == []
 
 
+def test_the_ranges_table_has_a_band_per_sex(page: Page):
+    """S73 answers 2: haemoglobin's usual range is one for men and one for women; sodium's is one."""
+    base = sign_in(page.context, "Ada Admin")
+    page.goto(f"{base}/settings")
+    expect(page.get_by_role("heading", name="Settings")).to_be_visible()
+    expect(page.get_by_role("textbox", name="Haemoglobin: Men: usual from")).to_have_value("130")
+    expect(page.get_by_role("textbox", name="Haemoglobin: Women: usual from")).to_have_value("120")
+    expect(page.get_by_role("textbox", name="Haemoglobin: Usual from")).to_have_count(0)
+    expect(page.get_by_role("textbox", name="Sodium: Usual from")).to_have_value("133")
+    expect(page.get_by_role("textbox", name="Sodium: Men: usual from")).to_have_count(0)
+
+
 def test_two_admins_editing_the_ranges(page: Page):
     """Test report 5: a page left open put back the other admin's change, row by row."""
     base = sign_in(page.context, "Ada Admin")
     other = page.context.new_page()
-    follow = page.get_by_role("checkbox", name="Use Preopsis's default: Observation ranges")
+    follow = page.get_by_role("checkbox", name="Use Preopsis's default: Clinical record ranges")
     save = page.get_by_role("button", name="Save the trust's settings")
     page.goto(f"{base}/settings")
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
@@ -270,14 +456,14 @@ def test_two_admins_editing_the_ranges(page: Page):
         # The page left open still shows 115, and changes another row.
         page.get_by_role("textbox", name="Weight: Usual to").fill("190")
         save.click()
-        expect(page.get_by_text("Someone else changed the observation ranges.")).to_be_visible()
+        expect(page.get_by_text("Someone else changed the clinical record ranges.")).to_be_visible()
         other.reload()
         expect(other.get_by_role("textbox", name="Heart rate: Usual to")).to_have_value("108")
         expect(other.get_by_role("textbox", name="Weight: Usual to")).to_have_value("200")
     finally:
         # Trust A's ranges back as they were, for the other journeys.
         other.goto(f"{base}/settings")
-        back = other.get_by_role("checkbox", name="Use Preopsis's default: Observation ranges")
+        back = other.get_by_role("checkbox", name="Use Preopsis's default: Clinical record ranges")
         back.check()
         other.get_by_role("button", name="Save the trust's settings").click()
         expect(other.get_by_text("Trust A's settings were saved.")).to_be_visible()
@@ -290,7 +476,7 @@ def test_saving_the_ranges_unchanged_changes_nothing(page: Page):
     base = sign_in(page.context, "Ada Admin")
     page.goto(f"{base}/settings")
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
-    follow = page.get_by_role("checkbox", name="Use Preopsis's default: Observation ranges")
+    follow = page.get_by_role("checkbox", name="Use Preopsis's default: Clinical record ranges")
     save = page.get_by_role("button", name="Save the trust's settings")
     if follow.is_checked():
         follow.uncheck()
@@ -312,7 +498,7 @@ def test_a_trust_range_below_zero_is_refused(page: Page):
     base = sign_in(page.context, "Ada Admin")
     page.goto(f"{base}/settings")
     expect(page.get_by_role("heading", name="Settings")).to_be_visible()
-    follow = page.get_by_role("checkbox", name="Use Preopsis's default: Observation ranges")
+    follow = page.get_by_role("checkbox", name="Use Preopsis's default: Clinical record ranges")
     if follow.is_checked():
         follow.uncheck()
     box = page.get_by_role("textbox", name="Heart rate: Refused below")
@@ -560,11 +746,7 @@ def test_a_confirmed_stop_bang_says_what_has_changed_since(page: Page, as_user, 
     expect(sb.get_by_test_id("assessment-since")).to_have_count(0)
 
     # Answers 6: the weight corrected, the card says so; the score stays as confirmed.
-    page.get_by_role("button", name="Correct Weight 120.0 kg").click()
-    fix = page.get_by_test_id("observation-correct")
-    fix.get_by_label("Weight (kg)").fill("90")
-    fix.get_by_label("Why is it corrected?").fill("Made-up: scale not zeroed")
-    fix.get_by_role("button", name="Save correction").click()
+    correct(page, "Weight (kg)", "120.0", "90", "Made-up: scale not zeroed")
     expect(page.get_by_test_id("hospital-bmi")).to_contain_text("27.8")
     expect(sb.get_by_test_id("assessment-since")).to_contain_text("The hospital BMI is now 27.8 (37 when confirmed).")
     expect(item(page, "B").get_by_role("textbox")).to_have_value("37")
@@ -705,11 +887,7 @@ def test_must_takes_the_hospital_bmi_and_follows_a_corrected_weight(page: Page, 
     expect(must.get_by_test_id("assessment-confirmed")).to_have_text("Not confirmed")
 
     # The weight corrected (S46) before Confirm: MUST takes the new BMI and weight.
-    page.get_by_role("button", name="Correct Weight 60.0 kg").click()
-    fix = page.get_by_test_id("observation-correct")
-    fix.get_by_label("Weight (kg)").fill("55")
-    fix.get_by_label("Why is it corrected?").fill("Made-up: weighed in outdoor clothes")
-    fix.get_by_role("button", name="Save correction").click()
+    correct(page, "Weight (kg)", "60.0", "55", "Made-up: weighed in outdoor clothes")
     expect(page.get_by_test_id("hospital-bmi")).to_contain_text("19")
     expect(must.get_by_test_id("item-1").get_by_role("textbox")).to_have_value("19")
     expect(must.get_by_test_id("item-2").get_by_role("textbox")).to_have_value("55")
