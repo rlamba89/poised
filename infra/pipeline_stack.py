@@ -228,6 +228,8 @@ class PipelineStack(cdk.Stack):
             commands=[
                 "make e2e-setup PYTHON=python3",
                 "e2e/.venv/bin/playwright install-deps chromium webkit firefox",
+                # axe-core, which the accessibility journeys (S67) read from node_modules.
+                "npm ci --ignore-scripts",
                 # The test users' sign-ins (S12), into a file the journeys read; never printed.
                 *([f"bash infra/scripts/e2e-users.sh {env.name}"] if qa else []),
                 # E2E_ARGS: extra pytest options for one run, e.g. --tracing=on (README.md).
@@ -238,7 +240,7 @@ class PipelineStack(cdk.Stack):
                 compute_type=codebuild.ComputeType.MEDIUM,
             ),
             partial_build_spec=_spec(
-                {"python": RUNTIMES["python"]},
+                {"nodejs": RUNTIMES["nodejs"], "python": RUNTIMES["python"]},
                 post_build=[
                     f'aws s3 cp --recursive --only-show-errors e2e/test-results "{where}" || true',
                     f'echo "The journeys\' JUnit report, and a trace of each that failed: {where}"',

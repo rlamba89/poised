@@ -208,6 +208,10 @@ def test_e2e_runs_the_journeys_against_the_environments_web_address(template):
     cmds = commands(p)
     assert any("make e2e-setup" in c for c in cmds)
     assert any("playwright install-deps chromium webkit firefox" in c for c in cmds)  # Firefox since S67
+    # The accessibility journeys (S67) read axe-core from node_modules, so npm's packages come first.
+    assert "npm ci --ignore-scripts" in cmds
+    assert cmds.index("npm ci --ignore-scripts") < [i for i, c in enumerate(cmds) if c.startswith("make e2e ")][0]
+    assert json.loads(p["Source"]["BuildSpec"])["phases"]["install"]["runtime-versions"]["nodejs"] == "22"
     assert any(c.startswith("make e2e ") and "--junitxml" in c for c in cmds)
     # E2E_BASE_URL comes from WebStack's AppUrl output, through the pipeline's action.
     action = stage_actions(template, "ca-qa")["E2E"]
