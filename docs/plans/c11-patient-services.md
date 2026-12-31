@@ -15,7 +15,7 @@
 | S81 | **NHS login** | An added way in beside the magic link, off by default. England only, so it's country config (A-20). |
 | S82 | **The HQ in the NHS App** | The same web pages, shown inside the NHS App. |
 
-**Status:** **S73 verified** (30 Dec 2026): clinical records as boxes and tables, manual test reports 1 (25 passed), 2 (17 passed, after verification 1's fix) and 3 (20 passed, after verification 2's fix); [verification 3](../sessions/S73-clinical-records/verify.md) found nothing blocking. S74 onwards not started.
+**Status:** **S73 verified** (30 Dec 2026): clinical records as boxes and tables, manual test reports 1 (25 passed), 2 (17 passed, after verification 1's fix) and 3 (20 passed, after verification 2's fix); [verification 3](../sessions/S73-clinical-records/verify.md) found nothing blocking. **S74 verified** (31 Dec 2026; [verification 1](../sessions/S74-trust-record-boxes/verify.md) found nothing blocking): a trust's own boxes and lines, its own lines on Preopsis's two boxes, the POA Summary tick and the documents' Boxes option; manual test reports [1](../sessions/S74-trust-record-boxes/test-report-1.md) (19 passed, 2 failed, both fixed test-first) and [2](../sessions/S74-trust-record-boxes/test-report-2.md) (**15 passed, 0 failed**, one case blocked by the tester's browser: 200% zoom and a 320 px window, a hand check for Rahul). Awaiting `/verify-session S74`. S75 onwards not started.
 
 ## NHS login and the NHS App: what the official pages say (read 30 Dec 2026)
 

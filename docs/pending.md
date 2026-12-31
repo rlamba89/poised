@@ -79,6 +79,51 @@ docker compose up -d --force-recreate db
   readings taken one by one) are headed with the first of them; each value's own time is in its
   history. Deliberate entries of one day join a column the same way while no line repeats.
 
+### From S74's build (31 Dec; [build notes](sessions/S74-trust-record-boxes/build-notes.md); none blocking)
+
+- **Mantine's error colour fails the contrast check everywhere, not only on one page.** A field's
+  error text is `red.6` (`#fa5252`) on white at 12 px — **3.28:1**, under WCAG 2.2 AA's 4.5:1 (axe,
+  on S74's Clinical record boxes form; no other page happened to show a field error while the axe
+  journey ran, so S67 never hit it). S74's form draws its own message in `red.8` (about 5.9:1).
+  **Recommended:** set `--mantine-color-error` to `red.8` in `apps/web/src/theme.ts`, which fixes
+  every form at once; it changes nothing but the shade. *For Rahul.*
+- **A document's table row taller than a page now wraps** (`paper.ts`'s `tableRowLines`,
+  `DocumentPdf.tsx`): a trust's text line holds 2,000 characters, and a row drawn whole would have
+  been moved to a page it didn't fit and the rest lost. **The other half of S73's `Keep` note is
+  still open:** a unit between `FITS_ON_A_PAGE` (45 lines) and a page's real capacity (about 57 on
+  A4) asks its `Keep` for its `lead` only, so the page before it can end on a heading. Cosmetic.
+- **A trust's own default ranges, limits and choices are made up for testing**, as Preopsis's are:
+  the seed's "MRSA screening" box and its CRP line on Blood results. Nothing for a clinician to
+  confirm (they are a trust's own), but nothing in them is clinical advice either.
+- **Lines a trust adds to one of Preopsis's boxes are the whole trust's**, never one hospital's
+  (the builder's decision, S74). If a trust ever needs one hospital's own extra blood result, it
+  makes a box of its own for that hospital. Say if that isn't enough.
+- **A trust's line is never read by a score, an assessment or a rule** (the brief), kept honest by
+  `TestATrustsLineIsNeverOneOfOurs`: a line's id is always `x` + a uuid, and no kind of ours begins
+  with "x". A trust that wants its own line to feed a score needs a later session.
+
+### From S74's test reports (31 Dec; report 2 passed 15 of 15, none blocking)
+
+- **A server refusal on the *entry* form doesn't clear when the value changes** (report 2, exploring
+  1). "Date taken: the date can't be before the patient's date of birth." stays until the next save,
+  even once a good date is typed; what was typed is kept and the next save is judged afresh. The
+  **box** form was fixed this way in round 1 (it clears on any change); the entry form wasn't, to keep
+  a clean report clean. Cosmetic.
+- **Focus doesn't follow a control that moves or disappears** (report 2, exploring 2 and 3): **Add a
+  box** opens the form but leaves focus on `<body>` (the next Tab lands just above the form), and
+  **Move Result up** leaves focus on the button at that spot, which is now another line's — pressing
+  Enter twice moves two different lines. The lines editors of S54's document templates and S60's care
+  pathways do the same, so it is worth **one pass over all three** rather than a patch on one.
+- **A correction's table redraw takes a moment** (report 2, exploring 6): reading the table in the
+  same instant as **Save correction** can still show the old value; it refreshes itself. Timing only.
+- **Hand check for Rahul: 200% browser zoom, and whether staff pages should fit 320 px.** The tester's
+  Chrome can't resize its own window or zoom the page, so both rounds marked T-16 step 2 **Blocked**;
+  headless Chromium measured the same app instead — at **200%** (756 CSS px) nothing is cut off on
+  the Clinical record boxes page or an episode's Clinical records card, and at **320 px** the boxes
+  page scrolls sideways (scrollWidth 541), as Procedures (888), Document templates (580), Care
+  pathways (457) and Settings (393) already do. **Whether a trust's admin pages should fit a 320 px
+  window at all is Rahul's call**, and not an S74 fault either way.
+
 ### Found around S73 but not S73's (30 Dec; test report 1's exploration, and its last `make e2e`)
 
 - **J10's publish check times out about once in a full `make e2e` run** (test-only):
