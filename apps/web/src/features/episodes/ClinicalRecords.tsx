@@ -38,17 +38,24 @@ import {
 export function useObservations(path: string, on: boolean | undefined) {
   const [view, setView] = useState<ObservationsView | null | "off">(null);
   const [error, setError] = useState("");
+  // Only the newest load's answer is kept: after two quick saves, the first one's reload coming
+  // back last took the second entry off the screen (31 Dec).
+  const asked = useRef(0);
   const load = useCallback(
-    () =>
-      api<ObservationsView>(`${path}/observations`)
+    () => {
+      const mine = ++asked.current;
+      return api<ObservationsView>(`${path}/observations`)
         .then((v) => {
+          if (mine !== asked.current) return;
           setView(v);
           setError("");
         })
         .catch((e: Error) => {
+          if (mine !== asked.current) return;
           if (e instanceof ApiError && e.status === 403) setView("off");
           else setError(e.message);
-        }),
+        });
+    },
     [path],
   );
   useEffect(() => {
@@ -112,7 +119,11 @@ function BoxSection({ table, view, path, onChanged, readOnly, sex }: {
         <RecordsTable table={table} view={view} readOnly={readOnly} open={open} setOpen={setOpen} />
       )}
       {open && "cell" in open && (
-        <ValueHistory value={open} view={view} path={path} readOnly={readOnly} onChanged={onChanged} onClose={() => setOpen(null)} sex={sex} />
+        // The key gives each value its own panel: another value opened from here starts with no form,
+        // never the last one's half-filled correction. A save that comes back after that closes only
+        // the panel it was sent from.
+        <ValueHistory key={open.cell.reading.id} value={open} view={view} path={path} readOnly={readOnly} onChanged={onChanged}
+          onClose={() => setOpen((now) => (now === open ? null : now))} sex={sex} />
       )}
       {open && "errors" in open && (
         <InErrorValues kind={open.kind} readings={open.errors} view={view} onClose={() => setOpen(null)} />

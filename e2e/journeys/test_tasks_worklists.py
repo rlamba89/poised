@@ -9,6 +9,8 @@
     back off at the end.
 """
 
+import re
+
 from playwright.sync_api import Page, expect
 
 from support import PATIENT_ANSWERS, captured, change_status, sign_in, unique
@@ -110,3 +112,28 @@ def test_ready_for_admission_email_uses_the_hospitals_wording(page: Page, as_use
         assert "/i/" not in email["body"] and "/s/" not in email["body"]
     finally:
         ada.call("PATCH", ada.o("/settings"), {"hospitalId": hospital_id, "values": {k: None for k in switch}})
+
+
+def test_a_slow_list_never_lands_under_the_next_tab(page: Page, as_user):
+    """Found on QA, 31 Dec: two tabs pressed quickly, the first one's list came back last, and its
+    patients were shown under the second tab until the next click."""
+    hq = as_user("Alex Author").published_hq("workflow-hq.json", f"E2E Slow list {unique()}")
+    episode = as_user("Cara Clinician").episode(hq, f"Slow {unique()}")
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes?worklist=on_hold")
+    on_hold = page.get_by_test_id("worklist-on_hold")
+    expect(on_hold).to_be_visible()
+
+    held = []
+    everyone = re.compile(r"/episodes\?status=")
+    page.route(everyone, lambda route: held.append(route))
+    page.get_by_test_id("worklist-all").click()
+    expect(page.get_by_label("Status", exact=True).first).to_be_visible()
+    with page.expect_response(re.compile(r"/episodes\?worklist=on_hold")):
+        on_hold.click()
+    assert len(held) == 1, f"{len(held)} lists asked for"
+    with page.expect_response(everyone) as late:
+        held[0].continue_()  # All's list lands now, under On hold
+    assert episode["name"].split()[-1] in late.value.text()
+    page.wait_for_timeout(500)  # long enough to have been drawn
+    expect(episode_row(page, episode["name"])).to_have_count(0)

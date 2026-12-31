@@ -33,6 +33,12 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 31 Dec 2026: a slow answer never replaces a newer one (found by QA's journeys after S74)
+
+- **A list or a set of records that is asked for again keeps only the newest request's answer** (`asked`, a counter in a ref, as `RetentionPage` had already): the episode list and its worklist counts, the questionnaires list and an episode's clinical records. **Why:** two worklist tabs pressed quickly on QA left the first tab's patients under the second one; after two quick saves, a clinical record's older reload took the newer entry off the screen.
+- **Each value's panel on the Clinical records card is its own** (`key` on `ValueHistory`), and a save closes only the panel it was sent from. **Why:** a second value opened while the first one's correction was open kept the first one's half-filled form, one press from correcting the wrong value.
+- **Gotcha: a journey that waits on a word must wait on the right one.** J18 waited for "Corrected", which the open form's own label ("Why is it corrected?") already matched, so it went on before the save was done. That is how QA, slower than a laptop, found the fault above.
+
 ### 31 Dec 2026: S74's three notes fixed (Rahul)
 
 - **A used line's decimals are fixed too,** with its name, type and unit (`observation.locked`; a 409 naming the line). **Why:** every result is drawn with its line's decimals, so going from 1 to 0 made an old 36.5 read as 37.

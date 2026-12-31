@@ -10,7 +10,7 @@
 //
 // Archived episodes (S22) are in no worklist, and "All" leaves them out unless "Show archived" is
 // ticked (?archived=1 in the URL) or the status filter asks for Archived.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Alert, Anchor, Badge, Button, Checkbox, Group, SegmentedControl, Select, Stack, Table, Tabs, Text, Title } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
@@ -46,17 +46,30 @@ export function EpisodeList({ base }: { base: string }) {
   const [tabs, setTabs] = useState<WorklistTab[] | null>(null);
   const [error, setError] = useState("");
 
+  // Only the newest request's answer is kept: two tabs pressed quickly, the first one's list coming
+  // back last, left its patients under the second tab (found on QA, 31 Dec).
+  const asked = useRef(0);
+
   const load = useCallback(() => {
+    const mine = ++asked.current;
+    const failed = (e: Error) => {
+      if (mine === asked.current) setError(e.message);
+    };
     const from = all ? `/o/${trust.id}` : base;
     const query: Record<string, string> = worklist ? { worklist } : { status: status ?? "", ...(showArchived ? { archived: "true" } : {}) };
     api<ListRow[]>(`${from}/episodes?${new URLSearchParams(query)}`)
       .then((r) => {
+        if (mine !== asked.current) return;
         setRows(r);
         setError("");
       })
-      .catch((e: Error) => setError(e.message));
+      .catch(failed);
     // The counts with every list, so they match what the lists hold now.
-    api<WorklistTab[]>(`${from}/worklists`).then(setTabs).catch((e: Error) => setError(e.message));
+    api<WorklistTab[]>(`${from}/worklists`)
+      .then((t) => {
+        if (mine === asked.current) setTabs(t);
+      })
+      .catch(failed);
   }, [all, trust.id, base, status, worklist, showArchived]);
   useEffect(load, [load]);
 

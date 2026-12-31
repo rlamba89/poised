@@ -1,5 +1,5 @@
 // FRM-01 list, FRM-04 create, FRM-06 delete. Laid out like the incumbent's questionnaire list.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useDebouncedValue } from "@mantine/hooks";
 import {
@@ -45,14 +45,21 @@ export function QuestionnaireList({ base }: { base: string }) {
   const isAuthor = canChange(here, null, "super_clinician");
   const canEdit = (q: Row) => canChange(here, q.hospitalId, "super_clinician");
 
+  // Only the newest search's answer is kept, whichever comes back last (as EpisodeList).
+  const asked = useRef(0);
+
   const load = useCallback(() => {
+    const mine = ++asked.current;
     const params = new URLSearchParams({ q: debounced, page: String(page) });
     api<ListResponse>(`${base}/questionnaires?${params}`)
       .then((d) => {
+        if (mine !== asked.current) return;
         setData(d);
         setError("");
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => {
+        if (mine === asked.current) setError(e.message);
+      });
   }, [base, debounced, page]);
 
   useEffect(load, [load]);

@@ -131,7 +131,8 @@ def test_a_trust_makes_its_own_box_and_a_clinician_fills_it_in(page: Page, as_us
     fix.get_by_label("Result").select_option(label="Positive")
     fix.get_by_label("Why is it corrected?").fill("Made-up: the lab corrected it")
     fix.get_by_role("button", name="Save correction").click()
-    expect(section.get_by_text("Corrected").first).to_be_visible()
+    # The badge, not the open form's "Why is it corrected?".
+    expect(section.get_by_text("Corrected", exact=True).first).to_be_visible()
 
     # One value of an entry whose others still count: the cell is empty, and it still opens what was
     # marked, with who marked it and why (S74 test report 1, F-1: it vanished with no way to see it,

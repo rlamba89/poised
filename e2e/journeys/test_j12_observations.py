@@ -367,6 +367,62 @@ def test_a_stale_tab_is_told_and_shown_the_table_as_it_is(page: Page, as_user):
     expect(page.get_by_test_id("box-vitals").get_by_test_id("cell-weight").first).to_contain_text("81.0")
 
 
+def test_a_value_opened_while_another_saves_stays_open_and_empty(page: Page, as_user):
+    """Found on QA, 31 Dec: a second value opened while the first one's correction was still being
+    saved kept the first one's half-filled form, and was closed when that save came back."""
+    hq = as_user("Alex Author").published_hq("workflow-hq.json", f"E2E J12 {unique()}")
+    episode = as_user("Cara Clinician").episode(hq, f"J12 quick {unique()}")
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes/{episode['id']}")
+    add_entry(page, "vitals", {"Height (cm)": "170", "Weight (kg)": "82"})
+    history = open_value(page, "Weight (kg)", "82.0")
+    history.get_by_role("button", name="Correct", exact=True).click()
+    fix = page.get_by_test_id("observation-correct")
+    fix.get_by_label("Weight (kg)").fill("80")
+    fix.get_by_label("Why is it corrected?").fill("Made-up: typed wrongly")
+
+    held = []
+    page.route("**/correct", lambda route: held.append(route))
+    fix.get_by_role("button", name="Save correction").click()
+    history = open_value(page, "Height (cm)", "170.0")
+    expect(history).to_contain_text("Height (cm): 170.0")
+    expect(page.get_by_test_id("observation-correct")).to_have_count(0)  # the weight's form isn't the height's
+    assert len(held) == 1, f"{len(held)} corrections sent"
+    held[0].continue_()
+    vitals = page.get_by_test_id("box-vitals")
+    expect(vitals.get_by_role("button", name="Weight (kg) 80.0 on")).to_be_visible()  # saved, and shown
+    expect(history).to_contain_text("Height (cm): 170.0")  # and the height is still open
+
+
+def test_a_slow_reload_never_puts_old_records_back(page: Page, as_user):
+    """The same fault, on the records themselves: two entries saved quickly, and the first one's
+    reload coming back last, took the second entry off the screen."""
+    hq = as_user("Alex Author").published_hq("workflow-hq.json", f"E2E J12 {unique()}")
+    episode = as_user("Cara Clinician").episode(hq, f"J12 reload {unique()}")
+    base = sign_in(page.context, "Cara Clinician")
+    page.goto(f"{base}/episodes/{episode['id']}")
+    vitals = page.get_by_test_id("box-vitals")
+    expect(vitals).to_contain_text("No entries yet.")
+
+    held = []
+
+    def hold_the_first(route):
+        if route.request.method == "GET" and not held:
+            held.append((route, route.fetch()))  # answered now, before the second entry is saved
+        else:
+            route.continue_()
+
+    page.route("**/observations", hold_the_first)
+    add_entry(page, "vitals", {"Height (cm)": "170"})
+    add_entry(page, "vitals", {"Weight (kg)": "82"})
+    weight = vitals.get_by_role("button", name="Weight (kg) 82.0 on")
+    expect(weight).to_be_visible()
+    route, old = held[0]
+    route.fulfill(response=old)
+    page.wait_for_timeout(500)  # long enough to have been drawn
+    expect(weight).to_be_visible()
+
+
 def test_a_long_unbroken_note_wraps(page: Page, as_user):
     """S46 test report 3: a pasted link or code stays readable on the card."""
     hq = as_user("Alex Author").published_hq("hidden-bmi-hq.json", f"E2E J12 note {unique()}")
