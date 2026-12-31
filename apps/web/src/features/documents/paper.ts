@@ -64,7 +64,15 @@ const UNIT = 0.6; // the gap under a part's group
 const UNIT_HEADING = 1.2;
 const BLOCK = 2.7; // the block's title and the gap under the block
 
-const tableRow = (cells: string[]) => Math.max(1, ...cells.map((c) => lineCount(c, CELL_CHARS))) + TABLE_ROW;
+/**
+ * How tall one table row is, in lines of body text. A row is drawn whole (never split) while it
+ * fits on a page; a trust's text line may hold 2,000 characters (S74), so a row taller than
+ * FITS_ON_A_PAGE must wrap instead, or React-PDF moves it to a page it doesn't fit and loses the
+ * rest of it (DocumentPdf.tsx).
+ */
+export const tableRowLines = (cells: string[]) => Math.max(1, ...cells.map((c) => lineCount(c, CELL_CHARS))) + TABLE_ROW;
+
+const tableRow = tableRowLines;
 const lineHeight = (l: PaperLine) => (l.tone === "dimmed" ? SMALL_LINE : 1) * lineCount(l.text);
 const rowHeight = (r: DocRow) => lineCount(r.value, LINE_CHARS - 30) + LABEL_ROW;
 const itemHeight = (i: DocItem) => lineCount(i.text) + (i.detail ? SMALL_LINE : 0) + ITEM;

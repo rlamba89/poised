@@ -10,7 +10,7 @@
 // if it doesn't fit); `minPresenceAhead` moves an element to the next page unless that much of what
 // follows it fits on this one (see Keep).
 import { Document, Font, Page, pdf, StyleSheet, Text, View } from "@react-pdf/renderer";
-import { forFont, wordPieces, type PaperBlock, type PaperPart, type PaperUnit } from "./paper";
+import { FITS_ON_A_PAGE, forFont, tableRowLines, wordPieces, type PaperBlock, type PaperPart, type PaperUnit } from "./paper";
 
 /** What every page says besides the blocks, and the paper (the country's PAPER_SIZE). */
 export type PdfMeta = { paperSize: "A4" | "LETTER"; title: string; author: string; header: string; footer: string };
@@ -210,7 +210,9 @@ function Part({ part: p }: { part: PaperPart }) {
         <View style={s.table}>
           <View style={s.headerRow} fixed>{p.columns.map((c) => <Text key={c} style={s.th}>{c}</Text>)}</View>
           {p.rows.map((r, i) => (
-            <View key={i} style={s.tr} wrap={false}>{r.map((c, j) => <Text key={j} style={s.td}>{c}</Text>)}</View>
+            // A row is kept whole while it fits on a page; one taller than that (a trust's text
+            // line holds 2,000 characters, S74) wraps, so all of it is printed.
+            <View key={i} style={s.tr} wrap={tableRowLines(r) > FITS_ON_A_PAGE}>{r.map((c, j) => <Text key={j} style={s.td}>{c}</Text>)}</View>
           ))}
         </View>
       );

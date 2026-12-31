@@ -138,6 +138,12 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/pages/hospital/Pathways")).Pathways }),
           },
           {
+            // The trust's own clinical record boxes (S74): whole-trust admins, from Settings.
+            id: "record-boxes",
+            path: `${h}/record-boxes`,
+            lazy: async () => ({ Component: (await import("@/pages/hospital/RecordBoxes")).RecordBoxes }),
+          },
+          {
             // The trust's content library (S33): videos and leaflets; whole-trust super clinicians read it, admins change it.
             id: "content",
             path: `${h}/content`,

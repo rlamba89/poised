@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Reading } from "@poised/clinical";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatDayOf } from "@/lib/format";
 import { resetConfigForTests } from "@/lib/config";
 import { fromLocalInput, toLocalInput } from "@/lib/localTime";
 import {
-  cellText, changeText, columnEntries, columnHeading, correctionRequest, emptyEntry, entryActionNames, entryActionsNote, entryActionsTitle, entryCountNote, entryRequest, entryWarnings, errorLine,
-  historyLine, hospitalBmiRow, lineLabel, measuredAt, newestFirst, recordDocTables, tableName, unitOf, unmarkedLines, valueText, warningText,
-  type EntryInputs, type ObservationsView,
+  cellText, changeText, columnEntries, columnHeading, correctionRequest, emptyEntry, entryActionNames, entryActionsNote, entryActionsTitle,
+  entryCountNote, entryRequest, entryWarnings, errorLine, formLines, historyLine, hospitalBmiRow, lineLabel, lineRetired, measuredAt, newestFirst,
+  recordDocTables, tableName, tablesOf, unitOf, unmarkedLines, valueText, warningText, type EntryInputs, type ObservationsView,
 } from "./observations";
 import { recordTable } from "@poised/clinical";
 
@@ -14,16 +14,16 @@ const view: ObservationsView = {
   readings: [],
   maxNote: 20,
   boxes: [
-    { key: "vitals", label: "Vital signs", kinds: ["weight", "bp", "heartRate", "glucose", "ecg"] },
-    { key: "bloods", label: "Blood results", kinds: ["haemoglobin"] },
+    { key: "vitals", label: "Vital signs", kinds: ["weight", "bp", "heartRate", "glucose", "ecg"], onSummary: true },
+    { key: "bloods", label: "Blood results", kinds: ["haemoglobin"], onSummary: true },
   ],
   kinds: [
-    { key: "weight", label: "Weight", measures: ["weight"], note: false },
-    { key: "bp", label: "Blood pressure", measures: ["systolic", "diastolic"], note: false },
-    { key: "heartRate", label: "Heart rate", measures: ["heartRate"], note: false },
-    { key: "glucose", label: "Blood glucose", measures: ["glucose"], note: false },
-    { key: "ecg", label: "ECG", measures: [], note: true },
-    { key: "haemoglobin", label: "Haemoglobin", measures: ["haemoglobin"], note: false },
+    { key: "weight", label: "Weight", measures: ["weight"], type: "number" },
+    { key: "bp", label: "Blood pressure", measures: ["systolic", "diastolic"], type: "number" },
+    { key: "heartRate", label: "Heart rate", measures: ["heartRate"], type: "number" },
+    { key: "glucose", label: "Blood glucose", measures: ["glucose"], type: "number" },
+    { key: "ecg", label: "ECG", measures: [], type: "text" },
+    { key: "haemoglobin", label: "Haemoglobin", measures: ["haemoglobin"], type: "number" },
   ],
   measures: [
     { key: "weight", label: "Weight", unit: "kg", decimals: 1 },
@@ -44,7 +44,8 @@ const view: ObservationsView = {
 
 const at = "2026-10-29T09:00:00Z";
 const r = (over: Partial<Reading>): Reading => ({
-  id: "r1", entryId: "e1", kind: "weight", value: 82.5, value2: null, unit: "kg", note: null, takenAt: at, enteredAt: at, enteredByName: "Cara Clinician",
+  id: "r1", entryId: "e1", kind: "weight", value: 82.5, value2: null, unit: "kg", note: null, choice: null, valueDate: null,
+  takenAt: at, enteredAt: at, enteredByName: "Cara Clinician",
   corrects: null, reason: null, supersededBy: null, errorAt: null, errorByName: null, errorReason: null, ...over,
 });
 
@@ -104,14 +105,14 @@ describe("warningText (OBS-03's soft range)", () => {
 
 describe("warningText for a note (S46 test report 1, F-1)", () => {
   it("is empty, even if the kind's measures came as null", () => {
-    const old = { ...view, kinds: view.kinds.map((k) => (k.note ? { ...k, measures: null as unknown as string[] } : k)) };
+    const old = { ...view, kinds: view.kinds.map((k) => (k.type === "text" ? { ...k, measures: null as unknown as string[] } : k)) };
     expect(warningText(old, "ecg", [])).toBe("");
   });
 });
 
 describe("entryRequest (S73): one entry of a box", () => {
   const when = "2026-10-29T09:30";
-  const typed = (values: Record<string, string[]>, notes: Record<string, string> = {}): EntryInputs => ({ values, notes });
+  const typed = (values: Record<string, string[]>, notes: Record<string, string> = {}): EntryInputs => ({ ...emptyEntry(), values, notes });
   it("sends every line filled in, in the box's order, and leaves the blank ones out", () => {
     expect(entryRequest(view, "vitals", typed({ weight: ["82.5"], bp: ["128", "82"], heartRate: [""] }, { ecg: " Sinus rhythm " }), when)).toEqual({
       body: {
@@ -136,6 +137,23 @@ describe("entryRequest (S73): one entry of a box", () => {
     expect(entryRequest(view, "vitals", typed({ heartRate: ["1e2"] }), when)).toEqual({ error: "Heart rate: enter a number." });
     expect(entryRequest(view, "vitals", typed({ bp: ["80", "120"] }), when)).toEqual({ error: "The diastolic must be lower than the systolic." });
   });
+  // Go refuses a value with more decimals than its line takes; the form says so before the "outside
+  // the usual range" warning, which otherwise asked the clinician to confirm a value Go then refused
+  // (S74 test report 1, found while exploring 3). The words are Go's own (observation.decimalsText).
+  it("refuses more decimals than the line takes, in Go's words", () => {
+    expect(entryRequest(view, "vitals", typed({ heartRate: ["72.5"] }), when)).toEqual({ error: "Heart rate: enter a whole number." });
+    expect(entryRequest(view, "vitals", typed({ weight: ["82.55"] }), when)).toEqual({ error: "Weight: use at most 1 decimal place." });
+    expect(entryRequest(view, "vitals", typed({ weight: ["82.5"], heartRate: ["72"] }), when)).toHaveProperty("body");
+    // A value outside the usual range is a warning, never a refusal: only the decimals are refused.
+    expect(entryWarnings(view, "vitals", { ...emptyEntry(), values: { heartRate: ["220.5"] } }, "male")).toEqual([
+      "Heart rate 220.5 beats/min is outside the usual range (50 to 120).",
+    ]);
+  });
+  it("refuses them on a correction too", () => {
+    expect(correctionRequest(view, "heartRate", typed({ heartRate: ["72.5"] }), "Made-up")).toEqual({
+      error: "Heart rate: enter a whole number.",
+    });
+  });
   it("says a note is too long, rather than cutting it (S46 test report 4)", () => {
     expect(entryRequest(view, "vitals", typed({}, { ecg: "x".repeat(21) }), when)).toEqual({ error: "The note is too long (20 characters at most)." });
     expect(entryRequest(view, "vitals", typed({}, { ecg: "\u{1F600}".repeat(20) }), when)).toHaveProperty("body"); // characters, as Go counts them
@@ -150,7 +168,7 @@ describe("entryRequest (S73): one entry of a box", () => {
 });
 
 describe("entryWarnings (S73): every value outside the usual range, by the patient's own range", () => {
-  const typed = (values: Record<string, string[]>): EntryInputs => ({ values, notes: {} });
+  const typed = (values: Record<string, string[]>): EntryInputs => ({ ...emptyEntry(), values });
   it("names each one, and nothing inside the range", () => {
     expect(entryWarnings(view, "vitals", typed({ weight: ["82.5"], heartRate: ["220"] }), "male")).toEqual([
       "Heart rate 220 beats/min is outside the usual range (50 to 120).",
@@ -226,8 +244,8 @@ describe("the table's words (S73)", () => {
       r({ id: "w2", entryId: "e2", kind: "weight", value: 95, unit: "kg", takenAt: "2026-03-05T09:00:00Z" }),
       r({ id: "w3", entryId: "e3", kind: "weight", value: 90, unit: "kg", takenAt: "2026-03-09T09:00:00Z" }),
     ];
-    const vitals = { key: "vitals", label: "Vital signs", kinds: ["height", "weight"] };
-    const v = { ...view, boxes: [vitals], kinds: [...view.kinds, { key: "height", label: "Height", measures: ["height"], note: false }],
+    const vitals = { key: "vitals", label: "Vital signs", kinds: ["height", "weight"], onSummary: true };
+    const v = { ...view, boxes: [vitals], kinds: [...view.kinds, { key: "height", label: "Height", measures: ["height"], type: "number" as const }],
       measures: [...view.measures, { key: "height", label: "Height", unit: "cm", decimals: 1 }], readings };
     const [t] = recordDocTables(v, "male", dayOf, dayOf, 2);
     expect(t.columns).toEqual(["Line", "2026-03-05", "2026-03-09"]);
@@ -329,9 +347,10 @@ describe("a column's entries (S73 verification 1, F-1)", () => {
 
 describe("correctionRequest", () => {
   it("keeps the reading's kind and needs a reason", () => {
-    expect(correctionRequest(view, "weight", ["80.5"], "", "Scale not zeroed")).toEqual({ body: { value: 80.5, reason: "Scale not zeroed" } });
-    expect(correctionRequest(view, "weight", ["80.5"], "", "  ")).toEqual({ error: "Say why the reading is corrected." });
-    expect(correctionRequest(view, "weight", [""], "", "x")).toEqual({ error: "Enter the weight." });
+    const typed = (values: Record<string, string[]>): EntryInputs => ({ ...emptyEntry(), values });
+    expect(correctionRequest(view, "weight", typed({ weight: ["80.5"] }), "Scale not zeroed")).toEqual({ body: { value: 80.5, reason: "Scale not zeroed" } });
+    expect(correctionRequest(view, "weight", typed({ weight: ["80.5"] }), "  ")).toEqual({ error: "Say why the reading is corrected." });
+    expect(correctionRequest(view, "weight", typed({ weight: [""] }), "x")).toEqual({ error: "Enter the weight." });
   });
 });
 
@@ -370,5 +389,90 @@ describe("the Hospital BMI row on the POA Summary (S46 verification 2, F-3)", ()
   });
   it("keeps the readings it has if a later load fails", () => {
     expect(hospitalBmiRow({ ...view, readings }, "We couldn't reach the server.")).toContain("30.9");
+  });
+});
+
+// A trust's own boxes and lines (S74): a choice, yes/no, a date and a text line of its own, beside
+// the numbers. The table itself is @poised/clinical's; these are the card's own rules.
+describe("a trust's own lines (S74)", () => {
+  const mrsa: ObservationsView = {
+    ...view,
+    boxes: [
+      ...view.boxes,
+      { key: "b1", label: "MRSA screening", kinds: ["x1", "x2", "x3", "x4", "x5"], trust: true, onSummary: true },
+      { key: "b2", label: "Old box", kinds: ["x9"], trust: true, onSummary: false, retired: true },
+    ],
+    kinds: [
+      ...view.kinds,
+      { key: "x1", label: "Date taken", measures: [], type: "date", trust: true },
+      { key: "x2", label: "Site", measures: [], type: "text", trust: true },
+      { key: "x3", label: "Result", measures: [], type: "choice", trust: true,
+        options: [{ id: "o1", label: "Negative" }, { id: "o2", label: "Positive", abnormal: true }] },
+      { key: "x4", label: "Decolonisation started", measures: [], type: "yesno", trust: true,
+        options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No", abnormal: true }] },
+      { key: "x5", label: "Swabs taken", measures: ["x5"], type: "number", trust: true, retired: true },
+      { key: "x9", label: "Finding", measures: [], type: "text", trust: true },
+    ],
+    measures: [...view.measures, { key: "x5", label: "Swabs taken", unit: "", decimals: 0 }],
+  };
+  const when = "2026-10-29T09:30";
+
+  it("reads a date as a day, a choice and a yes/no as their own words, and marks a choice Abnormal", () => {
+    expect(valueText(r({ kind: "x1", value: null, unit: null, valueDate: "2026-03-04" }), mrsa)).toBe(formatDayOf("2026-03-04"));
+    expect(valueText(r({ kind: "x3", value: null, unit: null, choice: "o2", note: "Positive" }), mrsa)).toBe("Positive");
+    const cell = { reading: r({ kind: "x3", value: null, unit: null, choice: "o2", note: "Positive" }), level: "abnormal" as const, corrected: [] };
+    expect(cellText(cell, mrsa)).toBe("Positive, Abnormal");
+  });
+
+  it("sends each type in the entry, and leaves a line nothing is filled in on out", () => {
+    const inputs: EntryInputs = { values: {}, notes: { x2: " nose " }, choices: { x3: "o2", x4: "no" }, dates: { x1: "2026-03-04" } };
+    const req = entryRequest(mrsa, "b1", inputs, when);
+    expect("body" in req && req.body.values).toEqual([
+      { kind: "x1", date: "2026-03-04" },
+      { kind: "x2", note: "nose" },
+      { kind: "x3", choice: "o2" },
+      { kind: "x4", choice: "no" },
+    ]);
+  });
+
+  it("asks for what a started line is missing, in its own words", () => {
+    expect(entryRequest(mrsa, "b1", { ...emptyEntry(), choices: { x3: "gone" } }, when)).toEqual({ error: "Result: choose one of its choices." });
+    expect(entryRequest(mrsa, "b1", { ...emptyEntry(), dates: { x1: "not a date" } }, when)).toEqual({ error: "Date taken: enter the date." });
+    expect(entryRequest(mrsa, "b1", { ...emptyEntry(), notes: { x2: "   " } }, when)).toEqual({ error: "Fill in at least one line." });
+  });
+
+  it("never offers a retired line in the form, and never sends a value for one", () => {
+    expect(formLines(mrsa, mrsa.boxes[2])).toEqual(["x1", "x2", "x3", "x4"]); // "Swabs taken" is retired
+    expect(lineRetired(mrsa, "x5")).toBe(true);
+    expect(entryRequest(mrsa, "b1", { ...emptyEntry(), values: { x5: ["2"] } }, when)).toEqual({ error: "Fill in at least one line." });
+  });
+
+  it("warns about nothing on a line that isn't a number", () => {
+    expect(entryWarnings(mrsa, "b1", { ...emptyEntry(), choices: { x3: "o2" } }, "male")).toEqual([]);
+    expect(warningText(mrsa, "x3", [])).toBe("");
+  });
+
+  it("leaves a retired box out unless the patient has entries in it, and gives nothing but a number a change", () => {
+    const readings = [
+      r({ id: "a", entryId: "e1", kind: "x3", value: null, unit: null, choice: "o2", note: "Positive", takenAt: "2026-03-01T09:00:00Z" }),
+      r({ id: "b", entryId: "e2", kind: "x3", value: null, unit: null, choice: "o1", note: "Negative", takenAt: "2026-03-08T09:00:00Z" }),
+    ];
+    const tables = tablesOf({ ...mrsa, readings }, "male", (iso) => iso.slice(0, 10));
+    expect(tables.map((t) => t.box.key)).toEqual(["vitals", "bloods", "b1"]); // the retired box has nothing on it
+    const box = tables[2];
+    expect(box.change).toEqual({});
+    expect(changeText(mrsa, "x3", box.change.x3)).toBe("");
+    expect(box.columns[0].cells.x3.level).toBe("abnormal");
+    // With a value on it, the retired box is shown after all.
+    const withOld = [...readings, r({ id: "c", entryId: "e3", kind: "x9", value: null, unit: null, note: "Made-up", takenAt: "2026-03-01T09:00:00Z" })];
+    expect(tablesOf({ ...mrsa, readings: withOld }, "male", (iso) => iso.slice(0, 10)).map((t) => t.box.key))
+      .toEqual(["vitals", "bloods", "b1", "b2"]);
+  });
+
+  it("corrects a choice and a date, with a reason", () => {
+    expect(correctionRequest(mrsa, "x3", { ...emptyEntry(), choices: { x3: "o1" } }, "The lab corrected it"))
+      .toEqual({ body: { choice: "o1", reason: "The lab corrected it" } });
+    expect(correctionRequest(mrsa, "x1", { ...emptyEntry(), dates: { x1: "2026-03-05" } }, "Wrong day"))
+      .toEqual({ body: { date: "2026-03-05", reason: "Wrong day" } });
   });
 });

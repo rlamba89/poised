@@ -11,12 +11,14 @@
 //     a reason; the old one stays) and Entered in error. A whole entry can be marked in error too
 //     (the wrong patient's results); it then leaves the table and stays in the history. A column's
 //     … names every entry the column holds and marks each on its own, because entries of one day
-//     share a column while no line repeats (S73 verification 1, F-1).
+//     share a column while no line repeats (S73 verification 1, F-1). One value of an entry whose
+//     others still count leaves an empty cell that still opens what was marked, with who marked it
+//     and why (S74 test report 1, F-1).
 //   - A cancelled or archived episode's records are shown, not changed. With clinical records off
 //     at the hospital (403) the card isn't shown.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Alert, Badge, Button, Card, Group, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
-import { DOC_COLUMNS, type Box, type RecordCell, type RecordTable } from "@poised/clinical";
+import { Alert, Badge, Button, Card, Group, NativeSelect, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { DOC_COLUMNS, type Box, type RecordCell, type RecordTable, type Reading } from "@poised/clinical";
 import { api, ApiError } from "@/lib/api";
 import { formatDateTime, formatDay } from "@/lib/format";
 import { toLocalInput } from "@/lib/localTime";
@@ -24,7 +26,7 @@ import { useReadOnly } from "./readOnly";
 import type { Episode } from "./types";
 import {
   cellText, changeText, columnEntries, columnHeading, correctionRequest, emptyEntry, entryActionNames, entryActionsNote, entryActionsTitle, entryCountNote, entryRequest, entryWarnings, errorLine,
-  historyLine, hospitalBmiText, kindOf, lineLabel, measuredAt, parseNumber, recordDocTables, tableName, tablesOf, unitOf, unmarkedLines, valueText,
+  formLines, historyLine, hospitalBmiText, kindOf, lineLabel, lineRetired, measuredAt, parseNumber, recordDocTables, tableName, tablesOf, unitOf, unmarkedLines, valueText,
   warningText, type ColumnEntry, type EntryInputs, type ObservationsView,
 } from "./observations";
 
@@ -87,13 +89,19 @@ function BoxSection({ table, view, path, onChanged, readOnly, sex }: {
   table: RecordTable; view: ObservationsView; path: string; onChanged: () => void; readOnly: boolean; sex: string;
 }) {
   const [adding, setAdding] = useState(false);
-  const [open, setOpen] = useState<{ kind: string; cell: RecordCell } | { entryIds: string[] } | null>(null);
+  const [open, setOpen] = useState<OpenPanel | null>(null);
   const box = table.box;
+  // A retired box, or one whose every line is retired, takes no new entry (S74): it is shown here
+  // because this patient has results in it, and the server refuses an entry anyway.
+  const canAdd = !readOnly && !box.retired && formLines(view, box).length > 0;
   return (
     <Stack gap="xs" data-testid={`box-${box.key}`}>
       <Group justify="space-between">
-        <Title order={5}>{box.label}</Title>
-        {!readOnly && !adding && <Button size="xs" onClick={() => setAdding(true)}>Add an entry</Button>}
+        <Group gap="xs">
+          <Title order={5}>{box.label}</Title>
+          {box.retired && <Badge size="sm" color="gray" variant="light">Retired</Badge>}
+        </Group>
+        {canAdd && !adding && <Button size="xs" onClick={() => setAdding(true)}>Add an entry</Button>}
       </Group>
       {adding && (
         <AddEntry path={path} view={view} box={box} sex={sex} onDone={() => setAdding(false)} onSaved={onChanged} />
@@ -103,8 +111,11 @@ function BoxSection({ table, view, path, onChanged, readOnly, sex }: {
       ) : (
         <RecordsTable table={table} view={view} readOnly={readOnly} open={open} setOpen={setOpen} />
       )}
-      {open && "kind" in open && (
+      {open && "cell" in open && (
         <ValueHistory value={open} view={view} path={path} readOnly={readOnly} onChanged={onChanged} onClose={() => setOpen(null)} sex={sex} />
+      )}
+      {open && "errors" in open && (
+        <InErrorValues kind={open.kind} readings={open.errors} view={view} onClose={() => setOpen(null)} />
       )}
       {open && "entryIds" in open && (
         <EntryActions entryIds={open.entryIds} table={table} view={view} path={path} readOnly={readOnly} onChanged={onChanged}
@@ -115,11 +126,18 @@ function BoxSection({ table, view, path, onChanged, readOnly, sex }: {
   );
 }
 
+/**
+ * What the panel under the table is open on: one value's history, the values of one line a
+ * clinician marked entered in error (the cell is then empty), or what can be done with a column's
+ * entries.
+ */
+type OpenPanel = { kind: string; cell: RecordCell } | { kind: string; errors: Reading[]; at: string } | { entryIds: string[] };
+
 /** The table itself: the line names stay in view while the columns scroll sideways. */
 function RecordsTable({ table, view, readOnly, open, setOpen }: {
   table: RecordTable; view: ObservationsView; readOnly: boolean;
-  open: { kind: string; cell: RecordCell } | { entryIds: string[] } | null;
-  setOpen: (v: { kind: string; cell: RecordCell } | { entryIds: string[] } | null) => void;
+  open: OpenPanel | null;
+  setOpen: (v: OpenPanel | null) => void;
 }) {
   const [all, setAll] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
@@ -128,8 +146,14 @@ function RecordsTable({ table, view, readOnly, open, setOpen }: {
     const el = scroller.current;
     if (el) el.scrollLeft = el.scrollWidth;
   }, [table.columns.length]);
-  const lines = all ? table.lines : table.lines.filter((l) => l.filled);
-  const hidden = table.lines.length - table.lines.filter((l) => l.filled).length;
+  // A retired line (S74) is shown only where this patient has values on it: "Show all lines" offers
+  // the lines still in use, not the ones the trust has taken out of the form.
+  // A line whose only value here was marked entered in error is in the table too, so the empty cell
+  // can be opened and read (S74 test report 1, F-1); a document still prints the lines with values.
+  const offered = table.lines.filter((l) => l.filled || l.inError || !lineRetired(view, l.kind));
+  const shown = (l: { filled: boolean; inError: boolean }) => l.filled || l.inError;
+  const lines = all ? offered : offered.filter(shown);
+  const hidden = offered.length - offered.filter(shown).length;
   const unmarked = unmarkedLines(table, view);
   const sticky = { position: "sticky" as const, left: 0, background: "var(--mantine-color-body)", zIndex: 1 };
   return (
@@ -157,9 +181,13 @@ function RecordsTable({ table, view, readOnly, open, setOpen }: {
           <Table.Tbody>
             {lines.map((line) => (
               <Table.Tr key={line.kind}>
-                <Table.Th scope="row" style={sticky}>{lineLabel(view, line.kind)}</Table.Th>
+                <Table.Th scope="row" style={sticky}>
+                  {lineLabel(view, line.kind)}
+                  {lineRetired(view, line.kind) && <Text span size="xs" c="dimmed"> (retired)</Text>}
+                </Table.Th>
                 {table.columns.map((c) => {
                   const cell = c.cells[line.kind];
+                  const marked = c.errors[line.kind];
                   return (
                     <Table.Td key={c.entryIds.join("-")} data-testid={`cell-${line.kind}`}>
                       {cell ? (
@@ -171,6 +199,13 @@ function RecordsTable({ table, view, readOnly, open, setOpen }: {
                           </Button>
                           {cell.corrected.length > 0 && <Badge size="xs" color="gray" variant="outline">Corrected</Badge>}
                         </Group>
+                      ) : marked ? (
+                        // Nothing counts on this line in this column, and a clinician said why: the
+                        // cell is empty and still opens what was marked (S74 test report 1, F-1).
+                        <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setOpen({ kind: line.kind, errors: marked, at: c.at })}
+                          aria-label={`${lineLabel(view, line.kind)} entered in error on ${formatDay(c.at)}: its history`}>
+                          —
+                        </Button>
                       ) : (
                         <Text size="sm" c="dimmed">—</Text>
                       )}
@@ -216,16 +251,49 @@ function SaveAnyway({ warnings, saving, onSave, onChange }: { warnings: string[]
   );
 }
 
-/** A box's value boxes: one per measure (two for a blood pressure), or a note. */
+/**
+ * One line's boxes in the form: a number (one box per measure, two for a blood pressure), a text
+ * box, a menu of choices, Yes and No with neither picked, or a date box (S74). Every control carries
+ * its own label, so it reads on its own to a screen reader (S67).
+ */
 function LineBoxes({ view, kind, inputs, setInputs }: {
   view: ObservationsView; kind: string; inputs: EntryInputs; setInputs: (v: EntryInputs) => void;
 }) {
   const k = kindOf(view, kind);
   if (!k) return null;
-  if (k.note) {
+  const label = lineLabel(view, kind);
+  const pick = (choice: string) => setInputs({ ...inputs, choices: { ...inputs.choices, [kind]: choice } });
+  if (k.type === "text") {
     return (
-      <Textarea label={`${k.label} note`} autosize minRows={2} w={320} value={inputs.notes[kind] ?? ""}
+      <Textarea label={k.trust ? label : `${k.label} note`} autosize minRows={2} w={320} value={inputs.notes[kind] ?? ""}
         onChange={(e) => setInputs({ ...inputs, notes: { ...inputs.notes, [kind]: e.currentTarget.value } })} />
+    );
+  }
+  if (k.type === "choice") {
+    return (
+      <NativeSelect label={label} w={220} value={inputs.choices[kind] ?? ""} onChange={(e) => pick(e.currentTarget.value)}
+        data={[{ value: "", label: "—" }, ...(k.options ?? []).map((o) => ({ value: o.id, label: o.label }))]} />
+    );
+  }
+  if (k.type === "yesno") {
+    const chosen = inputs.choices[kind] ?? "";
+    return (
+      <Stack gap={4}>
+        <Text size="sm" fw={500} id={`yn-${kind}`}>{label}</Text>
+        <Group gap={4} role="group" aria-labelledby={`yn-${kind}`}>
+          {(k.options ?? []).map((o) => (
+            // Neither is picked to start with; pressing the one chosen again takes it back off.
+            <Button key={o.id} size="xs" variant={chosen === o.id ? "filled" : "default"} aria-pressed={chosen === o.id}
+              onClick={() => pick(chosen === o.id ? "" : o.id)}>{o.label}</Button>
+          ))}
+        </Group>
+      </Stack>
+    );
+  }
+  if (k.type === "date") {
+    return (
+      <TextInput label={label} type="date" w={190} value={inputs.dates[kind] ?? ""}
+        onChange={(e) => setInputs({ ...inputs, dates: { ...inputs.dates, [kind]: e.currentTarget.value } })} />
     );
   }
   return (
@@ -296,7 +364,7 @@ function AddEntry({ path, view, box, sex, onDone, onSaved }: {
             onChange={(e) => { setWhen(e.currentTarget.value); setWhenTouched(true); }} />
         </Group>
         <Group align="flex-end" gap="sm">
-          {box.kinds.map((kind) => <LineBoxes key={kind} view={view} kind={kind} inputs={inputs} setInputs={change} />)}
+          {formLines(view, box).map((kind) => <LineBoxes key={kind} view={view} kind={kind} inputs={inputs} setInputs={change} />)}
         </Group>
         <Text size="xs" c="dimmed">Fill in the lines you have. A line left empty isn&apos;t saved.</Text>
         {warnings.length > 0 && (
@@ -351,7 +419,7 @@ function ValueHistory({ value, view, path, readOnly, onChanged, onClose, sex }: 
     let url: string;
     let body: unknown;
     if (form === "correct") {
-      const req = correctionRequest(view, r.kind, inputs.values[r.kind] ?? [], inputs.notes[r.kind] ?? "", reason);
+      const req = correctionRequest(view, r.kind, inputs, reason);
       if ("error" in req) return setError(req.error);
       const soft = warningText(view, r.kind, (inputs.values[r.kind] ?? []).map(parseNumber), sex);
       if (soft && !anyway) {
@@ -532,6 +600,35 @@ function EntryAction({ entry, several, name, path, chosen, onChoose, onChanged, 
   );
 }
 
+/**
+ * One line's values a clinician marked entered in error, where the entry's other lines still count
+ * (S74 test report 1, F-1). Read only: nothing can be done with a value already marked, and a
+ * correction of it belongs to the value that counts, which this column has none of.
+ */
+function InErrorValues({ kind, readings, view, onClose }: {
+  kind: string; readings: Reading[]; view: ObservationsView; onClose: () => void;
+}) {
+  const opened = useOpened();
+  const label = lineLabel(view, kind);
+  return (
+    <Card withBorder bg="gray.0" data-testid="value-in-error" ref={opened} tabIndex={-1}>
+      <Stack gap="xs">
+        <Group justify="space-between">
+          <Text size="sm" fw={600}>{label}: entered in error</Text>
+          <Button size="xs" variant="default" onClick={onClose}>Close</Button>
+        </Group>
+        {readings.map((r) => (
+          <div key={r.id}>
+            <Text size="xs" c="dimmed" td="line-through">{label}: {valueText(r, view)}</Text>
+            <Text size="xs" c="dimmed">{historyLine(r)}</Text>
+            {r.errorAt && <Text size="xs" c="dimmed" data-testid="observation-error">{errorLine(r)}</Text>}
+          </div>
+        ))}
+      </Stack>
+    </Card>
+  );
+}
+
 /** The entries whose every value is entered in error: out of the table, kept here. */
 function InErrorEntries({ table, view }: { table: RecordTable; view: ObservationsView }) {
   const [open, setOpen] = useState(false);
@@ -563,7 +660,10 @@ function InErrorEntries({ table, view }: { table: RecordTable; view: Observation
  * document shows, so the Summary and the paper say the same thing.
  */
 export function RecordsSummary({ view, sex }: { view: ObservationsView; sex: string }) {
-  const tables = recordDocTables(view, sex, formatDay, formatDateTime, DOC_COLUMNS).filter((t) => t.rows.length > 0);
+  // Preopsis's boxes always; a trust's own only where "Show on the POA Summary" is on (S74).
+  const onSummary = new Set(view.boxes.filter((b) => b.onSummary).map((b) => b.key));
+  const tables = recordDocTables(view, sex, formatDay, formatDateTime, DOC_COLUMNS)
+    .filter((t) => t.rows.length > 0 && onSummary.has(t.key));
   if (tables.length === 0) return <Text size="sm" c="dimmed">No clinical records entered.</Text>;
   return (
     <Stack gap="md">

@@ -205,7 +205,11 @@ function SettingsForm({ view, hospital, path, notice, setNotice, onReload, onSav
                   {/* S64 (EPI-06): the deletion itself is automatic; this is where an admin sees
                       what is due in the next 90 days and keeps a record past it. */}
                   {d.key === "retentionYears" && (
-                    <Anchor component={Link} to={`${base}/retention`} size="sm">See what's due for deletion</Anchor>
+                    <Anchor component={Link} to={`${base}/retention`} size="sm">See what&apos;s due for deletion</Anchor>
+                  )}
+                  {/* S74: the trust's own boxes and lines sit beside the ranges of Preopsis's lines. */}
+                  {d.key === "observations.ranges" && (
+                    <Anchor component={Link} to={`${base}/record-boxes`} size="sm">Clinical record boxes</Anchor>
                   )}
                 </div>
               ))}

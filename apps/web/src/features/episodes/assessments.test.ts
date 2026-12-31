@@ -34,7 +34,8 @@ const started: EpisodeHQ = {
   prefill: {},
 };
 const reading = (kind: string, value: number): Reading => ({
-  id: kind, entryId: kind, kind, value, value2: null, unit: null, note: null, takenAt: "2026-11-05T09:00:00Z", enteredAt: "2026-11-05T09:00:00Z",
+  id: kind, entryId: kind, kind, value, value2: null, unit: null, note: null, choice: null, valueDate: null,
+  takenAt: "2026-11-05T09:00:00Z", enteredAt: "2026-11-05T09:00:00Z",
   enteredByName: "Cara", corrects: null, reason: null, supersededBy: null, errorAt: null, errorByName: null, errorReason: null,
 });
 const readings = [reading("height", 170), reading("weight", 105.2)]; // BMI 36.4

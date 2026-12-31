@@ -2,6 +2,7 @@
 // the shape check and what a document shows are @poised/clinical's (documents.ts); Go stores a
 // template and checks its shape again (/api/admin/document-templates, /api/o/<trust>/document-templates).
 import type { TemplateBlock } from "@poised/clinical";
+import type { RecordBoxChoice } from "./boxes";
 
 /** One template, as the Templates pages list it (Go: docTemplate). */
 export type Template = {
@@ -23,7 +24,13 @@ export type Template = {
 };
 
 /** GET the Templates page: the templates, and whom the user may build a new one for. */
-export type TemplateList = { templates: Template[]; hospitals: { id: string; name: string }[]; everyHospital: boolean };
+export type TemplateList = {
+  templates: Template[];
+  hospitals: { id: string; name: string }[];
+  everyHospital: boolean;
+  /** S74: the trust's own clinical record boxes the Clinical records block may name. */
+  recordBoxes?: RecordBoxChoice[];
+};
 
 /** A template a clinician may open a document with (GET /api/o/<trust>/h/<hospital>/document-templates). */
 export type OfferedTemplate = {

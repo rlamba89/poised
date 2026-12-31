@@ -47,6 +47,7 @@ export function switchPath(pathname: string, t: Trust, h: Hospital): string {
   if (pathname.endsWith("/retention") && canSeeAudit(t)) return `${base}/retention`; // S64: the same people
   if (pathname.endsWith("/procedures") && canManageProcedures(t)) return `${base}/procedures`;
   if (pathname.endsWith("/pathways") && canManageProcedures(t)) return `${base}/pathways`; // S60: the same people
+  if (pathname.endsWith("/record-boxes") && canManageSettings(t)) return `${base}/record-boxes`; // S74: the settings' people
   if (pathname.endsWith("/content") && canSeeContent(t)) return `${base}/content`;
   if (/\/document-templates(\/|$)/.test(pathname) && canSeeTemplates(h)) return `${base}/document-templates`;
   if (/\/(episodes|patients)/.test(pathname)) return `${base}/episodes`; // a patient's page is under Episodes

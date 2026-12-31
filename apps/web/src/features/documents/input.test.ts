@@ -17,17 +17,18 @@ const episode = {
 } as unknown as Episode;
 
 const reading = (over: Partial<Reading>): Reading => ({
-  id: "r", entryId: over.entryId ?? over.id ?? "r", kind: "weight", value: 80, value2: null, unit: "kg", note: null, takenAt: "2026-11-10T09:00:00Z", enteredAt: "2026-11-10T09:00:00Z",
+  id: "r", entryId: over.entryId ?? over.id ?? "r", kind: "weight", value: 80, value2: null, unit: "kg", note: null, choice: null, valueDate: null,
+  takenAt: "2026-11-10T09:00:00Z", enteredAt: "2026-11-10T09:00:00Z",
   enteredByName: "Cara Clinician", corrects: null, reason: null, supersededBy: null, errorAt: null, errorByName: null, errorReason: null, ...over,
 } as Reading);
 
 const view = (readings: Reading[]): ObservationsView => ({
   readings, maxNote: 20, ranges: {},
-  boxes: [{ key: "vitals", label: "Vital signs", kinds: ["height", "weight", "bp"] }],
+  boxes: [{ key: "vitals", label: "Vital signs", kinds: ["height", "weight", "bp"], onSummary: true }],
   kinds: [
-    { key: "height", label: "Height", measures: ["height"], note: false },
-    { key: "weight", label: "Weight", measures: ["weight"], note: false },
-    { key: "bp", label: "Blood pressure", measures: ["systolic", "diastolic"], note: false },
+    { key: "height", label: "Height", measures: ["height"], type: "number" },
+    { key: "weight", label: "Weight", measures: ["weight"], type: "number" },
+    { key: "bp", label: "Blood pressure", measures: ["systolic", "diastolic"], type: "number" },
   ],
   measures: [
     { key: "height", label: "Height", unit: "cm", decimals: 0 },

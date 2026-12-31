@@ -11,17 +11,20 @@ import {
 } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconTrash } from "@tabler/icons-react";
 import {
-  blockDef, checkTemplate, DOCUMENT_BLOCKS, documentBlocks, listValues, MAX_BLOCKS, newBlock, SAMPLE_DOCUMENT,
+  blockDef, checkTemplate, DOCUMENT_BLOCKS, documentBlocks, listValues, MAX_BLOCKS, newBlock, RECORD_BOXES_OPTION, RECORDS_BLOCK, SAMPLE_DOCUMENT,
   type BlockKind, type OptionSpec, type TemplateBlock,
 } from "@poised/clinical";
 import { api } from "@/lib/api";
 import { nationalIdLabel } from "@/lib/config";
 import { isStale, SaveError } from "@/features/episodes/StatusControl";
+import { boxChoicesFor } from "./boxes";
 import { DocumentView } from "./DocumentView";
 import { forLabel, moveBlock, sameTemplate, setOption, toggleListValue, type Template, type TemplateList } from "./templates";
 
 export function TemplateEditor({ apiPath, pagePath, templateId, support }: { apiPath: string; pagePath: string; templateId: string; support?: boolean }) {
   const [loaded, setLoaded] = useState<Template | "gone" | null>(null);
+  // S74: the trust's own clinical record boxes this template may name, beside Preopsis's two.
+  const [boxes, setBoxes] = useState<ReturnType<typeof boxChoicesFor>>([]);
   const [loadError, setLoadError] = useState("");
   const [name, setName] = useState("");
   const [blocks, setBlocks] = useState<TemplateBlock[]>([]);
@@ -37,6 +40,7 @@ export function TemplateEditor({ apiPath, pagePath, templateId, support }: { api
         .then((l) => {
           const t = l.templates.find((x) => x.id === templateId) ?? "gone";
           setLoaded(t);
+          setBoxes(t === "gone" ? [] : boxChoicesFor(l.recordBoxes ?? [], t.hospitalId, t.platform));
           if (t !== "gone") {
             setName(t.name);
             setBlocks(t.blocks);
@@ -56,7 +60,7 @@ export function TemplateEditor({ apiPath, pagePath, templateId, support }: { api
     () => documentBlocks(blocks, { ...SAMPLE_DOCUMENT, templateName: name.trim() || "Untitled template", nationalIdLabel: nationalIdLabel() }),
     [blocks, name],
   );
-  const problems = useMemo(() => checkTemplate(blocks), [blocks]);
+  const problems = useMemo(() => checkTemplate(blocks, boxes), [blocks, boxes]);
 
   if (loadError) return <Alert color="red">{loadError}</Alert>;
   if (!loaded) return <Center h="40vh"><Loader /></Center>;
@@ -157,7 +161,8 @@ export function TemplateEditor({ apiPath, pagePath, templateId, support }: { api
                   )}
                 </Group>
                 {def && Object.entries(def.options).map(([optionName, o]) => (
-                  <Option key={optionName} spec={o} value={b[optionName]} disabled={readOnly} onChange={(v) => change(setOption(blocks, i, optionName, v))} />
+                  <Option key={optionName} spec={withTrustBoxes(def.kind, optionName, o, boxes)} value={b[optionName]} disabled={readOnly}
+                    onChange={(v) => change(setOption(blocks, i, optionName, v))} />
                 ))}
               </Card>
             );
@@ -178,6 +183,12 @@ export function TemplateEditor({ apiPath, pagePath, templateId, support }: { api
       </SimpleGrid>
     </Stack>
   );
+}
+
+/** The Clinical records block's Boxes option with the trust's own boxes added (S74); others as they are. */
+function withTrustBoxes(kind: string, name: string, spec: OptionSpec, boxes: { value: string; label: string }[]): OptionSpec {
+  if (spec.type !== "list" || kind !== RECORDS_BLOCK || name !== RECORD_BOXES_OPTION || boxes.length === 0) return spec;
+  return { ...spec, values: [...spec.values, ...boxes.map((b) => ({ value: b.value, label: b.label }))] };
 }
 
 /** One option's small form: ticks for a list, a choice of one, or a text box. */

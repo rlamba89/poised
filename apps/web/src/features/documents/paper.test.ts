@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { documentBlocks, newBlock, PLATFORM_TEMPLATES, SAMPLE_DOCUMENT, type DocInput, type TemplateBlock } from "@poised/clinical";
-import { FITS_ON_A_PAGE, fitText, forFont, localDay, NOT_IN_FONT, pageFooter, pageHeader, paperBlocks, pdfFileName, wordPieces, type PaperBlock } from "./paper";
+import { FITS_ON_A_PAGE, fitText, tableRowLines, forFont, localDay, NOT_IN_FONT, pageFooter, pageHeader, paperBlocks, pdfFileName, wordPieces, type PaperBlock } from "./paper";
 
 const day = (iso: string) => iso.slice(0, 10);
 const full = PLATFORM_TEMPLATES.find((t) => t.name === "Full POA")!;
@@ -215,5 +215,18 @@ describe("wordPieces: where the PDF may break a long word (test report 2, X-2)",
   it("never cuts a label joined to its value (C-1)", () => {
     const bound = "Date\u00A0of\u00A0birth\u00A030\u00A0September\u00A01948";
     expect(wordPieces(bound)).toEqual([bound]);
+  });
+});
+
+// S74: a trust's text line may hold 2,000 characters, so a table row can be taller than a page. A
+// row that tall must wrap rather than be kept whole, or React-PDF moves it to a page it doesn't fit
+// and the rest of it is lost (the `Keep` note in pending.md, S73).
+describe("tableRowLines: how tall one table row is", () => {
+  it("counts a short row as about one line and a long text cell as many", () => {
+    expect(tableRowLines(["Site", "Nose"])).toBeLessThan(2);
+    expect(tableRowLines(["Site", "x".repeat(2000)])).toBeGreaterThan(FITS_ON_A_PAGE);
+  });
+  it("counts by the tallest cell of the row", () => {
+    expect(tableRowLines(["Site", "x".repeat(48), "Nose"])).toBeGreaterThan(2);
   });
 });
