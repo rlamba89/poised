@@ -1,12 +1,16 @@
 package httpapi
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/rlamba89/poised/apps/api/internal/db"
 	"github.com/rlamba89/poised/apps/api/internal/observation"
@@ -91,12 +95,62 @@ func (s *server) observationRanges(w http.ResponseWriter, r *http.Request) (obse
 	return observation.Effective(trust), true
 }
 
+// recordSet is the clinical record boxes at the hospital (S74): Preopsis's two with the lines the
+// trust added to them, then the trust's own. It is the one lookup the list, the entry, the
+// correction, the documents and the summary all read, so none of them can disagree. lock holds the
+// trust's rows for the transaction, so a change that locks a line (answers 2) can't be decided
+// while an entry using it is being saved.
+func recordSet(ctx context.Context, q db.Querier, org, hid uuid.UUID, ranges observation.Ranges, lock bool) (observation.Set, error) {
+	var rows []db.RecordBoxesAtRow
+	var err error
+	if lock {
+		var held []db.LockRecordBoxesAtRow
+		held, err = q.LockRecordBoxesAt(ctx, db.LockRecordBoxesAtParams{OrgID: org, HospitalID: uuid.NullUUID{UUID: hid, Valid: true}})
+		for _, h := range held {
+			rows = append(rows, db.RecordBoxesAtRow(h))
+		}
+	} else {
+		rows, err = q.RecordBoxesAt(ctx, db.RecordBoxesAtParams{OrgID: org, HospitalID: uuid.NullUUID{UUID: hid, Valid: true}})
+	}
+	if err != nil {
+		return observation.Set{}, err
+	}
+	stored := make([]observation.Stored, 0, len(rows))
+	for _, row := range rows {
+		var lines []observation.Line
+		if err := json.Unmarshal(row.Lines, &lines); err != nil {
+			return observation.Set{}, fmt.Errorf("record box %s: %w", row.ID, err)
+		}
+		platform := ""
+		if row.PlatformBox != nil {
+			platform = *row.PlatformBox
+		}
+		stored = append(stored, observation.Stored{Key: row.ID.String(), Platform: platform, Name: row.Name,
+			Lines: lines, OnSummary: row.OnSummary, Retired: row.Retired})
+	}
+	return observation.NewSet(stored, ranges), nil
+}
+
+// observationSet is recordSet for a request that has already passed observationRanges.
+func (s *server) observationSet(w http.ResponseWriter, r *http.Request, q db.Querier, ranges observation.Ranges, lock bool) (observation.Set, bool) {
+	set, err := recordSet(r.Context(), q, orgID(r), hospitalID(r), ranges, lock)
+	if err != nil {
+		serverError(w, "record boxes", err)
+		return set, false
+	}
+	return set, true
+}
+
 func (s *server) listObservations(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.loadEpisode(w, r)
 	if !ok {
 		return
 	}
 	ranges, ok := s.observationRanges(w, r)
+	if !ok {
+		return
+	}
+	set, ok := s.observationSet(w, r, s.q, ranges, false)
 	if !ok {
 		return
 	}
@@ -108,24 +162,27 @@ func (s *server) listObservations(w http.ResponseWriter, r *http.Request) {
 	if rows == nil {
 		rows = []db.ListObservationsRow{}
 	}
-	writeJSON(w, http.StatusOK, observationsView{Readings: rows, Boxes: observation.Boxes, Kinds: observation.Kinds,
-		Measures: observation.Measures, Ranges: ranges, MaxNote: observation.MaxNote})
+	writeJSON(w, http.StatusOK, observationsView{Readings: rows, Boxes: set.Boxes, Kinds: set.Kinds,
+		Measures: set.Measures, Ranges: set.Ranges, MaxNote: observation.MaxNote})
 }
 
 // readingIn is a reading as the panel sends it.
 type readingIn struct {
-	Kind    string   `json:"kind"`
-	Value   *float64 `json:"value"`
-	Value2  *float64 `json:"value2"`
-	Note    string   `json:"note"`
-	TakenAt *string  `json:"takenAt"`
-	Reason  string   `json:"reason"`
+	Kind   string   `json:"kind"`
+	Value  *float64 `json:"value"`
+	Value2 *float64 `json:"value2"`
+	Note   string   `json:"note"`
+	// S74: a trust's own choice line (the option chosen) and date line (YYYY-MM-DD).
+	Choice  string  `json:"choice"`
+	Date    string  `json:"date"`
+	TakenAt *string `json:"takenAt"`
+	Reason  string  `json:"reason"`
 }
 
 // reading checks in against the hard limits; "" means it's fine. A takenAt that isn't a time is
 // "could not be read"; none at all is the observation package's "When was it measured?".
-func (in readingIn) reading(ranges observation.Ranges, now, born time.Time) (observation.Reading, string) {
-	rd := observation.Reading{Kind: in.Kind, Value: in.Value, Value2: in.Value2, Note: in.Note}
+func (in readingIn) reading(set observation.Set, now, born time.Time) (observation.Reading, string) {
+	rd := observation.Reading{Kind: in.Kind, Value: in.Value, Value2: in.Value2, Note: in.Note, Choice: in.Choice, Date: in.Date}
 	if in.TakenAt != nil {
 		t, err := time.Parse(time.RFC3339, *in.TakenAt)
 		if err != nil {
@@ -133,7 +190,7 @@ func (in readingIn) reading(ranges observation.Ranges, now, born time.Time) (obs
 		}
 		rd.TakenAt = t
 	}
-	return observation.Check(rd, ranges, now, born)
+	return set.Check(rd, now, born)
 }
 
 // valueIn is one line of an entry as the form sends it; the entry carries the time for all of them.
@@ -142,6 +199,8 @@ type valueIn struct {
 	Value  *float64 `json:"value"`
 	Value2 *float64 `json:"value2"`
 	Note   string   `json:"note"`
+	Choice string   `json:"choice"`
+	Date   string   `json:"date"`
 }
 
 // entryIn is one entry of a box: when it was measured, and the lines filled in.
@@ -179,19 +238,25 @@ func (s *server) addObservationEntry(w http.ResponseWriter, r *http.Request) {
 	}
 	rds := make([]observation.Reading, len(in.Values))
 	for i, v := range in.Values {
-		rds[i] = observation.Reading{Kind: v.Kind, Value: v.Value, Value2: v.Value2, Note: v.Note}
-	}
-	checked, msg := observation.CheckEntry(in.Box, rds, ranges, takenAt, e.DateOfBirth.Time, s.clock.Now())
-	if msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
-		return
+		rds[i] = observation.Reading{Kind: v.Kind, Value: v.Value, Value2: v.Value2, Note: v.Note, Choice: v.Choice, Date: v.Date}
 	}
 	var entryID uuid.UUID
-	ids := make([]uuid.UUID, 0, len(checked))
+	ids := make([]uuid.UUID, 0, len(rds))
 	if !s.lockedObservations(w, r, e.ID, func(q *db.Queries) (bool, error) {
+		// The boxes are read with the trust's rows held, so a box or line retired at the same
+		// moment either refuses this entry or waits for it (S74).
+		set, ok := s.observationSet(w, r, q, ranges, true)
+		if !ok {
+			return false, nil
+		}
+		checked, msg := set.CheckEntry(in.Box, rds, takenAt, e.DateOfBirth.Time, s.clock.Now())
+		if msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return false, nil
+		}
 		entryID, ids = uuid.Nil, ids[:0]
 		for _, rd := range checked {
-			p := addParams(e.ID, currentUser(r).ID, rd, nil, nil)
+			p := addParams(set, e.ID, currentUser(r).ID, rd, nil, nil)
 			if entryID != uuid.Nil {
 				p.EntryID = uuid.NullUUID{UUID: entryID, Valid: true} // the rest join the first row's entry
 			}
@@ -269,6 +334,10 @@ func (s *server) correctObservation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	set, ok := s.observationSet(w, r, s.q, ranges, false)
+	if !ok {
+		return
+	}
 	old, ok := s.loadObservation(w, r, e.ID)
 	if !ok {
 		return
@@ -287,7 +356,7 @@ func (s *server) correctObservation(w http.ResponseWriter, r *http.Request) {
 		t := old.TakenAt.Format(time.RFC3339Nano)
 		in.TakenAt = &t
 	}
-	rd, msg := in.reading(ranges, s.clock.Now(), e.DateOfBirth.Time)
+	rd, msg := in.reading(set, s.clock.Now(), e.DateOfBirth.Time)
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
@@ -308,7 +377,7 @@ func (s *server) correctObservation(w http.ResponseWriter, r *http.Request) {
 			return false, nil
 		}
 		// The correction belongs to the entry it corrects, so the table shows it in the same column.
-		p := addParams(e.ID, currentUser(r).ID, rd, &old.ID, &reason)
+		p := addParams(set, e.ID, currentUser(r).ID, rd, &old.ID, &reason)
 		p.EntryID = uuid.NullUUID{UUID: old.EntryID, Valid: true}
 		row, err := q.AddObservation(r.Context(), p)
 		if err != nil {
@@ -413,18 +482,28 @@ func (s *server) lockedEpisode(w http.ResponseWriter, r *http.Request, episodeID
 	})
 }
 
-// addParams is a checked reading as a row: its kind's stored unit for a measured one.
-func addParams(episodeID, userID uuid.UUID, rd observation.Reading, corrects *uuid.UUID, reason *string) db.AddObservationParams {
+// addParams is a checked value as a row: a number with its line's stored unit, a text line's note,
+// a choice's option id with the words it had when it was typed, or a date line's calendar date
+// (S74). The line is the set's, ours or the trust's alike.
+func addParams(set observation.Set, episodeID, userID uuid.UUID, rd observation.Reading, corrects *uuid.UUID, reason *string) db.AddObservationParams {
 	p := db.AddObservationParams{EpisodeID: episodeID, Kind: rd.Kind, Value: rd.Value, Value2: rd.Value2,
 		TakenAt: rd.TakenAt, UserID: userID, Reason: reason}
 	if corrects != nil {
 		p.Corrects = uuid.NullUUID{UUID: *corrects, Valid: true}
 	}
-	if k, _ := observation.KindOf(rd.Kind); k.Note {
+	k, _ := set.Kind(rd.Kind)
+	switch k.Type {
+	case observation.LineText:
 		p.Note = &rd.Note
-	} else {
-		m, _ := observation.MeasureOf(k.Measures[0])
-		p.Unit = &m.Unit
+	case observation.LineChoice, observation.LineYesNo:
+		p.Note, p.Choice = &rd.Note, &rd.Choice
+	case observation.LineDate:
+		day, _ := time.Parse(time.DateOnly, rd.Date) // already checked
+		p.ValueDate = pgtype.Date{Time: day, Valid: true}
+	default:
+		if m, ok := set.Measure(k.Measures[0]); ok && m.Unit != "" {
+			p.Unit = &m.Unit
+		}
 	}
 	return p
 }

@@ -321,6 +321,9 @@ type obsView struct {
 		Kind          string
 		Value, Value2 *float64
 		Unit, Note    *string
+		// S74: a trust's own choice line (the option chosen) and date line.
+		Choice        *string
+		ValueDate     *string
 		EnteredByName string
 		Corrects      *uuid.UUID
 		Reason        *string
@@ -332,8 +335,21 @@ type obsView struct {
 	Boxes []struct {
 		Key, Label string
 		Kinds      []string
+		// S74: a box of the trust's own, whether it goes on the POA Summary, and whether it's retired.
+		Trust     bool
+		OnSummary bool
+		Retired   bool
 	}
-	Kinds    []struct{ Key, Label string }
+	Kinds []struct {
+		Key, Label string
+		Type       string
+		Trust      bool
+		Retired    bool
+		Options    []struct {
+			ID, Label string
+			Abnormal  bool
+		}
+	}
 	Measures []struct {
 		Key, Label, Unit string
 		Decimals         int

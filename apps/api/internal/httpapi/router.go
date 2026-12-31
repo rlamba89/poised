@@ -213,6 +213,12 @@ func (s *server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/o/{oid}/pathways", org(s.createPathway))
 	mux.HandleFunc("PATCH /api/o/{oid}/pathways/{wid}", org(s.updatePathway))
 
+	// The trust's own clinical record boxes and lines (S74): everyone in the trust reads them;
+	// whole-trust admins change them. No patient data, so not audited (as S60's pathways).
+	mux.HandleFunc("GET /api/o/{oid}/record-boxes", org(s.listRecordBoxes))
+	mux.HandleFunc("POST /api/o/{oid}/record-boxes", org(s.createRecordBox))
+	mux.HandleFunc("PATCH /api/o/{oid}/record-boxes/{bid}", org(s.updateRecordBox))
+
 	// The question library (S24): the platform's starter set and the trust's own, for whole-trust
 	// super clinicians and admins; no patient data (library.go).
 	mux.HandleFunc("GET /api/o/{oid}/library-questions", org(s.listLibrary))

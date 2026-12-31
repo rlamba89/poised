@@ -54,11 +54,21 @@ type docTemplate struct {
 	UpdatedByName string          `json:"updatedByName"`
 }
 
-// docTemplateList is a Templates page: the templates, and whom the caller may build a new one for.
+// docTemplateList is a Templates page: the templates, whom the caller may build a new one for, and
+// the trust's own clinical record boxes, which the Clinical records block may name (S74).
 type docTemplateList struct {
-	Templates     []docTemplate `json:"templates"`
-	Hospitals     []hospitalRef `json:"hospitals"`
-	EveryHospital bool          `json:"everyHospital"`
+	Templates     []docTemplate     `json:"templates"`
+	Hospitals     []hospitalRef     `json:"hospitals"`
+	EveryHospital bool              `json:"everyHospital"`
+	RecordBoxes   []recordBoxChoice `json:"recordBoxes"`
+}
+
+// recordBoxChoice is one of the trust's own boxes as the Clinical records block offers it: a
+// template for every hospital may name only the boxes for every hospital (HospitalID nil).
+type recordBoxChoice struct {
+	Value      string     `json:"value"`
+	Label      string     `json:"label"`
+	HospitalID *uuid.UUID `json:"hospitalId"`
 }
 
 type hospitalRef struct {
@@ -88,6 +98,43 @@ func buildsTemplates(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// trustBoxChoices are the trust's own clinical record boxes the Clinical records block may name,
+// retired ones left out: a retired box is no longer offered, and a template already naming it keeps
+// it (as a retired content item stays in a pathway).
+func (s *server) trustBoxChoices(ctx context.Context, org uuid.UUID) ([]recordBoxChoice, error) {
+	rows, err := s.q.ListRecordBoxes(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	out := []recordBoxChoice{}
+	for _, row := range rows {
+		if row.PlatformBox != nil || row.Retired {
+			continue
+		}
+		item := recordBoxChoice{Value: row.ID.String(), Label: row.Name}
+		if row.HospitalID.Valid {
+			h := row.HospitalID.UUID
+			item.HospitalID = &h
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// usableBoxKeys are the keys a template for hospital (NULL: every hospital of the trust) may name
+// in its Clinical records block: the trust's own boxes it may use, beside Preopsis's two (S74).
+func (s *server) usableBoxKeys(ctx context.Context, q db.Querier, org uuid.UUID, hospital uuid.NullUUID) ([]string, error) {
+	ids, err := q.UsableRecordBoxes(ctx, db.UsableRecordBoxesParams{OrgID: org, HospitalID: hospital})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, id.String())
+	}
+	return out, nil
 }
 
 func (s *server) adminListTemplates(w http.ResponseWriter, r *http.Request) {
@@ -123,8 +170,14 @@ func (s *server) listTrustTemplates(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "list hospitals", err)
 		return
 	}
+	boxes, err := s.trustBoxChoices(r.Context(), orgID(r))
+	if err != nil {
+		serverError(w, "record boxes", err)
+		return
+	}
 	support := isSupportHere(r)
-	out := docTemplateList{Templates: []docTemplate{}, Hospitals: []hospitalRef{}, EveryHospital: !support && canBuildTemplatesFor(r, uuid.NullUUID{})}
+	out := docTemplateList{Templates: []docTemplate{}, Hospitals: []hospitalRef{}, RecordBoxes: boxes,
+		EveryHospital: !support && canBuildTemplatesFor(r, uuid.NullUUID{})}
 	for _, h := range hospitals {
 		if !support && canBuildTemplatesFor(r, uuid.NullUUID{UUID: h.ID, Valid: true}) {
 			out.Hospitals = append(out.Hospitals, hospitalRef{ID: h.ID, Name: h.Name})
@@ -250,13 +303,15 @@ func (s *server) documentPrinted(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// checkTemplate trims the name and checks it and the blocks; it returns a plain-language problem, or "".
-func checkTemplate(name *string, blocks json.RawMessage) string {
+// checkTemplate trims the name and checks it and the blocks; it returns a plain-language problem, or
+// "". boxes are the trust's own clinical record boxes this template may name (S74); none for
+// Preopsis's own templates, which offer ours only.
+func checkTemplate(name *string, blocks json.RawMessage, boxes []string) string {
 	*name = strings.TrimSpace(*name)
 	if msg := document.CheckName(*name); msg != "" {
 		return msg
 	}
-	return document.Check(blocks)
+	return document.CheckWith(blocks, boxes)
 }
 
 func templateNameTaken(name string) string {
@@ -279,7 +334,15 @@ func (s *server) addTemplate(w http.ResponseWriter, r *http.Request, owner uuid.
 		writeError(w, http.StatusForbidden, "You can build templates only for a hospital you're an admin of.")
 		return
 	}
-	switch msg := checkTemplate(&in.Name, in.Blocks); {
+	var boxes []string // Preopsis's own templates offer our two boxes only
+	if owner.Valid {
+		var err error
+		if boxes, err = s.usableBoxKeys(r.Context(), s.q, owner.UUID, in.HospitalID); err != nil {
+			serverError(w, "record boxes", err)
+			return
+		}
+	}
+	switch msg := checkTemplate(&in.Name, in.Blocks, boxes); {
 	case msg != "":
 		writeError(w, http.StatusBadRequest, msg)
 		return
@@ -364,7 +427,14 @@ func (s *server) changeTemplate(w http.ResponseWriter, r *http.Request, owner uu
 			}
 		}
 		if in.Blocks != nil {
-			if msg := document.Check(in.Blocks); msg != "" {
+			var boxes []string
+			if owner.Valid {
+				if boxes, err = s.usableBoxKeys(r.Context(), q, owner.UUID, row.HospitalID); err != nil {
+					serverError(w, "record boxes", err)
+					return false
+				}
+			}
+			if msg := document.CheckWith(in.Blocks, boxes); msg != "" {
 				writeError(w, http.StatusBadRequest, msg)
 				return false
 			}

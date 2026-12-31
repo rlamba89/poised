@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -41,6 +42,11 @@ type docTemplateList struct {
 		Name string
 	}
 	EveryHospital bool
+	// S74: the trust's own clinical record boxes the Clinical records block may name.
+	RecordBoxes []struct {
+		Value, Label string
+		HospitalID   *uuid.UUID
+	}
 }
 
 // docWorld is trust A (Hospitals A1 and A2) and trust B, a platform admin, and trust A's people.
@@ -459,5 +465,88 @@ func TestHospitalDocumentTemplates(t *testing.T) {
 	t.Run("invalid input: no such hospital", func(t *testing.T) {
 		refused(t, w.cara.Do("GET", orgPath(w.a1.Org, "/h/not-an-id/document-templates"), nil), http.StatusNotFound)
 		refused(t, w.cara.Do("GET", orgPath(w.a1.Org, "/h/"+uuid.NewString()+"/document-templates"), nil), http.StatusNotFound)
+	})
+}
+
+// The Clinical records block may name the trust's own boxes (S74): Go checks each one is a box of
+// that trust the template's hospital may use, and a Preopsis template offers ours only.
+func TestTemplateRecordBoxes(t *testing.T) {
+	t.Parallel()
+	w := newDocWorld(t)
+	trustBox := addBox(t, w.ada, w.a1.Org, map[string]any{"name": "MRSA screening",
+		"lines": json.RawMessage(`[{"label": "Result", "type": "choice", "options": [{"label": "Negative"}, {"label": "Positive"}]}]`)})
+	siteBox := addBox(t, w.ada, w.a1.Org, map[string]any{"name": "A1 echo", "hospitalId": w.a1.ID.String(),
+		"lines": json.RawMessage(`[{"label": "Finding", "type": "text"}]`)})
+	theirBox := addBox(t, w.bAdmin, w.b1.Org, map[string]any{"name": "Theirs",
+		"lines": json.RawMessage(`[{"label": "Finding", "type": "text"}]`)})
+	records := func(boxes ...string) []map[string]any {
+		return []map[string]any{{"kind": "header"}, {"kind": "observations", "boxes": boxes}}
+	}
+
+	t.Run("the trust's own boxes are offered and taken", func(t *testing.T) {
+		got := getTemplates(t, w.ada, templatesPath(w.a1.Org, ""))
+		names := []string{}
+		for _, b := range got.RecordBoxes {
+			names = append(names, b.Label)
+		}
+		if !slices.Contains(names, "MRSA screening") || !slices.Contains(names, "A1 echo") {
+			t.Errorf("the boxes offered = %v", names)
+		}
+		addTemplate(t, w.ada, templatesPath(w.a1.Org, ""), map[string]any{"name": "With the trust's box", "hospitalId": nil,
+			"blocks": records("vitals", trustBox.String())})
+		id := addTemplate(t, w.ada, templatesPath(w.a1.Org, ""), map[string]any{"name": "With A1's box", "hospitalId": w.a1.ID.String(),
+			"blocks": records("bloods", siteBox.String())})
+		// A rename still works, and the blocks can be changed again.
+		w.ada.Do("PATCH", templatesPath(w.a1.Org, "/"+id.String()), map[string]any{"blocks": records(siteBox.String()), "revision": 1}).
+			Want(t, http.StatusOK)
+	})
+
+	t.Run("another trust's box, one hospital's box in a trust-wide template, and a Preopsis template are refused", func(t *testing.T) {
+		for _, c := range []struct {
+			name     string
+			path     string
+			client   *apitest.Client
+			body     map[string]any
+			wantPart string
+		}{
+			{"another trust's", templatesPath(w.a1.Org, ""), w.ada,
+				map[string]any{"name": "Theirs 1", "hospitalId": nil, "blocks": records(theirBox.String())}, theirBox.String()},
+			{"one hospital's, in a template for every hospital", templatesPath(w.a1.Org, ""), w.ada,
+				map[string]any{"name": "Theirs 2", "hospitalId": nil, "blocks": records(siteBox.String())}, siteBox.String()},
+			{"a made-up key", templatesPath(w.a1.Org, ""), w.ada,
+				map[string]any{"name": "Theirs 3", "hospitalId": nil, "blocks": records("made-up")}, "made-up"},
+			{"Preopsis's own template", adminTemplates, w.sam,
+				map[string]any{"name": "Platform with a trust's box", "blocks": records(trustBox.String())}, trustBox.String()},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				r := c.client.Do("POST", c.path, c.body)
+				r.Want(t, http.StatusBadRequest)
+				if !strings.Contains(r.Message(), c.wantPart) {
+					t.Errorf("message = %q, want it to name %q", r.Message(), c.wantPart)
+				}
+			})
+		}
+	})
+
+	t.Run("a retired box is no longer offered, and a template already naming it keeps it", func(t *testing.T) {
+		id := addTemplate(t, w.ada, templatesPath(w.a1.Org, ""), map[string]any{"name": "Keeps a retired box", "hospitalId": nil,
+			"blocks": records(trustBox.String())})
+		box := findBox(listBoxes(t, w.ada, w.a1.Org), "MRSA screening")
+		w.ada.Do("PATCH", boxesPath(w.a1.Org, "/"+box.ID.String()), map[string]any{"retired": true, "revision": box.Revision}).
+			Want(t, http.StatusNoContent)
+		for _, b := range getTemplates(t, w.ada, templatesPath(w.a1.Org, "")).RecordBoxes {
+			if b.Label == "MRSA screening" {
+				t.Errorf("a retired box is still offered")
+			}
+		}
+		// The template still holds it, and can still be renamed.
+		w.ada.Do("PATCH", templatesPath(w.a1.Org, "/"+id.String()), map[string]any{"name": "Still keeps it", "revision": 1}).
+			Want(t, http.StatusOK)
+		got := getTemplates(t, w.ada, templatesPath(w.a1.Org, ""))
+		for _, tpl := range got.Templates {
+			if tpl.Name == "Still keeps it" && len(tpl.Blocks) != 2 {
+				t.Errorf("the template lost its blocks: %+v", tpl.Blocks)
+			}
+		}
 	})
 }

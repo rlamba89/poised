@@ -78,8 +78,22 @@ func CheckName(name string) string {
 	return ""
 }
 
+// RecordBoxes is the Clinical records block's option whose values a trust may add to: its own
+// clinical record boxes (S74), named by their ids, beside Preopsis's two.
+const (
+	recordsBlock = "observations"
+	RecordBoxes  = "boxes"
+)
+
 // Check returns the first thing wrong with a template's blocks, in plain words, or "".
 func Check(blocks json.RawMessage) string {
+	return CheckWith(blocks, nil)
+}
+
+// CheckWith is Check with the trust's own clinical record boxes allowed in the Clinical records
+// block (S74): boxes are the ids of the boxes the template's hospital may use. A Preopsis template
+// passes none, so it offers ours only.
+func CheckWith(blocks json.RawMessage, boxes []string) string {
 	var items []json.RawMessage
 	if err := json.Unmarshal(blocks, &items); err != nil || items == nil {
 		return "The template's blocks couldn't be read."
@@ -115,6 +129,9 @@ func Check(blocks json.RawMessage) string {
 			o, ok := def.Options[name]
 			if !ok {
 				return fmt.Sprintf("%s (%s): “%s” isn't one of its options.", n, def.Label, name)
+			}
+			if def.Kind == recordsBlock && name == RecordBoxes {
+				o.Values = append(slices.Clone(o.Values), boxes...)
 			}
 			if msg := o.check(b[name]); msg != "" {
 				return fmt.Sprintf("%s (%s): %s", n, def.Label, msg)
