@@ -7,7 +7,7 @@
 | Session | Feature | Notes |
 | --- | --- | --- |
 | [S73](../sessions/S73-clinical-records/brief.md) | **Clinical records: the boxes and the table** (PB-828) | Vital signs (today's Observations) and Blood results, every entry side by side with its date, High/Low and the change. Typed by a clinician; no lab connection (A-10). Unblocks P-POSSUM (PB-836). |
-| S74 | **A trust's own boxes** | Trust admins make a box and its lines (a number, a choice, text, yes/no, a date), and choose where it shows. |
+| [S74](../sessions/S74-trust-record-boxes/brief.md) | **A trust's own boxes** | Trust admins make a box and its lines (a number, a choice, text, yes/no, a date), and choose where it shows. |
 | S75–S76 | **Digital consent** (CW05) | The form and who signs first, then the patient's signature, the PDF and withdrawing consent. |
 | S77 | **Patient experience report** (PX-12) | Per hospital: time to complete, where patients stop, % sent within 7 days. |
 | S78 | **Two-way messages** | Reverses A-15's "no messaging" (Rahul, 30 Dec). |

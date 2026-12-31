@@ -53,6 +53,12 @@ Format: **decision**, then the reason, then where it's recorded in more detail.
 - **Trust admins make the boxes; any clinician at the hospital adds entries.** A line that a score uses keeps a fixed name and unit; a trust may change only its ranges.
 - **High or Low is shown and holds nothing up.** A line may have its own range for men and for women; with no recorded male or female sex, neither is shown.
 
+### 30 Dec 2026: a trust's own clinical record boxes (Rahul, [S74 answers](sessions/S74-trust-record-boxes/answers.md))
+
+- **A trust may add its own lines to Vital signs and Blood results**, after ours; ours stay fixed. **Why:** CRP comes back on the same lab report as sodium, and one report should be one entry.
+- **A line's name, type and unit are fixed once it's been used;** the admin retires it and adds a new one. **Why:** an old result must always say what it said when it was typed. The cost is that a late spelling fix needs a new line.
+- **A choice may be marked "Abnormal"**, shown in words like High and Low, and it holds nothing up.
+
 ### 30 Dec 2026: feature work before the safety file (Rahul)
 
 - **S68 (the clinical safety file) waits; features come first.** Rahul has already arranged the clinical safety officer, so S68's one question is answered when it's planned. Nothing else in C10 changes: S69–S72 still wait until a first customer is close.
