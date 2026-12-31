@@ -4,7 +4,7 @@
 
 -- name: ListObservations :many
 -- Every reading, oldest first, with who entered it and, for one entered in error, who marked it.
-SELECT o.id, o.entry_id, o.kind, o.value, o.value2, o.unit, o.note, o.taken_at, o.entered_at, enterer.name AS entered_by_name,
+SELECT o.id, o.entry_id, o.kind, o.value, o.value2, o.unit, o.note, o.choice, o.value_date, o.taken_at, o.entered_at, enterer.name AS entered_by_name,
        o.corrects, o.reason, o.superseded_by, o.error_at, marker.name AS error_by_name, o.error_reason
 FROM observations o
 JOIN users enterer ON enterer.id = o.entered_by
@@ -14,13 +14,14 @@ ORDER BY o.taken_at, o.entered_at, o.id;
 
 -- name: AddObservation :one
 -- entry_id groups the values saved together (S73); left out, the row is an entry of its own.
-INSERT INTO observations (episode_id, entry_id, kind, value, value2, unit, note, taken_at, entered_by, corrects, reason)
+INSERT INTO observations (episode_id, entry_id, kind, value, value2, unit, note, choice, value_date, taken_at, entered_by, corrects, reason)
 VALUES (sqlc.arg(episode_id), coalesce(sqlc.narg(entry_id), gen_random_uuid()), sqlc.arg(kind), sqlc.narg(value), sqlc.narg(value2),
-        sqlc.narg(unit), sqlc.narg(note), sqlc.arg(taken_at), sqlc.arg(user_id), sqlc.narg(corrects), sqlc.narg(reason))
+        sqlc.narg(unit), sqlc.narg(note), sqlc.narg(choice), sqlc.narg(value_date), sqlc.arg(taken_at), sqlc.arg(user_id),
+        sqlc.narg(corrects), sqlc.narg(reason))
 RETURNING id, entry_id;
 
 -- name: GetObservation :one
-SELECT id, entry_id, kind, value, value2, unit, note, taken_at, superseded_by, error_at
+SELECT id, entry_id, kind, value, value2, unit, note, choice, value_date, taken_at, superseded_by, error_at
 FROM observations WHERE id = $1 AND episode_id = $2;
 
 -- name: SupersedeObservation :execrows

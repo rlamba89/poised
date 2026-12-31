@@ -377,6 +377,8 @@ type Observation struct {
 	ErrorAt      pgtype.Timestamptz `json:"errorAt"`
 	ErrorReason  *string            `json:"errorReason"`
 	EntryID      uuid.UUID          `json:"entryId"`
+	Choice       *string            `json:"choice"`
+	ValueDate    pgtype.Date        `json:"valueDate"`
 }
 
 type OptionList struct {
@@ -504,6 +506,21 @@ type QuestionnaireVersion struct {
 type RateLimitHit struct {
 	Key string    `json:"key"`
 	At  time.Time `json:"at"`
+}
+
+type RecordBox struct {
+	ID          uuid.UUID       `json:"id"`
+	OrgID       uuid.UUID       `json:"orgId"`
+	HospitalID  uuid.NullUUID   `json:"hospitalId"`
+	PlatformBox *string         `json:"platformBox"`
+	Name        string          `json:"name"`
+	Lines       json.RawMessage `json:"lines"`
+	OnSummary   bool            `json:"onSummary"`
+	Revision    int32           `json:"revision"`
+	Retired     bool            `json:"retired"`
+	UpdatedBy   uuid.NullUUID   `json:"updatedBy"`
+	CreatedAt   time.Time       `json:"createdAt"`
+	UpdatedAt   time.Time       `json:"updatedAt"`
 }
 
 type SentMessage struct {

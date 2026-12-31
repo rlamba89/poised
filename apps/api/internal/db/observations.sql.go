@@ -14,9 +14,10 @@ import (
 )
 
 const addObservation = `-- name: AddObservation :one
-INSERT INTO observations (episode_id, entry_id, kind, value, value2, unit, note, taken_at, entered_by, corrects, reason)
+INSERT INTO observations (episode_id, entry_id, kind, value, value2, unit, note, choice, value_date, taken_at, entered_by, corrects, reason)
 VALUES ($1, coalesce($2, gen_random_uuid()), $3, $4, $5,
-        $6, $7, $8, $9, $10, $11)
+        $6, $7, $8, $9, $10, $11,
+        $12, $13)
 RETURNING id, entry_id
 `
 
@@ -28,6 +29,8 @@ type AddObservationParams struct {
 	Value2    *float64      `json:"value2"`
 	Unit      *string       `json:"unit"`
 	Note      *string       `json:"note"`
+	Choice    *string       `json:"choice"`
+	ValueDate pgtype.Date   `json:"valueDate"`
 	TakenAt   time.Time     `json:"takenAt"`
 	UserID    uuid.UUID     `json:"userId"`
 	Corrects  uuid.NullUUID `json:"corrects"`
@@ -49,6 +52,8 @@ func (q *Queries) AddObservation(ctx context.Context, arg AddObservationParams) 
 		arg.Value2,
 		arg.Unit,
 		arg.Note,
+		arg.Choice,
+		arg.ValueDate,
 		arg.TakenAt,
 		arg.UserID,
 		arg.Corrects,
@@ -84,7 +89,7 @@ func (q *Queries) EntryCounts(ctx context.Context, arg EntryCountsParams) (Entry
 }
 
 const getObservation = `-- name: GetObservation :one
-SELECT id, entry_id, kind, value, value2, unit, note, taken_at, superseded_by, error_at
+SELECT id, entry_id, kind, value, value2, unit, note, choice, value_date, taken_at, superseded_by, error_at
 FROM observations WHERE id = $1 AND episode_id = $2
 `
 
@@ -101,6 +106,8 @@ type GetObservationRow struct {
 	Value2       *float64           `json:"value2"`
 	Unit         *string            `json:"unit"`
 	Note         *string            `json:"note"`
+	Choice       *string            `json:"choice"`
+	ValueDate    pgtype.Date        `json:"valueDate"`
 	TakenAt      time.Time          `json:"takenAt"`
 	SupersededBy uuid.NullUUID      `json:"supersededBy"`
 	ErrorAt      pgtype.Timestamptz `json:"errorAt"`
@@ -117,6 +124,8 @@ func (q *Queries) GetObservation(ctx context.Context, arg GetObservationParams) 
 		&i.Value2,
 		&i.Unit,
 		&i.Note,
+		&i.Choice,
+		&i.ValueDate,
 		&i.TakenAt,
 		&i.SupersededBy,
 		&i.ErrorAt,
@@ -126,7 +135,7 @@ func (q *Queries) GetObservation(ctx context.Context, arg GetObservationParams) 
 
 const listObservations = `-- name: ListObservations :many
 
-SELECT o.id, o.entry_id, o.kind, o.value, o.value2, o.unit, o.note, o.taken_at, o.entered_at, enterer.name AS entered_by_name,
+SELECT o.id, o.entry_id, o.kind, o.value, o.value2, o.unit, o.note, o.choice, o.value_date, o.taken_at, o.entered_at, enterer.name AS entered_by_name,
        o.corrects, o.reason, o.superseded_by, o.error_at, marker.name AS error_by_name, o.error_reason
 FROM observations o
 JOIN users enterer ON enterer.id = o.entered_by
@@ -143,6 +152,8 @@ type ListObservationsRow struct {
 	Value2        *float64           `json:"value2"`
 	Unit          *string            `json:"unit"`
 	Note          *string            `json:"note"`
+	Choice        *string            `json:"choice"`
+	ValueDate     pgtype.Date        `json:"valueDate"`
 	TakenAt       time.Time          `json:"takenAt"`
 	EnteredAt     time.Time          `json:"enteredAt"`
 	EnteredByName string             `json:"enteredByName"`
@@ -175,6 +186,8 @@ func (q *Queries) ListObservations(ctx context.Context, episodeID uuid.UUID) ([]
 			&i.Value2,
 			&i.Unit,
 			&i.Note,
+			&i.Choice,
+			&i.ValueDate,
 			&i.TakenAt,
 			&i.EnteredAt,
 			&i.EnteredByName,

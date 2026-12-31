@@ -1117,3 +1117,96 @@ VALUES ('00000000-0000-0000-0000-000000000065', '00000000-0000-0000-0000-0000000
 		m.UpTo(t, 56)
 	})
 }
+
+// A trust's own clinical record boxes (migration 00057, session S74) widens what a value may be: a
+// number below 0 and with no unit, a choice (the option's id with the words it had), and a calendar
+// date. The migration is run over rows saved before it (S73 verification 2's lesson): every one of
+// them must still be valid, and the no-edit trigger must know about the two new columns.
+func TestRecordBoxesMigration(t *testing.T) {
+	t.Parallel()
+	m := apitest.NewMigrations(t, 56)
+	const setup = `
+INSERT INTO orgs (id, name, code) VALUES ('00000000-0000-0000-0000-00000000007a', 'Trust', 'M57');
+INSERT INTO hospitals (id, org_id, name) VALUES ('00000000-0000-0000-0000-00000000007b', '00000000-0000-0000-0000-00000000007a', 'Hospital');
+INSERT INTO users (id, name, email) VALUES ('00000000-0000-0000-0000-00000000007c', 'Cara', 'cara57@example.test');
+INSERT INTO patients (id, org_id, first_name, last_name, date_of_birth, sex)
+VALUES ('00000000-0000-0000-0000-00000000007d', '00000000-0000-0000-0000-00000000007a', 'Sam', 'Smith', '1970-01-01', 'unknown');
+INSERT INTO episodes (id, org_id, hospital_id, patient_id, status, created_by)
+VALUES ('00000000-0000-0000-0000-00000000007e', '00000000-0000-0000-0000-00000000007a', '00000000-0000-0000-0000-00000000007b',
+        '00000000-0000-0000-0000-00000000007d', 'hq_not_complete', '00000000-0000-0000-0000-00000000007c');
+-- A measured reading and a note, as S46 and S73 saved them.
+INSERT INTO observations (id, episode_id, entry_id, kind, value, unit, taken_at, entered_by)
+VALUES ('00000000-0000-0000-0000-000000000071', '00000000-0000-0000-0000-00000000007e', '00000000-0000-0000-0000-000000000071',
+        'weight', 80.5, 'kg', '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000007c');
+INSERT INTO observations (id, episode_id, entry_id, kind, note, taken_at, entered_by)
+VALUES ('00000000-0000-0000-0000-000000000072', '00000000-0000-0000-0000-00000000007e', '00000000-0000-0000-0000-000000000071',
+        'ecg', 'Made-up: sinus rhythm', '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000007c');
+`
+	if _, err := m.DB.Exec(t.Context(), setup); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	m.UpTo(t, 57)
+
+	// Both rows are still there and still valid under the new constraint.
+	var n int
+	if err := m.DB.QueryRow(t.Context(), `SELECT count(*)::int FROM observations WHERE choice IS NULL AND value_date IS NULL`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Errorf("%d rows from before the migration, want 2", n)
+	}
+
+	// What the new columns now allow: a number below 0 with no unit, a choice with its words, a date.
+	const after = `
+INSERT INTO observations (episode_id, entry_id, kind, value, taken_at, entered_by)
+VALUES ('00000000-0000-0000-0000-00000000007e', '00000000-0000-0000-0000-000000000073', 'x1', -5, '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000007c');
+INSERT INTO observations (id, episode_id, entry_id, kind, note, choice, taken_at, entered_by)
+VALUES ('00000000-0000-0000-0000-000000000074', '00000000-0000-0000-0000-00000000007e', '00000000-0000-0000-0000-000000000073', 'x2',
+        'Positive', 'o2', '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000007c');
+INSERT INTO observations (episode_id, entry_id, kind, value_date, taken_at, entered_by)
+VALUES ('00000000-0000-0000-0000-00000000007e', '00000000-0000-0000-0000-000000000073', 'x3', '2026-11-30', '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000007c');
+`
+	if _, err := m.DB.Exec(t.Context(), after); err != nil {
+		t.Fatalf("a trust's own values: %v", err)
+	}
+	// Still exactly one value per row, and a choice always carries its words.
+	for _, bad := range []string{
+		`INSERT INTO observations (episode_id, entry_id, kind, value, note, taken_at, entered_by)
+		 VALUES ('00000000-0000-0000-0000-00000000007e', gen_random_uuid(), 'x4', 1, 'both', '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000007c')`,
+		`INSERT INTO observations (episode_id, entry_id, kind, choice, taken_at, entered_by)
+		 VALUES ('00000000-0000-0000-0000-00000000007e', gen_random_uuid(), 'x5', 'o1', '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000007c')`,
+		`INSERT INTO observations (episode_id, entry_id, kind, taken_at, entered_by)
+		 VALUES ('00000000-0000-0000-0000-00000000007e', gen_random_uuid(), 'x6', '2026-12-01T09:00:00Z', '00000000-0000-0000-0000-00000000007c')`,
+	} {
+		if _, err := m.DB.Exec(t.Context(), bad); err == nil {
+			t.Errorf("the database took %s", bad)
+		}
+	}
+	// The no-edit trigger knows about the two new columns.
+	for _, edit := range []string{
+		`UPDATE observations SET choice = 'o1' WHERE id = '00000000-0000-0000-0000-000000000074'`,
+		`UPDATE observations SET value_date = '2026-01-01' WHERE id = '00000000-0000-0000-0000-000000000071'`,
+	} {
+		if _, err := m.DB.Exec(t.Context(), edit); err == nil {
+			t.Errorf("the trigger took %s", edit)
+		}
+	}
+
+	t.Run("down takes the columns and the table away, and the values only they could hold", func(t *testing.T) {
+		m.DownTo(t, 56)
+		if _, err := m.DB.Exec(t.Context(), `SELECT choice FROM observations`); err == nil {
+			t.Error("down: choice is still there")
+		}
+		if _, err := m.DB.Exec(t.Context(), `SELECT id FROM record_boxes`); err == nil {
+			t.Error("down: record_boxes is still there")
+		}
+		var left int
+		if err := m.DB.QueryRow(t.Context(), `SELECT count(*)::int FROM observations`).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if left != 2 {
+			t.Errorf("%d rows left after down, want the 2 from before the migration", left)
+		}
+		m.UpTo(t, 57)
+	})
+}

@@ -230,6 +230,7 @@ type Querier interface {
 	CreatePromsReviewTask(ctx context.Context, arg CreatePromsReviewTaskParams) (int64, error)
 	// A new questionnaire is the trust's, for all its hospitals: an HQ, or a recovery check-in (S56).
 	CreateQuestionnaire(ctx context.Context, arg CreateQuestionnaireParams) (uuid.UUID, error)
+	CreateRecordBox(ctx context.Context, arg CreateRecordBoxParams) (uuid.UUID, error)
 	// A task a rule made on a send (S43), naming its rule. No row: the episode already has this rule's
 	// task for this team open (the rule fired again on a later send), so it isn't added twice. The
 	// same title for another team is another task (verification 1, finding 1).
@@ -438,6 +439,8 @@ type Querier interface {
 	// MESSAGING=capture only: how far ahead of real time the jobs timer runs, and its last run.
 	GetQAJobsClock(ctx context.Context) (GetQAJobsClockRow, error)
 	GetQuestionnaire(ctx context.Context, arg GetQuestionnaireParams) (GetQuestionnaireRow, error)
+	// One row of the trust, as stored, for a change: held, so the used lines are read under the lock.
+	GetRecordBox(ctx context.Context, arg GetRecordBoxParams) (GetRecordBoxRow, error)
 	// One person's rows of ListStaff.
 	GetStaffMember(ctx context.Context, arg GetStaffMemberParams) ([]GetStaffMemberRow, error)
 	GetTask(ctx context.Context, arg GetTaskParams) (GetTaskRow, error)
@@ -668,6 +671,12 @@ type Querier interface {
 	// Questionnaires belong to a trust (org_id). hospital_id NULL means every hospital of the trust
 	// uses it; otherwise only that hospital sees it. Each lookup is scoped to the trust and hospital.
 	ListQuestionnaires(ctx context.Context, arg ListQuestionnairesParams) ([]ListQuestionnairesRow, error)
+	// A trust's own clinical record boxes and lines (session S74; migration 00057). One row is either
+	// the lines the trust added to one of Preopsis's boxes (platform_box names it) or a box of its own.
+	// internal/observation turns the rows into "the boxes at this hospital" (its Set), which the list,
+	// the entry, the correction, the documents and the summary all read, so none of them can disagree.
+	// Every row of the trust, for the admin's page: ours first, then the trust's own by name.
+	ListRecordBoxes(ctx context.Context, orgID uuid.UUID) ([]ListRecordBoxesRow, error)
 	// The hospital's archived episodes, oldest archive first, with what episode.DeleteDue needs. A
 	// held one is listed so the screen and the job can say why it stays.
 	ListRetentionCandidates(ctx context.Context, hospitalID uuid.UUID) ([]ListRetentionCandidatesRow, error)
@@ -769,6 +778,9 @@ type Querier interface {
 	// Rate limits (PAT-11): rate_limit_hits.
 	// Hits on one key are counted and added one request at a time.
 	LockRateKey(ctx context.Context, key string) error
+	// RecordBoxesAt with the rows held, so a change that locks a line (S74 answers 2) can't be decided
+	// while an entry using it is being saved: the entry's transaction holds them until it commits.
+	LockRecordBoxesAt(ctx context.Context, arg LockRecordBoxesAtParams) ([]LockRecordBoxesAtRow, error)
 	// Publish re-reads the version under its lock (S44a, S41 verification): a rules save in progress is
 	// waited for, and one sent meanwhile waits and is then refused (it saves only a draft), so the rules
 	// checked are the ones published. A Question Set save takes this row FOR SHARE for the same reason.
@@ -888,6 +900,9 @@ type Querier interface {
 	// The trust's questionnaires that have a published version: the choices for its default HQ, and a
 	// procedure's. Never a check-in (S56).
 	PublishedQuestionnairesInOrg(ctx context.Context, orgID uuid.UUID) ([]PublishedQuestionnairesInOrgRow, error)
+	// The trust's rows that apply at one hospital: its own boxes for every hospital or for this one,
+	// and the lines it added to ours (always the whole trust's).
+	RecordBoxesAt(ctx context.Context, arg RecordBoxesAtParams) ([]RecordBoxesAtRow, error)
 	// A text or email sent to the patient about the episode (S17): failed_at is set when it
 	// couldn't be sent at all.
 	// kind "status" (S21) names the status it was sent for; the others have none.
@@ -1127,9 +1142,17 @@ type Querier interface {
 	// as a document template's save does (S54).
 	UpdatePathway(ctx context.Context, arg UpdatePathwayParams) (int64, error)
 	UpdateProcedure(ctx context.Context, arg UpdateProcedureParams) error
+	// A change, with the revision the page loaded: no row means someone else saved first (409 stale).
+	UpdateRecordBox(ctx context.Context, arg UpdateRecordBoxParams) (int64, error)
+	// The ids of the trust's own boxes a document template may name: those for every hospital, and,
+	// for a template of one hospital, that hospital's own too (S74).
+	UsableRecordBoxes(ctx context.Context, arg UsableRecordBoxesParams) ([]uuid.UUID, error)
 	// A sign-in or verification link works once, until it expires. No row: used, locked or expired
 	// meanwhile.
 	UseContactLink(ctx context.Context, arg UseContactLinkParams) (int64, error)
+	// Which of these lines a clinician has already used anywhere in the trust: their name, type and
+	// unit are then fixed, and they can't be taken away (S74 answers 2).
+	UsedRecordLines(ctx context.Context, arg UsedRecordLinesParams) ([]string, error)
 	UserOrgMemberships(ctx context.Context, arg UserOrgMembershipsParams) ([]UserOrgMembershipsRow, error)
 	VersionStatus(ctx context.Context, id uuid.UUID) (string, error)
 }
