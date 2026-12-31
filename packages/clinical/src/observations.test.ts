@@ -3,7 +3,8 @@ import { bmiOf, counting, hospitalBmi, latest, outsideUsual, type ObservationRan
 
 let n = 0;
 const r = (kind: string, value: number | null, takenAt: string, more: Partial<Reading> = {}): Reading => ({
-  id: `r${++n}`, entryId: `e${n}`, kind, value, value2: null, unit: null, note: null, takenAt, enteredAt: takenAt, enteredByName: "Cara Clinician",
+  id: `r${++n}`, entryId: `e${n}`, kind, value, value2: null, unit: null, note: null, choice: null, valueDate: null,
+  takenAt, enteredAt: takenAt, enteredByName: "Cara Clinician",
   corrects: null, reason: null, supersededBy: null, errorAt: null, errorByName: null, errorReason: null, ...more,
 });
 

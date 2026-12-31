@@ -13,6 +13,12 @@ export type Reading = {
   value2: number | null;
   unit: string | null;
   note: string | null;
+  /**
+   * S74, on a trust's own line: the option chosen on a choice or yes/no line (its words are in
+   * note, frozen as they were when it was typed), and a date line's calendar date (YYYY-MM-DD).
+   */
+  choice: string | null;
+  valueDate: string | null;
   takenAt: string;
   enteredAt: string;
   enteredByName: string;
@@ -38,8 +44,11 @@ export type ObservationRange = {
 };
 export type ObservationRanges = Record<string, ObservationRange>;
 
-/** Where a value sits against the usual range that applies (Go's observation.Level). */
-export type Level = "usual" | "high" | "low" | "noRange";
+/**
+ * Where a value sits: against the usual range that applies (Go's observation.Level), or, on a
+ * trust's choice or yes/no line, whether the choice is one its admin marked Abnormal (S74 answers 3).
+ */
+export type Level = "usual" | "high" | "low" | "noRange" | "abnormal";
 
 /**
  * High, Low, usual, or no range at all, for the patient's recorded sex ("male", "female", "other",

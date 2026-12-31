@@ -4,10 +4,21 @@
 // episode page's card, the POA Summary and the documents.
 //
 // Nothing here knows about Vital signs or Blood results: a box is a value (S74 adds a trust's own).
-import { byTime, counting, levelOf, type Level, type ObservationRanges, type Reading } from "./observations";
+import { byTime, counting, levelOf, type Level, type ObservationRange, type ObservationRanges, type Reading } from "./observations";
 
 /** A box as GET …/observations sends it: its name, and its lines in the order the table shows them. */
-export type Box = { key: string; label: string; kinds: string[] };
+export type Box = {
+  key: string; label: string; kinds: string[];
+  /** S74: a box of the trust's own, whether it goes on the POA Summary, and whether it's retired. */
+  trust?: boolean; onSummary: boolean; retired?: boolean;
+};
+
+/**
+ * What the table needs to know about one line beyond its values (S74): its type, and, for a choice
+ * or yes/no line, the choices, one of which the trust's admin may have marked Abnormal. A box of
+ * ours passes none: a number is marked by its usual range, and nothing else is marked at all.
+ */
+export type RecordLine = { type: string; options?: { id: string; label: string; abnormal?: boolean }[] };
 
 /** One value in the table: the reading that counts, where it sits, and what it replaced. */
 export type RecordCell = {
@@ -26,6 +37,13 @@ export type RecordColumn = {
   withTime: boolean;
   /** The cells by line (kind); a line this column has no value for has none. */
   cells: Record<string, RecordCell>;
+  /**
+   * The readings this column holds that a clinician marked entered in error on a line it has no
+   * value left on, newest first. The cell is empty; the table opens these from it, so a value
+   * struck out still says what it was, who marked it and why (S74 test report 1, F-1: inError holds
+   * whole entries only, so a single value marked inside an entry that still counts was nowhere).
+   */
+  errors: Record<string, Reading[]>;
 };
 
 /** An entry whose every value is entered in error: out of the table, kept in the history. */
@@ -34,8 +52,12 @@ export type RecordError = { entryId: string; at: string; entered: string; readin
 export type RecordTable = {
   box: Box;
   columns: RecordColumn[];
-  /** Every line of the box, and whether this patient has a value on it (the rest hide behind "Show all lines"). */
-  lines: { kind: string; filled: boolean }[];
+  /**
+   * Every line of the box, whether this patient has a value on it (the rest hide behind "Show all
+   * lines") and whether a column holds one of its values marked entered in error — which keeps the
+   * line in the table, with an empty cell to open, but prints nothing on paper.
+   */
+  lines: { kind: string; filled: boolean; inError: boolean }[];
   /**
    * The change between the last two values that count on a line, by kind: the newest less the one
    * before it, one number per measure of the line (two for a blood pressure).
@@ -66,7 +88,8 @@ function entriesOf(readings: Reading[]): RecordError[] {
  * replaced is looked for among `all` the box's readings, not the entry's own, so the history is
  * whole even if a correction were ever to sit in another entry.
  */
-function cellsOf(readings: Reading[], all: Reading[], ranges: ObservationRanges, sex: string): Record<string, RecordCell> {
+function cellsOf(readings: Reading[], all: Reading[], ranges: ObservationRanges, sex: string,
+  lines: Record<string, RecordLine>): Record<string, RecordCell> {
   const out: Record<string, RecordCell> = {};
   for (const r of counting(readings)) {
     // The chain it replaced: each correction names the reading it corrected.
@@ -74,9 +97,34 @@ function cellsOf(readings: Reading[], all: Reading[], ranges: ObservationRanges,
     for (let was = all.find((x) => x.id === r.corrects); was; was = all.find((x) => x.id === was?.corrects)) {
       corrected.push(was);
     }
-    const range = ranges[r.kind];
-    out[r.kind] = { reading: r, level: r.value === null || !range ? "usual" : levelOf(range, r.value, sex), corrected };
+    out[r.kind] = { reading: r, level: levelAt(r, ranges[r.kind], sex, lines[r.kind]), corrected };
   }
+  return out;
+}
+
+/**
+ * Where one value sits: a number against the usual range that applies, a choice by whether the
+ * trust's admin marked it Abnormal (S74 answers 3), and anything else nowhere at all. A choice the
+ * line no longer offers is marked nothing: the stored words still say what was typed.
+ */
+function levelAt(r: Reading, range: ObservationRange | undefined, sex: string, line: RecordLine | undefined): Level {
+  if (line?.options) return line.options.find((o) => o.id === r.choice)?.abnormal ? "abnormal" : "usual";
+  return r.value === null || !range ? "usual" : levelOf(range, r.value, sex);
+}
+
+/**
+ * The readings of one entry a clinician marked entered in error, by line, for the lines the entry
+ * has no value left on. Newest first, so the panel reads as a cell's history does: the correction
+ * that was marked, then what it replaced. A value that no longer counts only because it was
+ * corrected is not one of these: its history opens from the correction's own cell.
+ */
+function errorsOf(readings: Reading[], cells: Record<string, RecordCell>): Record<string, Reading[]> {
+  const out: Record<string, Reading[]> = {};
+  for (const r of readings) {
+    if (r.kind in cells || !readings.some((x) => x.kind === r.kind && x.errorAt)) continue;
+    out[r.kind] = [...(out[r.kind] ?? []), r];
+  }
+  for (const rs of Object.values(out)) rs.sort((a, b) => byTime(b, a));
   return out;
 }
 
@@ -86,14 +134,16 @@ const clash = (a: Record<string, RecordCell>, b: Record<string, RecordCell>) => 
 /**
  * One box as a table. `readings` is every reading of the episode (the box's own are picked out),
  * `sex` the patient's as recorded, and `dayOf` says which day a time falls on at the hospital, so
- * old readings taken one by one on the same day land in one column, on screen only (S73).
+ * old readings taken one by one on the same day land in one column, on screen only (S73). `lines`
+ * says what each line is (S74), which only a trust's own box needs.
  */
-export function recordTable(box: Box, readings: Reading[], ranges: ObservationRanges, sex: string, dayOf: (iso: string) => string): RecordTable {
+export function recordTable(box: Box, readings: Reading[], ranges: ObservationRanges, sex: string, dayOf: (iso: string) => string,
+  lines: Record<string, RecordLine> = {}): RecordTable {
   const mine = readings.filter((r) => box.kinds.includes(r.kind));
   const columns: RecordColumn[] = [];
   const inError: RecordError[] = [];
   for (const e of entriesOf(mine)) {
-    const cells = cellsOf(e.readings, mine, ranges, sex);
+    const cells = cellsOf(e.readings, mine, ranges, sex, lines);
     if (Object.keys(cells).length === 0) {
       // No value of it counts. It is only "entered in error" when a clinician really marked it
       // (errorAt): nothing else may be put to them in those words, whatever left the entry without
@@ -105,15 +155,22 @@ export function recordTable(box: Box, readings: Reading[], ranges: ObservationRa
       }
       continue;
     }
+    const errors = errorsOf(e.readings, cells);
     const last = columns.at(-1);
     if (last && dayOf(last.at) === dayOf(e.at) && !clash(last.cells, cells)) {
       last.entryIds.push(e.entryId);
       Object.assign(last.cells, cells);
+      Object.assign(last.errors, errors);
       continue;
     }
-    columns.push({ entryIds: [e.entryId], at: e.at, withTime: false, cells });
+    columns.push({ entryIds: [e.entryId], at: e.at, withTime: false, cells, errors });
   }
-  for (const c of columns) c.withTime = columns.some((o) => o !== c && dayOf(o.at) === dayOf(c.at));
+  for (const c of columns) {
+    c.withTime = columns.some((o) => o !== c && dayOf(o.at) === dayOf(c.at));
+    // Entries of one day share a column, so another entry of it may hold the value of a line this
+    // one only has marked in error: the value is what the column shows, and the cell isn't empty.
+    for (const kind of Object.keys(c.cells)) delete c.errors[kind];
+  }
   const change: Record<string, number[]> = {};
   for (const kind of box.kinds) {
     const cells = columns.map((c) => c.cells[kind]).filter((c): c is RecordCell => !!c);
@@ -126,7 +183,11 @@ export function recordTable(box: Box, readings: Reading[], ranges: ObservationRa
   return {
     box,
     columns,
-    lines: box.kinds.map((kind) => ({ kind, filled: columns.some((c) => kind in c.cells) })),
+    lines: box.kinds.map((kind) => ({
+      kind,
+      filled: columns.some((c) => kind in c.cells),
+      inError: columns.some((c) => kind in c.errors),
+    })),
     change,
     inError,
   };

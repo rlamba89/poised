@@ -45,13 +45,18 @@ export const DETAIL_FIELDS = [
 export type DetailField = (typeof DETAIL_FIELDS)[number]["key"];
 
 /**
- * The clinical record boxes a document may show (S73). A fixed list, because a document template's
- * options are checked against one on both sides; S74's trust-made boxes will come from the trust.
+ * Preopsis's clinical record boxes, which every document may show (S73). A trust's own boxes (S74)
+ * are added to this list by whatever is editing or checking the template: they come from the trust,
+ * so the editor passes them in (`extraBoxes`), and Go does the same (internal/document's CheckWith).
  */
 export const RECORD_BOXES: Choice[] = [
   { value: "vitals", label: "Vital signs" },
   { value: "bloods", label: "Blood results" },
 ];
+
+/** The Clinical records block, and the option whose values a trust's own boxes join. */
+export const RECORDS_BLOCK = "observations";
+export const RECORD_BOXES_OPTION = "boxes";
 
 /** How many entries of a box a document shows: the last three columns, which fit on paper (S73). */
 export const DOC_COLUMNS = 3;
@@ -139,9 +144,10 @@ export function goBlockList() {
 
 /**
  * What's wrong with a template's blocks, in plain words; none if it can be saved. Go applies the
- * same rules (internal/document; the shared cases are its testdata/cases.json).
+ * same rules (internal/document; the shared cases are its testdata/cases.json). `extraBoxes` are the
+ * trust's own clinical record boxes this template may name (S74).
  */
-export function checkTemplate(blocks: unknown): string[] {
+export function checkTemplate(blocks: unknown, extraBoxes: Choice[] = []): string[] {
   if (!Array.isArray(blocks)) return ["The template's blocks couldn't be read."];
   if (blocks.length === 0) return ["Add at least one block."];
   if (blocks.length > MAX_BLOCKS) return [`A template holds ${MAX_BLOCKS} blocks at most.`];
@@ -155,12 +161,19 @@ export function checkTemplate(blocks: unknown): string[] {
     const at = `${n} (${def.label})`;
     for (const [name, value] of Object.entries(b as Record<string, unknown>)) {
       if (name === "kind") continue;
-      const o = def.options[name];
+      const o = optionOf(def, name, extraBoxes);
       if (!o) out.push(`${at}: “${name}” isn't one of its options.`);
       else out.push(...optionProblems(o, value).map((p) => `${at}: ${p}`));
     }
   });
   return out;
+}
+
+/** One option of a block, with the trust's own boxes added to the Clinical records block's (S74). */
+function optionOf(def: BlockDef, name: string, extraBoxes: Choice[]): OptionSpec | undefined {
+  const o = def.options[name];
+  if (!o || o.type !== "list" || def.kind !== RECORDS_BLOCK || name !== RECORD_BOXES_OPTION) return o;
+  return { ...o, values: [...o.values, ...extraBoxes] };
 }
 
 function optionProblems(o: OptionSpec, value: unknown): string[] {
