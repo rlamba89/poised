@@ -49,7 +49,7 @@ describe("lineProblems", () => {
 describe("the small words", () => {
   it("says why a line is locked, what a type is called and whom a box is for", () => {
     expect(lockedBecause({ label: "Height", type: "number", platform: true })).toContain("Preopsis's own");
-    expect(lockedBecause({ label: "CRP", type: "number", used: true })).toContain("has used this line");
+    expect(lockedBecause({ label: "CRP", type: "number", used: true })).toContain("name, type, unit and decimals are fixed");
     expect(lockedBecause({ label: "CRP", type: "number" })).toBe("");
     expect(typeLabel("yesno")).toBe("Yes or no");
     expect(forLabel({ platform: "bloods", hospitalId: null, hospitalName: "" })).toBe("Preopsis's");

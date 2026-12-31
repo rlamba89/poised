@@ -79,3 +79,10 @@ describe("globals.css: the colours we write words in", () => {
     expect(contrast(hexOf(color), hexOf(background))).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe("theme.ts: a form's error words", () => {
+  // The words under a wrong field, 12 px on white. Mantine's own red 6 is 3.28:1 (S74).
+  it("read at AA on white", () => {
+    expect(contrast(hexOf("var(--mantine-color-error)"), "#ffffff")).toBeGreaterThanOrEqual(4.5);
+  });
+});

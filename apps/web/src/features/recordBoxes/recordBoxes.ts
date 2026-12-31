@@ -73,7 +73,7 @@ export const forLabel = (b: Pick<RecordBox, "platform" | "hospitalId" | "hospita
 /** Why a line can't be changed, or "" when it can. */
 export function lockedBecause(line: BoxLine): string {
   if (line.platform) return "One of Preopsis's own lines. Its usual range is on the Settings page.";
-  if (line.used) return "A clinician has used this line, so its name, type and unit are fixed. Retire it and add a new one to change them.";
+  if (line.used) return "A clinician has used this line, so its name, type, unit and decimals are fixed. Retire it and add a new one to change them.";
   return "";
 }
 

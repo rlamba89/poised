@@ -12,7 +12,7 @@ package observation
 //     Everything that reads or writes a value goes through it — the list, the entry, the
 //     correction, the documents and the summary — so none of them can disagree.
 //   - A line's id is made by Go (newID), fits observations.kind, is never one of our kinds, and is
-//     never used again. Once a clinician has used a line, its name, type and unit are fixed, and
+//     never used again. Once a clinician has used a line, its name, type, unit and decimals are fixed, and
 //     its choices keep their words (answers 2): an old result must always say what it said.
 
 import (
@@ -386,7 +386,7 @@ type lineIn struct {
 // CheckLines reads a box's lines as the page sends them and returns them as they will be stored,
 // or a plain reason naming the line. current is the box's lines as stored, so an id the box already
 // has keeps it and no other id is taken; used says which lines a clinician has already used, whose
-// name, type and unit are then fixed and whose choices keep their words (answers 2); newID makes an
+// name, type, unit and decimals are then fixed and whose choices keep their words (answers 2); newID makes an
 // id for a line that is new. The last result says the refusal is a locked change, which the route
 // answers 409 rather than 400 (S74 brief): nothing about the request is malformed, the line has
 // simply been used since the page was opened.
@@ -581,6 +581,8 @@ func locked(old, next Line) string {
 		return at + "its type can't change."
 	case old.Unit != next.Unit:
 		return at + "its unit can't change."
+	case old.Decimals != next.Decimals:
+		return at + "its decimals can't change." // a result typed as 36.5 would read as 37
 	}
 	for _, o := range old.Options {
 		i := slices.IndexFunc(next.Options, func(x Option) bool { return x.ID == o.ID })

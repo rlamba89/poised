@@ -103,7 +103,7 @@ func TestCheckLinesTooMany(t *testing.T) {
 	}
 }
 
-// A used line is locked (answers 2): its name, type and unit are fixed, and it can't be taken away.
+// A used line is locked (answers 2): its name, type, unit and decimals are fixed, and it can't be taken away.
 func TestCheckLinesLocksAUsedLine(t *testing.T) {
 	current := []Line{{ID: "x1", Label: "CRP", Type: LineNumber, Unit: "mg/L", HardMin: 0, HardMax: 500,
 		Usual: &Band{Min: 0, Max: 5}}}
@@ -115,6 +115,9 @@ func TestCheckLinesLocksAUsedLine(t *testing.T) {
 			"CRP: a clinician has already used this line, so its type can't change."},
 		{"re-united", `[{"id": "x1", "label": "CRP", "type": "number", "unit": "mg/dL", "hardMin": 0, "hardMax": 500}]`,
 			"CRP: a clinician has already used this line, so its unit can't change."},
+		// An old result is drawn with its line's decimals, so 36.5 would read as 37 (S74 verification 1, note 1).
+		{"other decimals", `[{"id": "x1", "label": "CRP", "type": "number", "unit": "mg/L", "decimals": 1, "hardMin": 0, "hardMax": 500}]`,
+			"CRP: a clinician has already used this line, so its decimals can't change."},
 		{"taken away", `[]`, "CRP: a clinician has already used this line. Retire it instead of taking it away."},
 	}
 	for _, c := range cases {

@@ -64,6 +64,9 @@ export const theme = createTheme({
  * Grey 7 (#495057) is 8.2:1 and still reads as secondary. `--mantine-color-placeholder` is the
  * same grey inside a text box.
  *
+ * `--mantine-color-error` is red 6, 3.28:1: the words under a wrong field, its border and the star
+ * of a required one, on every form (S74). It takes the red we write every other word in.
+ *
  * The app has no dark scheme, so `dark` is left alone.
  */
 export const cssVariablesResolver: CSSVariablesResolver = () => ({
@@ -71,6 +74,7 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
   light: {
     "--mantine-color-dimmed": "var(--mantine-color-gray-7)",
     "--mantine-color-placeholder": "var(--mantine-color-gray-7)",
+    "--mantine-color-error": "var(--mantine-color-red-text)",
     ...Object.fromEntries(
       Object.entries(ink).flatMap(([name, hex]) => [
         [`--mantine-color-${name}-text`, hex],

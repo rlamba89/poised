@@ -180,7 +180,7 @@ of birth. Nothing is saved in any of them, and what you typed stays.
 6. Sign in as **Cara** and open the episode.
 
 **Expected:** a used line's **Name** and **Type** boxes are disabled, it has no **Remove** button,
-and a line under it says a clinician has used it, so its name, type and unit are fixed — retire it
+and a line under it says a clinician has used it, so its name, type, unit and decimals are fixed — retire it
 and add a new one to change them. Its range, its place in the order and **Retired** can still change.
 After retiring, the list says "(1 retired)". On the episode, **Left ventricle** is still there with
 its old results and **(retired)** beside its name, and **Add an entry** no longer offers it (and the

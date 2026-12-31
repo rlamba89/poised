@@ -81,12 +81,6 @@ docker compose up -d --force-recreate db
 
 ### From S74's build (31 Dec; [build notes](sessions/S74-trust-record-boxes/build-notes.md); none blocking)
 
-- **Mantine's error colour fails the contrast check everywhere, not only on one page.** A field's
-  error text is `red.6` (`#fa5252`) on white at 12 px — **3.28:1**, under WCAG 2.2 AA's 4.5:1 (axe,
-  on S74's Clinical record boxes form; no other page happened to show a field error while the axe
-  journey ran, so S67 never hit it). S74's form draws its own message in `red.8` (about 5.9:1).
-  **Recommended:** set `--mantine-color-error` to `red.8` in `apps/web/src/theme.ts`, which fixes
-  every form at once; it changes nothing but the shade. *For Rahul.*
 - **A document's table row taller than a page now wraps** (`paper.ts`'s `tableRowLines`,
   `DocumentPdf.tsx`): a trust's text line holds 2,000 characters, and a row drawn whole would have
   been moved to a page it didn't fit and the rest lost. **The other half of S73's `Keep` note is

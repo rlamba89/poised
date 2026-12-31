@@ -33,13 +33,19 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 31 Dec 2026: S74's three notes fixed (Rahul)
+
+- **A used line's decimals are fixed too,** with its name, type and unit (`observation.locked`; a 409 naming the line). **Why:** every result is drawn with its line's decimals, so going from 1 to 0 made an old 36.5 read as 37.
+- **A stale save of a box is told so before anything it sent is checked** (`updateRecordBox`). **Why:** a page out of date may name a line another tab has taken away, and it was answered "The box's lines couldn't be read." instead of being offered Reload.
+- **Every form's error words are our own red** (`--mantine-color-error` in `apps/web/src/theme.ts` is the ink red, #b02525), in place of Mantine's red 6 (3.28:1, short of WCAG 2.2 AA's 4.5:1). `globals.test.ts` holds it, and the axe journey now shows a field's error on purpose.
+
 ### 31 Dec 2026: what S74's build settled (the builder, in automatic mode)
 
-Rahul's three answers are the 30 Dec entry below ([S74 answers](sessions/S74-trust-record-boxes/answers.md)); these are the choices the build made inside them. Detail: [S74 build notes](sessions/S74-trust-record-boxes/build-notes.md).
+Rahul's three answers are the 31 Dec entry below ([S74 answers](sessions/S74-trust-record-boxes/answers.md)); these are the choices the build made inside them. Detail: [S74 build notes](sessions/S74-trust-record-boxes/build-notes.md).
 
 - **Lines a trust adds to one of Preopsis's boxes are the whole trust's**, never one hospital's (`record_boxes.hospital_id` NULL, never retired, always on the POA Summary, one row per trust per box of ours). **Why:** our boxes are the platform's and apply everywhere, so lines hung off them do too; it also keeps "the boxes at this hospital" one plain query. A box of the trust's **own** is still for every hospital or for one, as a document template is. *If one hospital ever needs its own extra blood result, it makes a box of its own* ([pending.md](pending.md)).
 - **A line's id is `x` + a uuid with no dashes, and the option ids are `o1`, `o2`… within the line.** **Why:** the id has to fit `observations.kind` and can never collide with one of our kinds, none of which begins with "x" — which is what makes "a trust's line is never read by a score, an assessment or a rule" true by construction (`TestATrustsLineIsNeverOneOfOurs`). A used line's choices keep their id and their words for ever, so a stored result always says what it said.
-- **A used line's *name, type and unit* are fixed; its ranges, its order and new choices are not**, and a locked change is a **409 naming the line** while a malformed one is a 400 (`CheckLines`'s third result tells them apart). **Why:** the brief asks for the 409; a bad request is still a bad request.
+- **A used line's *name, type and unit* are fixed (and its decimals: the entry above); its ranges, its order and new choices are not**, and a locked change is a **409 naming the line** while a malformed one is a 400 (`CheckLines`'s third result tells them apart). **Why:** the brief asks for the 409; a bad request is still a bad request.
 - **A line's hard limits are required, its usual range optional.** With no usual range the line is simply not in the `ranges` map: nothing is ever High or Low on it and nothing warns before a save.
 - **A trust's number line may go below 0** (base excess), so `observations`' `value >= 0` and `value2 >= 0` checks are gone and each line's own limits are enforced in Go; "a number always has a unit" went with them (a trust's number line may have none). Every row saved before migration 00057 is still valid under the new `observations_one_value` check.
 - **One lookup, `observation.Set`.** *The boxes at this hospital* — Preopsis's two with the trust's added lines, then the trust's own by name — is built from one query and read by the list, the entry, the correction, the documents and the POA Summary alike. The wire shape of `GET …/observations` is unchanged: a trust's line simply joins `kinds` (and, for a number, `measures` and `ranges`), so the browser draws it without knowing whose it is and **no screen can read a line from two places**.
@@ -48,7 +54,7 @@ Rahul's three answers are the 30 Dec entry below ([S74 answers](sessions/S74-tru
 - **Gotcha: `omitempty` hides a real 0.** `observation.Line` had it on `decimals`, `hardMin` and `hardMax`, so a line whose decimals are 0 came back to the page with those boxes empty — the admin then had to retype limits that were already stored (test report 1, exploring 4). On a shape the browser *draws a form from*, a zero is a value, not an absence.
 - **Gotcha: a 409 with no message shows nothing at all.** `BoxForm.save` set only the stale mark, and `SaveError` returns null without a message, so a stale save was refused in silence and the admin went on believing it had saved (test report 1, **F-2** (Major)). Every other page that uses `SaveError` sets both. The page now draws its own `role="alert"` with **Reload** inside it, rather than giving `SaveError` a role, which would change what `page.get_by_role("alert")` finds on the pages already using it.
 - **Gotcha: a value marked entered in error inside an entry that still counts was in no part of the table** (test report 1, **F-1**; it predates S74, on Preopsis's own lines, because S73 grouped readings into entries and `inError` holds *whole* entries only). A column now carries its `errors` and the empty cell is a button that opens the value's read-only history. **"Retired, never deleted" is worth nothing if a clinician can't see what they struck out.**
-- **Mantine's default error colour fails WCAG 2.2 AA** — `red.6` on white at 12 px is **3.28:1** — and S67 missed it only because no page happened to be showing a field error while the axe journey ran. S74's form uses `red.8`; the one-line theme fix for every form at once is **Rahul's call** ([pending.md](pending.md)).
+- **Mantine's default error colour fails WCAG 2.2 AA** — `red.6` on white at 12 px is **3.28:1** — and S67 missed it only because no page happened to be showing a field error while the axe journey ran. S74's form uses `red.8`; the one-line theme fix for every form at once is done (the entry above).
 
 ### 30 Dec 2026: what S73's build settled (the builder, in automatic mode)
 
@@ -70,7 +76,7 @@ Rahul's three answers are the 30 Dec entry below ([S74 answers](sessions/S74-tru
 - **Trust admins make the boxes; any clinician at the hospital adds entries.** A line that a score uses keeps a fixed name and unit; a trust may change only its ranges.
 - **High or Low is shown and holds nothing up.** A line may have its own range for men and for women; with no recorded male or female sex, neither is shown.
 
-### 30 Dec 2026: a trust's own clinical record boxes (Rahul, [S74 answers](sessions/S74-trust-record-boxes/answers.md))
+### 31 Dec 2026: a trust's own clinical record boxes (Rahul, [S74 answers](sessions/S74-trust-record-boxes/answers.md))
 
 - **A trust may add its own lines to Vital signs and Blood results**, after ours; ours stay fixed. **Why:** CRP comes back on the same lab report as sodium, and one report should be one entry.
 - **A line's name, type and unit are fixed once it's been used;** the admin retires it and adds a new one. **Why:** an old result must always say what it said when it was typed. The cost is that a late spelling fix needs a new line.

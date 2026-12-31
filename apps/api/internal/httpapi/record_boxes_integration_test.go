@@ -251,6 +251,26 @@ func TestRecordBoxes(t *testing.T) {
 		}
 	})
 
+	// The other tab took a line away, so this tab's lines name one that isn't there: still "reload",
+	// never "couldn't be read" (S74 verification 1, note 2).
+	t.Run("a stale save of a line taken away elsewhere is refused as stale", func(t *testing.T) {
+		name := "Stale lines box"
+		id := addBox(t, w.ada, w.a.Org, map[string]any{"name": name, "lines": json.RawMessage(`[{"label": "A", "type": "text"}, {"label": "B", "type": "text"}]`)})
+		path := boxesPath(w.a.Org, "/"+id.String())
+		was := findBox(listBoxes(t, w.ada, w.a.Org), name)
+		a := map[string]any{"id": was.Lines[0].ID, "label": "A", "type": "text"}
+		b := map[string]any{"id": was.Lines[1].ID, "label": "B", "type": "text"}
+		w.ada.Do("PATCH", path, map[string]any{"revision": 1, "lines": []any{a}}).Want(t, http.StatusNoContent)
+		r := w.ada.Do("PATCH", path, map[string]any{"revision": 1, "lines": []any{a, b}})
+		r.Want(t, http.StatusConflict)
+		if !strings.Contains(r.String(), `"stale"`) {
+			t.Errorf("a stale save answered %s", r.String())
+		}
+		if now := findBox(listBoxes(t, w.ada, w.a.Org), name); len(now.Lines) != 1 || now.Revision != 2 {
+			t.Errorf("the refused save changed the box: %+v", now)
+		}
+	})
+
 	t.Run("no sign-in", func(t *testing.T) {
 		w.anon.Do("GET", boxesPath(w.a.Org, ""), nil).Want(t, http.StatusUnauthorized)
 		w.anon.Do("POST", boxesPath(w.a.Org, ""), map[string]any{"name": "No"}).Want(t, http.StatusUnauthorized)
@@ -308,7 +328,7 @@ func TestRecordBoxes(t *testing.T) {
 	})
 }
 
-// A line a clinician has used is locked: its name, type and unit are fixed, and it can't be taken
+// A line a clinician has used is locked: its name, type, unit and decimals are fixed, and it can't be taken
 // away (S74 answers 2). The decision is made with the row held, so a first entry saved at the same
 // moment can't slip past it.
 func TestRecordBoxLockedLine(t *testing.T) {

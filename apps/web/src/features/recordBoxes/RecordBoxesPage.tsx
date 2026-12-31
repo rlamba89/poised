@@ -8,8 +8,8 @@
 // may add lines of its own to them (answers 1: CRP comes back on the same lab report as sodium).
 // Then come the trust's own boxes, for every hospital or for one, as document templates are.
 //
-// Once a clinician has used a line, its name, type and unit are fixed and it can't be taken away,
-// only retired (answers 2): an old result must always say what it said when it was typed. The page
+// Once a clinician has used a line, its name, type, unit and decimals are fixed and it can't be
+// taken away, only retired (answers 2): an old result must always say what it said when it was typed. The page
 // says why beside each locked line, and Go refuses a locked change again (409, naming the line).
 //
 // The forms are inline, not modals: testers' browser tabs can hide Mantine's modals (decisions.md §4).
@@ -200,15 +200,9 @@ function BoxForm({ path, view, box, onSaved, onCancel }: {
         <Title order={4}>{box ? (platform ? `Lines you add to ${box.name}` : `Edit ${box.name}`) : "A new clinical record box"}</Title>
         {!platform && (
           <Group align="flex-end" gap="sm">
-            {/*
-              * The message is drawn in a darker red of our own: Mantine's error colour (red.6,
-              * #fa5252) on white at 12 px is 3.28:1, under WCAG 2.2 AA's 4.5:1 (axe, S74). red.8
-              * is about 5.9:1. Anything else on this page that shows an error does it in an Alert,
-              * whose own colours pass.
-              */}
             <TextInput label="Name" w={280} value={name} maxLength={200}
               onChange={(e) => { setName(e.currentTarget.value); setNamed(true); }} onBlur={() => setNamed(true)}
-              error={!named || name.trim() ? undefined : <Text span size="xs" c="red.8">Enter the box&apos;s name.</Text>} />
+              error={!named || name.trim() ? undefined : "Enter the box's name."} />
             {!box && (
               <NativeSelect label="For" w={240} value={hospitalId} onChange={(e) => setHospitalId(e.currentTarget.value)}
                 data={[{ value: "", label: "Every hospital of the trust" }, ...view.hospitals.map((h) => ({ value: h.id, label: `${h.name} only` }))]} />
@@ -263,7 +257,7 @@ function BoxForm({ path, view, box, onSaved, onCancel }: {
   );
 }
 
-/** One line's own form. A used line's name, type and unit are read-only, with a line saying why. */
+/** One line's own form. A used line's name, type, unit and decimals are read-only, with a line saying why. */
 function LineForm({ line, maxOptions, first, last, onChange, onMove, onRemove }: {
   line: BoxLine; maxOptions: number; first: boolean; last: boolean;
   onChange: (l: BoxLine) => void; onMove: (by: number) => void; onRemove: () => void;
@@ -300,7 +294,7 @@ function LineForm({ line, maxOptions, first, last, onChange, onMove, onRemove }:
             <>
               <TextInput label="Unit" w={110} size="xs" value={line.unit ?? ""} maxLength={20} disabled={!!locked}
                 onChange={(e) => onChange({ ...line, unit: e.currentTarget.value })} />
-              {num("Decimals", line.decimals, (v) => onChange({ ...line, decimals: v ?? 0 }))}
+              {num("Decimals", line.decimals, (v) => onChange({ ...line, decimals: v ?? 0 }), !!locked)}
               {num("Refuse below", line.hardMin, (v) => onChange({ ...line, hardMin: v }))}
               {num("Refuse above", line.hardMax, (v) => onChange({ ...line, hardMax: v }))}
             </>

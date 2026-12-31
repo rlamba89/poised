@@ -223,6 +223,11 @@ def test_the_trusts_management_pages_meet_wcag_22_aa(page: Page, as_user):
         form.get_by_role("button", name="Add", exact=True).click()
     expect(form.get_by_test_id("box-line")).to_have_count(5)
     axe.check(page, "the trust's Clinical record boxes form")
+    # A field's own error, in the theme's colour: the one place this journey shows one (S74).
+    form.get_by_label("Name").first.fill("x")
+    form.get_by_label("Name").first.fill("")
+    expect(form.get_by_text("Enter the box's name.")).to_be_visible()
+    axe.check(page, "the trust's Clinical record boxes form with a field's error")
 
     sign_in(page.context, "Sam Superadmin", None)
     for path, ready in [("/admin", "Trusts"), ("/admin/content", "Content library"), ("/admin/document-templates", "Document templates")]:

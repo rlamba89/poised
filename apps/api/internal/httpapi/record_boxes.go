@@ -21,7 +21,7 @@ import (
 //   - Everyone in the trust reads them; **whole-trust admins** change them, as they set the ranges.
 //   - A row is either the lines the trust added to one of Preopsis's boxes (answers 1) or a box of
 //     its own, for every hospital or for one. A box and a line are retired, never deleted.
-//   - Once a clinician has used a line, its name, type and unit are fixed and its choices keep
+//   - Once a clinician has used a line, its name, type, unit and decimals are fixed and its choices keep
 //     their words (answers 2): a locked change is a 409 naming the line, decided with the trust's
 //     rows held, so a first entry saved at the same moment can't slip past it.
 //   - A PATCH sends the revision its page loaded; a stale one is a 409 `code: "stale"`, as a care
@@ -319,6 +319,12 @@ func (s *server) updateRecordBox(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			serverError(w, "get record box", err)
+			return false
+		}
+		// Before anything sent is checked: a page out of date may name a line that has since been taken
+		// away, and what it needs to hear is "reload", not that its lines couldn't be read.
+		if row.Revision != *in.Revision {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": recordBoxStale, "code": "stale"})
 			return false
 		}
 		var current []observation.Line
