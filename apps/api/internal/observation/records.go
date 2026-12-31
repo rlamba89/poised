@@ -14,18 +14,19 @@ package observation
 //     (decisions.md, 30 Dec). A line may have its own usual range for men and for women (S73
 //     answers 2); a patient whose recorded sex is neither gets no High or Low on that line.
 
-import (
-	"fmt"
-	"slices"
-	"strings"
-	"time"
-)
+import "slices"
 
-// Box is a group of lines read together, in the order the table shows them.
+// Box is a group of lines read together, in the order the table shows them. Since S74 it is one of
+// Preopsis's two (with any lines the trust added to it) or a box of the trust's own.
 type Box struct {
 	Key   string   `json:"key"`
 	Label string   `json:"label"`
 	Kinds []string `json:"kinds"`
+	// S74: the trust's own box, whether it goes on the POA Summary (ours always do) and whether it
+	// is retired (shown where the patient has entries in it, taking no new one).
+	Trust     bool `json:"trust,omitempty"`
+	OnSummary bool `json:"onSummary"`
+	Retired   bool `json:"retired,omitempty"`
 }
 
 // Boxes are the platform's boxes. Every kind belongs to exactly one.
@@ -114,37 +115,4 @@ func Normalise(r Ranges) {
 		v.SoftMax = max(*v.MaleMax, *v.FemaleMax)
 		r[k] = v
 	}
-}
-
-// CheckEntry refuses an entry of a box (all or nothing, in one transaction): an unknown box, no
-// line filled in, a line that isn't the box's or is given twice, or a value outside its hard
-// limits. takenAt is the whole entry's, checked once. It returns the values as stored (each with
-// the entry's time, a note trimmed) and "" when the entry can be saved.
-func CheckEntry(box string, values []Reading, rg Ranges, takenAt, born, now time.Time) ([]Reading, string) {
-	b, ok := BoxOf(box)
-	if !ok {
-		return nil, "The request could not be read."
-	}
-	if len(values) == 0 {
-		return nil, "Fill in at least one line."
-	}
-	out := make([]Reading, 0, len(values))
-	seen := map[string]bool{}
-	for _, rd := range values {
-		k, known := KindOf(rd.Kind)
-		switch {
-		case !known || !slices.Contains(b.Kinds, rd.Kind):
-			return nil, fmt.Sprintf("%q isn't part of %s.", rd.Kind, b.Label)
-		case seen[rd.Kind]:
-			return nil, fmt.Sprintf("Fill in %s once.", strings.ToLower(k.Label))
-		}
-		seen[rd.Kind] = true
-		rd.TakenAt = takenAt
-		checked, msg := Check(rd, rg, now, born)
-		if msg != "" {
-			return nil, msg
-		}
-		out = append(out, checked)
-	}
-	return out, ""
 }

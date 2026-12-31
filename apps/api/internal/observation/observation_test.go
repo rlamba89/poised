@@ -27,8 +27,8 @@ func TestKindsAndMeasures(t *testing.T) {
 		if k.Key != want[i] {
 			t.Errorf("kind %d = %q, want %q", i, k.Key, want[i])
 		}
-		if k.Note != (len(k.Measures) == 0) {
-			t.Errorf("%s: a note kind has no measures, and only it", k.Key)
+		if (k.Type == LineText) != (len(k.Measures) == 0) {
+			t.Errorf("%s: a text line has no measures, and only it", k.Key)
 		}
 		for _, m := range k.Measures {
 			if _, ok := MeasureOf(m); !ok {

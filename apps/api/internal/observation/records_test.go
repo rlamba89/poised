@@ -67,7 +67,7 @@ func TestBloodLines(t *testing.T) {
 		if !ok {
 			continue
 		}
-		if k.Note || len(k.Measures) != 1 || k.Measures[0] != key {
+		if k.Type == LineText || len(k.Measures) != 1 || k.Measures[0] != key {
 			t.Errorf("%s: a blood result is one measure of its own name, got %+v", key, k)
 		}
 		m, ok := MeasureOf(key)
@@ -174,7 +174,6 @@ func TestLimitsOfAMeasure(t *testing.T) {
 
 // An entry is a box's values saved together: all or nothing (S73).
 func TestCheckEntry(t *testing.T) {
-	rg := Defaults()
 	for _, c := range []struct {
 		name   string
 		box    string
@@ -190,21 +189,21 @@ func TestCheckEntry(t *testing.T) {
 		{"the same line twice", "bloods", []Reading{{Kind: "sodium", Value: f(140)}, {Kind: "sodium", Value: f(141)}}, "once"},
 		{"one value outside the hard limits", "bloods", []Reading{{Kind: "sodium", Value: f(140)}, {Kind: "potassium", Value: f(99)}}, "Potassium"},
 	} {
-		_, got := CheckEntry(c.box, c.values, rg, now, born, now)
+		_, got := NewSet(nil, nil).CheckEntry(c.box, c.values, now, born, now)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 	// The values come back as stored: the entry's time on each, and a note trimmed.
-	got, msg := CheckEntry("vitals", []Reading{{Kind: "ecg", Note: "  Made-up: sinus rhythm  "}}, rg, now, born, now)
+	got, msg := NewSet(nil, nil).CheckEntry("vitals", []Reading{{Kind: "ecg", Note: "  Made-up: sinus rhythm  "}}, now, born, now)
 	if msg != "" || len(got) != 1 || got[0].Note != "Made-up: sinus rhythm" || !got[0].TakenAt.Equal(now) {
 		t.Errorf("checked = %+v (%q)", got, msg)
 	}
 	// Every value takes the entry's own time, and the time is checked once.
-	if _, got := CheckEntry("bloods", []Reading{{Kind: "sodium", Value: f(140)}}, rg, now.Add(time.Hour), born, now); !strings.Contains(got, "future") {
+	if _, got := NewSet(nil, nil).CheckEntry("bloods", []Reading{{Kind: "sodium", Value: f(140)}}, now.Add(time.Hour), born, now); !strings.Contains(got, "future") {
 		t.Errorf("a time in the future: %q", got)
 	}
-	if _, got := CheckEntry("bloods", []Reading{{Kind: "sodium", Value: f(140)}}, rg, time.Time{}, born, now); !strings.Contains(got, "When was it measured") {
+	if _, got := NewSet(nil, nil).CheckEntry("bloods", []Reading{{Kind: "sodium", Value: f(140)}}, time.Time{}, born, now); !strings.Contains(got, "When was it measured") {
 		t.Errorf("no time: %q", got)
 	}
 }

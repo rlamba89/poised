@@ -38,12 +38,19 @@ type Measure struct {
 	BySex bool `json:"bySex,omitempty"`
 }
 
-// Kind is one thing a clinician records.
+// Kind is one line of a box: one thing a clinician records. Since S74 it is a line of ours or one
+// of a trust's own (internal/observation's boxes.go builds the trust's from its Line), so the web
+// app draws whatever it is sent without knowing which.
 type Kind struct {
 	Key      string   `json:"key"`
 	Label    string   `json:"label"`
-	Measures []string `json:"measures"` // none for a note
-	Note     bool     `json:"note"`
+	Measures []string `json:"measures"` // none but a number line's
+	Type     LineType `json:"type"`
+	// A choice or yes/no line's choices (S74 answers 3: one of them may be marked Abnormal).
+	Options []Option `json:"options,omitempty"`
+	// S74: the trust's own line, and whether it is retired (shown where it has values, taking no new one).
+	Trust   bool `json:"trust,omitempty"`
+	Retired bool `json:"retired,omitempty"`
 }
 
 // Measures are every measure, in the order screens show them.
@@ -82,8 +89,8 @@ var Kinds = []Kind{
 	{Key: "respiratoryRate", Label: "Respiratory rate", Measures: []string{"respiratoryRate"}},
 	{Key: "glucose", Label: "Blood glucose", Measures: []string{"glucose"}},
 	{Key: "peakFlow", Label: "Peak flow", Measures: []string{"peakFlow"}},
-	{Key: "ecg", Label: "ECG", Measures: []string{}, Note: true}, // [], never null: the web app reads a list
-	{Key: "urinalysis", Label: "Urinalysis", Measures: []string{}, Note: true},
+	{Key: "ecg", Label: "ECG", Measures: []string{}, Type: LineText}, // [], never null: the web app reads a list
+	{Key: "urinalysis", Label: "Urinalysis", Measures: []string{}, Type: LineText},
 	// Blood results (S73): one measure each, of the same name.
 	{Key: "haemoglobin", Label: "Haemoglobin", Measures: []string{"haemoglobin"}},
 	{Key: "whiteCells", Label: "White cells", Measures: []string{"whiteCells"}},
@@ -97,7 +104,18 @@ var Kinds = []Kind{
 	{Key: "egfr", Label: "eGFR", Measures: []string{"egfr"}},
 }
 
-// MaxNote is the most characters an ECG or urinalysis note may have.
+// A kind with no type of its own is a number: the table above stays short, and only ECG and
+// urinalysis (and, from S74, a trust's own lines) say otherwise.
+func init() {
+	for i, k := range Kinds {
+		if k.Type == "" {
+			Kinds[i].Type = LineNumber
+		}
+	}
+}
+
+// MaxNote is the most characters a text line may hold (an ECG or urinalysis note, or one of a
+// trust's own text lines, S74).
 const MaxNote = 2000
 
 // Range is one measure's usual range (outside it a reading warns before it's saved, and the
@@ -233,13 +251,16 @@ func CheckRanges(r Ranges) string {
 	return ""
 }
 
-// Reading is what a clinician enters: Value (and Value2, the diastolic) for a measured kind, Note
-// for ECG and urinalysis.
+// Reading is what a clinician enters on one line: Value (and Value2, the diastolic) for a number,
+// Note for a text line, and, on a trust's own line (S74), Choice (the option chosen, whose words Go
+// puts in Note) or Date (a calendar date, YYYY-MM-DD, with no time and no time zone shift).
 type Reading struct {
 	Kind    string
 	Value   *float64
 	Value2  *float64
 	Note    string
+	Choice  string
+	Date    string
 	TakenAt time.Time
 }
 
@@ -250,6 +271,20 @@ const skew = 5 * time.Minute
 // starts this long before its midnight in UTC at the earliest, wherever the patient was measured.
 const aheadOfUTC = 14 * time.Hour
 
+// checkTime refuses an entry's time: none at all, one in the future, or one before the patient was
+// born. It is every line's, ours and a trust's alike (S74).
+func checkTime(takenAt, now, born time.Time) string {
+	switch {
+	case takenAt.IsZero():
+		return "When was it measured? Enter the date and time."
+	case takenAt.After(now.Add(skew)):
+		return "The time it was measured can't be in the future."
+	case takenAt.Before(born.Add(-aheadOfUTC)):
+		return "The time it was measured can't be before the patient's date of birth."
+	}
+	return ""
+}
+
 // Check refuses a reading outside the hard limits in rg (the effective ranges), or otherwise
 // malformed, with a plain reason; it returns the reading as stored (a note trimmed). born is the
 // patient's date of birth, the earliest a reading can be: the panel can't change a saved time, so
@@ -259,15 +294,10 @@ func Check(rd Reading, rg Ranges, now, born time.Time) (Reading, string) {
 	if !ok {
 		return rd, "Choose what was measured."
 	}
-	switch {
-	case rd.TakenAt.IsZero():
-		return rd, "When was it measured? Enter the date and time."
-	case rd.TakenAt.After(now.Add(skew)):
-		return rd, "The time it was measured can't be in the future."
-	case rd.TakenAt.Before(born.Add(-aheadOfUTC)):
-		return rd, "The time it was measured can't be before the patient's date of birth."
+	if msg := checkTime(rd.TakenAt, now, born); msg != "" {
+		return rd, msg
 	}
-	if k.Note {
+	if k.Type == LineText {
 		if rd.Value != nil || rd.Value2 != nil {
 			return rd, "The request could not be read."
 		}
@@ -322,7 +352,10 @@ func decimalsText(decimals int) string {
 	if decimals == 0 {
 		return "enter a whole number"
 	}
-	return fmt.Sprintf("use at most %d decimal place", decimals)
+	if decimals == 1 {
+		return "use at most 1 decimal place"
+	}
+	return fmt.Sprintf("use at most %d decimal places", decimals)
 }
 
 func format(v float64) string {
