@@ -225,6 +225,20 @@ func jointSteps(oxford, tail string) string {
 		step(4, `"anchor":"discharge","days":180,"window":28,"instrument":"`+oxford+`"`) + "]"
 }
 
+// Trust A's demo clinical record boxes (S74): one box of its own, "MRSA screening", and CRP added
+// to Preopsis's Blood results (answers 1). Made up, like the rest of the seed. The line ids are
+// fixed, so running the seed again doesn't give the lines new ids and leave a patient's values
+// behind, and each fits observations.kind (letters and digits, 40 at most).
+var demoRecordBoxes = []struct{ trust, platform, name, lines string }{
+	{trustA, "", "MRSA screening", `[
+		{"id":"x74a1","label":"Date taken","type":"date"},
+		{"id":"x74a2","label":"Site","type":"text"},
+		{"id":"x74a3","label":"Result","type":"choice","options":[
+			{"id":"o1","label":"Negative"},{"id":"o2","label":"Positive","abnormal":true},{"id":"o3","label":"Not done"}]}]`},
+	{trustA, "bloods", "Blood results", `[
+		{"id":"x74b1","label":"CRP","type":"number","unit":"mg/L","decimals":1,"hardMin":0,"hardMax":500,"usual":{"min":0,"max":5}}]`},
+}
+
 func main() {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -491,6 +505,9 @@ func seedDemo(ctx context.Context, tx pgx.Tx) error {
 	if err := seedProcedures(ctx, tx, orgs, pathways); err != nil {
 		return err
 	}
+	if err := seedRecordBoxes(ctx, tx, orgs); err != nil {
+		return err
+	}
 	fmt.Printf("trusts: %d, users: %d, patients: %d, demo HQs: %d, procedures: %d, pathways: %d\n",
 		len(demoTrusts), len(demoUsers), len(demoPatients), len(demoHQs)+len(demoFollowUps)+len(demoSleep)+len(demoStopBang)+len(demoFitness)+len(demoRisk),
 		len(demoProcedures), len(demoPathways))
@@ -614,6 +631,24 @@ func seedProcedures(ctx context.Context, tx pgx.Tx, orgs, pathways map[string]st
 			WHERE id = $1 AND org_id = $2 AND NOT EXISTS (SELECT 1 FROM procedures o WHERE o.org_id = $2 AND lower(o.name) = lower($4) AND o.id <> $1)`,
 			p.id, orgs[p.trust], hospital, p.name, p.code, p.specialty, hq, way); err != nil {
 			return fmt.Errorf("procedure %s: %w", p.name, err)
+		}
+	}
+	return nil
+}
+
+// seedRecordBoxes adds Trust A's demo clinical record boxes (S74), the first time. Later runs leave
+// an admin's own changes alone: a box is matched by name, and its lines are only filled in while it
+// still has none, so a line a clinician has used is never redefined under them.
+func seedRecordBoxes(ctx context.Context, tx pgx.Tx, orgs map[string]string) error {
+	for _, b := range demoRecordBoxes {
+		var platform *string
+		if b.platform != "" {
+			platform = &b.platform
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO record_boxes (org_id, platform_box, name, lines) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (org_id, lower(name)) DO UPDATE SET lines = EXCLUDED.lines, updated_at = now()
+			WHERE record_boxes.lines = '[]'::jsonb`, orgs[b.trust], platform, b.name, b.lines); err != nil {
+			return fmt.Errorf("record box %s: %w", b.name, err)
 		}
 	}
 	return nil
