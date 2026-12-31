@@ -205,6 +205,7 @@ def test_the_trusts_management_pages_meet_wcag_22_aa(page: Page, as_user):
         ("/audit", "Audit log"),
         ("/procedures", "Procedures"),
         ("/pathways", "Care pathways"),
+        ("/record-boxes", "Clinical record boxes"),
         ("/content", "Content library"),
         ("/document-templates", "Document templates"),
         ("/retention", "Due for deletion"),
@@ -212,6 +213,16 @@ def test_the_trusts_management_pages_meet_wcag_22_aa(page: Page, as_user):
         page.goto(f"{base}{path}")
         expect(page.get_by_role("heading", name=ready).first).to_be_visible()
         axe.check(page, f"the trust's {ready} page")
+
+    # S74: the clinical record boxes page with its form open, where every kind of line is drawn.
+    page.goto(f"{base}/record-boxes")
+    page.get_by_role("button", name="Add a box").click()
+    form = page.get_by_test_id("box-form")
+    for kind in ["Number", "Choice", "Yes or no", "Text", "Date"]:
+        form.get_by_label("Add a line").select_option(label=kind)
+        form.get_by_role("button", name="Add", exact=True).click()
+    expect(form.get_by_test_id("box-line")).to_have_count(5)
+    axe.check(page, "the trust's Clinical record boxes form")
 
     sign_in(page.context, "Sam Superadmin", None)
     for path, ready in [("/admin", "Trusts"), ("/admin/content", "Content library"), ("/admin/document-templates", "Document templates")]:
