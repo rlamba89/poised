@@ -276,7 +276,7 @@ func (s *server) publishQuestionnaire(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "walk questionnaire", err)
 		return
 	}
-	versions, err := trustVersions(ctx, q, row.OrgID)
+	versions, err := s.trustVersions(ctx, q, row.OrgID)
 	if err != nil {
 		serverError(w, "walk trust questionnaires", err)
 		return

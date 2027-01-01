@@ -104,7 +104,7 @@ func (s *server) saveToLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		// The library's copy must be the question as the trust published it, or every questionnaire
 		// it's inserted into would be refused at publishing (S23's lock).
-		versions, err := trustVersions(ctx, tx, org)
+		versions, err := s.trustVersions(ctx, tx, org)
 		if err != nil {
 			serverError(w, "walk trust questionnaires", err)
 			return false

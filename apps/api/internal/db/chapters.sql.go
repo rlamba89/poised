@@ -212,45 +212,79 @@ func (q *Queries) ListChapters(ctx context.Context, versionID uuid.UUID) ([]List
 	return items, nil
 }
 
-const listTrustPublishedContents = `-- name: ListTrustPublishedContents :many
-SELECT q.id AS questionnaire_id, q.name AS questionnaire_name, v.id AS version_id, v.version_no,
-       c.name, c.audience, c.content
+const listContentsOfVersions = `-- name: ListContentsOfVersions :many
+SELECT c.version_id, c.name, c.audience, c.content
 FROM chapters c
-JOIN questionnaire_versions v ON v.id = c.version_id
-JOIN questionnaires q ON q.id = v.questionnaire_id
-WHERE q.org_id = $1::uuid AND v.status IN ('published', 'retired')
-ORDER BY q.name, q.id, v.version_no DESC, c.position, c.name
+WHERE c.version_id = ANY ($1::uuid[])
+ORDER BY c.version_id, c.position, c.name
 `
 
-type ListTrustPublishedContentsRow struct {
-	QuestionnaireID   uuid.UUID       `json:"questionnaireId"`
-	QuestionnaireName string          `json:"questionnaireName"`
-	VersionID         uuid.UUID       `json:"versionId"`
-	VersionNo         int32           `json:"versionNo"`
-	Name              string          `json:"name"`
-	Audience          string          `json:"audience"`
-	Content           json.RawMessage `json:"content"`
+type ListContentsOfVersionsRow struct {
+	VersionID uuid.UUID       `json:"versionId"`
+	Name      string          `json:"name"`
+	Audience  string          `json:"audience"`
+	Content   json.RawMessage `json:"content"`
 }
 
-// Every Question Set of the trust's published and retired versions (S23): where each question
-// key is used, and its options as published. Newest version first within each questionnaire.
-func (q *Queries) ListTrustPublishedContents(ctx context.Context, orgID uuid.UUID) ([]ListTrustPublishedContentsRow, error) {
-	rows, err := q.db.Query(ctx, listTrustPublishedContents, orgID)
+// The Question Sets of these versions, for the key checks: the caller has already scoped them to
+// one trust (ListTrustPublishedVersions).
+func (q *Queries) ListContentsOfVersions(ctx context.Context, versionIds []uuid.UUID) ([]ListContentsOfVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listContentsOfVersions, versionIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTrustPublishedContentsRow{}
+	items := []ListContentsOfVersionsRow{}
 	for rows.Next() {
-		var i ListTrustPublishedContentsRow
+		var i ListContentsOfVersionsRow
+		if err := rows.Scan(
+			&i.VersionID,
+			&i.Name,
+			&i.Audience,
+			&i.Content,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTrustPublishedVersions = `-- name: ListTrustPublishedVersions :many
+SELECT q.id AS questionnaire_id, q.name AS questionnaire_name, v.id AS version_id, v.version_no
+FROM questionnaire_versions v
+JOIN questionnaires q ON q.id = v.questionnaire_id
+WHERE q.org_id = $1::uuid AND v.status IN ('published', 'retired')
+ORDER BY q.name, q.id, v.version_no DESC
+`
+
+type ListTrustPublishedVersionsRow struct {
+	QuestionnaireID   uuid.UUID `json:"questionnaireId"`
+	QuestionnaireName string    `json:"questionnaireName"`
+	VersionID         uuid.UUID `json:"versionId"`
+	VersionNo         int32     `json:"versionNo"`
+}
+
+// The trust's published and retired versions (S23): where each question key is used, and its options
+// as published. Newest version first within each questionnaire. Their content is read apart
+// (ListContentsOfVersions), because it never changes and is most of the bytes.
+func (q *Queries) ListTrustPublishedVersions(ctx context.Context, orgID uuid.UUID) ([]ListTrustPublishedVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listTrustPublishedVersions, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTrustPublishedVersionsRow{}
+	for rows.Next() {
+		var i ListTrustPublishedVersionsRow
 		if err := rows.Scan(
 			&i.QuestionnaireID,
 			&i.QuestionnaireName,
 			&i.VersionID,
 			&i.VersionNo,
-			&i.Name,
-			&i.Audience,
-			&i.Content,
 		); err != nil {
 			return nil, err
 		}

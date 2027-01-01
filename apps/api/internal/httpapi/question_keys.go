@@ -3,8 +3,10 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -14,7 +16,8 @@ import (
 )
 
 // Question keys (plan C4, session S23). Go finds where the trust uses a key by walking the JSON of
-// its published and retired Question Sets on each request, with no table of keys (S23 answers, 1).
+// its published and retired Question Sets, with no table of keys (S23 answers, 1). A published
+// version's JSON is read and walked once, then remembered (publishedCache).
 //   - GET …/questionnaires/{qid}/question-keys: the editor's "Pre-fills from N other HQs" label
 //     (PRE-05), and the key problems its Publish window shows before the author clicks.
 //   - publishQuestionnaire refuses a key used twice in the HQ, or a keyed question whose answer
@@ -28,27 +31,77 @@ type trustVersion struct {
 	VersionNo int
 }
 
-// trustVersions walks every published and retired version of the trust's questionnaires, newest
-// version first within each questionnaire. Another trust's are never read.
-func trustVersions(ctx context.Context, q db.Querier, org uuid.UUID) ([]trustVersion, error) {
-	rows, err := q.ListTrustPublishedContents(ctx, org)
+// publishedCache keeps the questions of published versions already read, by version id. A published
+// version never changes (the routes save and delete only a draft's Question Sets), so an entry is
+// never out of date, and each is read from the database once per running copy of the API instead of
+// on every save and publish: on QA that was most of what the database sent (1 Jan 2027).
+type publishedCache struct {
+	mu       sync.Mutex
+	versions map[uuid.UUID][]keys.Placed
+}
+
+// maxCachedVersions bounds the memory: past it the cache starts again, and is filled as it's asked.
+const maxCachedVersions = 20_000
+
+// get is the cached questions of those of these versions it holds.
+func (c *publishedCache) get(ids []uuid.UUID) map[uuid.UUID][]keys.Placed {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[uuid.UUID][]keys.Placed, len(ids))
+	for _, id := range ids {
+		if qs, ok := c.versions[id]; ok {
+			out[id] = qs
+		}
+	}
+	return out
+}
+
+func (c *publishedCache) add(read map[uuid.UUID][]keys.Placed) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.versions == nil || len(c.versions)+len(read) > maxCachedVersions {
+		c.versions = map[uuid.UUID][]keys.Placed{}
+	}
+	maps.Copy(c.versions, read)
+}
+
+// trustVersions is every published and retired version of the trust's questionnaires with its
+// questions, newest version first within each questionnaire. Another trust's are never read: the
+// list is the trust's, read every time, and the cache is only asked for the versions on it. The
+// questions are shared with the cache, so callers only read them.
+func (s *server) trustVersions(ctx context.Context, q db.Querier, org uuid.UUID) ([]trustVersion, error) {
+	rows, err := q.ListTrustPublishedVersions(ctx, org)
 	if err != nil {
 		return nil, err
 	}
-	var out []trustVersion
-	for _, r := range rows {
-		if len(out) == 0 || out[len(out)-1].VersionID != r.VersionID {
-			out = append(out, trustVersion{
-				Version:   keys.Version{QuestionnaireID: r.QuestionnaireID.String(), Questionnaire: r.QuestionnaireName},
-				VersionID: r.VersionID, VersionNo: int(r.VersionNo),
-			})
-		}
-		qs, err := keys.WalkSets([]keys.Set{{Name: r.Name, Audience: r.Audience, Content: r.Content}})
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.VersionID
+	}
+	known := s.published.get(ids)
+	missing := slices.DeleteFunc(ids, func(id uuid.UUID) bool { _, ok := known[id]; return ok })
+	if len(missing) > 0 {
+		sets, err := q.ListContentsOfVersions(ctx, missing)
 		if err != nil {
 			return nil, err
 		}
-		v := &out[len(out)-1]
-		v.Questions = append(v.Questions, qs...)
+		read := make(map[uuid.UUID][]keys.Placed, len(missing))
+		for _, c := range sets {
+			qs, err := keys.WalkSets([]keys.Set{{Name: c.Name, Audience: c.Audience, Content: c.Content}})
+			if err != nil {
+				return nil, err
+			}
+			read[c.VersionID] = append(read[c.VersionID], qs...)
+		}
+		s.published.add(read)
+		maps.Copy(known, read)
+	}
+	out := make([]trustVersion, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, trustVersion{
+			Version:   keys.Version{QuestionnaireID: r.QuestionnaireID.String(), Questionnaire: r.QuestionnaireName, Questions: known[r.VersionID]},
+			VersionID: r.VersionID, VersionNo: int(r.VersionNo),
+		})
 	}
 	return out, nil
 }
@@ -125,7 +178,7 @@ func (s *server) questionKeys(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "walk questionnaire", err)
 		return
 	}
-	versions, err := trustVersions(ctx, s.q, row.OrgID)
+	versions, err := s.trustVersions(ctx, s.q, row.OrgID)
 	if err != nil {
 		serverError(w, "walk trust questionnaires", err)
 		return
@@ -185,7 +238,7 @@ func (s *server) searchQuestionKeys(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "walk questionnaire", err)
 		return
 	}
-	versions, err := trustVersions(ctx, s.q, row.OrgID)
+	versions, err := s.trustVersions(ctx, s.q, row.OrgID)
 	if err != nil {
 		serverError(w, "walk trust questionnaires", err)
 		return

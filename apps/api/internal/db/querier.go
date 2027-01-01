@@ -537,6 +537,9 @@ type Querier interface {
 	ListCategories(ctx context.Context) ([]Category, error)
 	// Every chapter lookup joins up to the questionnaire, so it is scoped to the trust and hospital.
 	ListChapters(ctx context.Context, versionID uuid.UUID) ([]ListChaptersRow, error)
+	// The Question Sets of these versions, for the key checks: the caller has already scoped them to
+	// one trust (ListTrustPublishedVersions).
+	ListContentsOfVersions(ctx context.Context, versionIds []uuid.UUID) ([]ListContentsOfVersionsRow, error)
 	// What the Settings page offers for the default document (S55): Preopsis's active templates, then
 	// the trust's (each for every hospital or one).
 	ListDefaultDocumentChoices(ctx context.Context, orgID uuid.UUID) ([]ListDefaultDocumentChoicesRow, error)
@@ -701,9 +704,10 @@ type Querier interface {
 	ListTrustCheckIns(ctx context.Context, orgID uuid.UUID) ([]ListTrustCheckInsRow, error)
 	// The trust's library page: its own items, retired ones included, then Preopsis's active ones.
 	ListTrustContent(ctx context.Context, orgID uuid.NullUUID) ([]ListTrustContentRow, error)
-	// Every Question Set of the trust's published and retired versions (S23): where each question
-	// key is used, and its options as published. Newest version first within each questionnaire.
-	ListTrustPublishedContents(ctx context.Context, orgID uuid.UUID) ([]ListTrustPublishedContentsRow, error)
+	// The trust's published and retired versions (S23): where each question key is used, and its options
+	// as published. Newest version first within each questionnaire. Their content is read apart
+	// (ListContentsOfVersions), because it never changes and is most of the bytes.
+	ListTrustPublishedVersions(ctx context.Context, orgID uuid.UUID) ([]ListTrustPublishedVersionsRow, error)
 	// --- The screen: "Due for deletion" (whole-trust admins) ---
 	// Every archived episode of the trust, with the patient's name and the hospital, so Go can work
 	// out each one's due date from the hospital's zone and the trust's years and keep the ones due

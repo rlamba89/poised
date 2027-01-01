@@ -59,6 +59,8 @@ type server struct {
 	inviter invite.Sender    // the patient's invites and Resend (S14); reminders use it too (S16)
 	jobs    jobs.Runner      // the scheduled jobs, for the QA "run jobs as of" route (S16)
 	idToken cognito.Verifier // checks the ID token at the Cognito sign-in (S12), when there's a pool
+
+	published publishedCache // published versions' questions, each read once (question_keys.go)
 }
 
 func newServer(d Deps) *server {

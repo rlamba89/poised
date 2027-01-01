@@ -310,3 +310,33 @@ func TestNewVersionKeepsKeys(t *testing.T) {
 		t.Errorf("v1 keys %v, v2 keys %v; want the same", v1Names, v2Names)
 	}
 }
+
+// A published version never changes, so its questions are read from the database once: a trust's
+// every published Question Set, on every save and publish, was most of what QA's database sent
+// (1 Jan 2027). The test changes a published set behind the app's back, which no route can do, and
+// the answer stays the one read first; a version published since is seen at once.
+func TestPublishedQuestionsAreReadOnce(t *testing.T) {
+	t.Parallel()
+	w := newCast(t)
+	x := w.fx.PublishedHQ(t, w.a, w.alex, "workflow.json")
+	mine := w.fx.DraftHQ(t, w.a, w.alex, "workflow.json")
+	matches := func() int {
+		t.Helper()
+		r := w.author.Do("GET", at(w.a, "/questionnaires/"+mine.ID.String()+"/question-keys"), nil)
+		r.Want(t, http.StatusOK)
+		var body struct{ Questions map[string][]keys.Match }
+		r.Decode(t, &body)
+		return len(body.Questions["q_smokes"])
+	}
+	if n := matches(); n != 1 {
+		t.Fatalf("q_smokes is in %d other HQs, want 1", n)
+	}
+	setContent(t, w, x.Chapters[0], page(``))
+	if n := matches(); n != 1 {
+		t.Errorf("the published version was read again: %d matches, want 1", n)
+	}
+	w.fx.PublishedHQ(t, w.a, w.alex, "workflow.json")
+	if n := matches(); n != 2 {
+		t.Errorf("a version published since: %d matches, want 2", n)
+	}
+}

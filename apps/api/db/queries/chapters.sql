@@ -89,13 +89,20 @@ FROM chapters c
 WHERE c.version_id = $1
 ORDER BY c.position, c.name;
 
--- name: ListTrustPublishedContents :many
--- Every Question Set of the trust's published and retired versions (S23): where each question
--- key is used, and its options as published. Newest version first within each questionnaire.
-SELECT q.id AS questionnaire_id, q.name AS questionnaire_name, v.id AS version_id, v.version_no,
-       c.name, c.audience, c.content
-FROM chapters c
-JOIN questionnaire_versions v ON v.id = c.version_id
+-- name: ListTrustPublishedVersions :many
+-- The trust's published and retired versions (S23): where each question key is used, and its options
+-- as published. Newest version first within each questionnaire. Their content is read apart
+-- (ListContentsOfVersions), because it never changes and is most of the bytes.
+SELECT q.id AS questionnaire_id, q.name AS questionnaire_name, v.id AS version_id, v.version_no
+FROM questionnaire_versions v
 JOIN questionnaires q ON q.id = v.questionnaire_id
 WHERE q.org_id = sqlc.arg(org_id)::uuid AND v.status IN ('published', 'retired')
-ORDER BY q.name, q.id, v.version_no DESC, c.position, c.name;
+ORDER BY q.name, q.id, v.version_no DESC;
+
+-- name: ListContentsOfVersions :many
+-- The Question Sets of these versions, for the key checks: the caller has already scoped them to
+-- one trust (ListTrustPublishedVersions).
+SELECT c.version_id, c.name, c.audience, c.content
+FROM chapters c
+WHERE c.version_id = ANY (sqlc.arg(version_ids)::uuid[])
+ORDER BY c.version_id, c.position, c.name;
