@@ -24,6 +24,7 @@ TARGETS = {
         "infra/scripts/deploy-web.sh",
     ],
     "qa-users": ["infra/scripts/qa-users.sh"],
+    "qa-clean": ["infra/scripts/qa-clean.sh"],
     "qa-code": ["infra/scripts/qa-users.sh"],
     "qa-password": ["infra/scripts/qa-users.sh"],
     "e2e-users": ["infra/scripts/e2e-users.sh"],

@@ -160,6 +160,9 @@ class PipelineStack(cdk.Stack):
             # QA only (S12): the seed's staff get sign-ins with known passwords and authenticator
             # secrets (cmd/qa-users), kept in one SecureString, for the tester and the journeys.
             commands.append(f"bash infra/scripts/qa-users.sh {env.name} setup")
+            # What the last run of the journeys left goes before this one (cmd/qa-clean): without
+            # it every list and check on QA read more each time.
+            commands.append(f"bash infra/scripts/qa-clean.sh {env.name} apply")
             test_users = [
                 iam.PolicyStatement(
                     actions=["ssm:GetParameter"],

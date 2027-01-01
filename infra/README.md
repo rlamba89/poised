@@ -107,7 +107,7 @@ CodePipeline `poised` (V2: billed per minute while it runs, nothing when idle). 
 | **UpdatePipeline** | `SelfMutate` | Deploys `poised-pipeline` if the pipeline itself changed, then restarts the run. |
 | **Assets** | `FileAssets` | Uploads the Lambdas' code to Poised's CDK bootstrap bucket. |
 | **`uk-qa`** (one per entry in `countries.py`) | `poised-uk-qa-api` / `-web` Prepare + Deploy | CloudFormation change sets for ApiStack, then WebStack. |
-| | `Database-and-web` | `scripts/db.sh` (goose up, then the seed, which is safe to run again) against the environment's database; **on QA only**, `scripts/qa-users.sh setup` (the seeded staff's test sign-ins, S12); then `scripts/deploy-web.sh` uploads the web app that Synth built. |
+| | `Database-and-web` | `scripts/db.sh` (goose up, then the seed, which is safe to run again) against the environment's database; **on QA only**, `scripts/qa-users.sh setup` (the seeded staff's test sign-ins, S12) and `scripts/qa-clean.sh apply` (removes what the last run of the journeys left, by the stamp in its names); then `scripts/deploy-web.sh` uploads the web app that Synth built. |
 | | `E2E` | CodeBuild (Ubuntu: Playwright's WebKit needs it). `make e2e-setup e2e` against the environment's `AppUrl`: every journey, Chromium and WebKit (on QA, `scripts/e2e-users.sh` first fetches the test users' sign-ins into `e2e/.qa-users.json`; the journeys sign in through Cognito's managed login, and the few that need the dev login are skipped). **Fails the run if a journey fails.** Afterwards, passed or failed, it copies `e2e/test-results` (the JUnit report, and a trace of each failed journey) to the **E2eResults** bucket. |
 
 **Finding the pipeline's pieces in the console** (the account is shared, and not everything is named `poised…`; the resources kept the old name when the product became Preopsis, 20 Oct):
@@ -157,6 +157,7 @@ By hand, without the pipeline (e.g. the pipeline itself is broken), from your ch
 | Deploy a web change | `make deploy-web PROFILE=<profile>` |
 | Run new migrations (and the seed) | `make aws-db PROFILE=<profile>` |
 | The QA test users' sign-ins | `make qa-users PROFILE=<profile>` |
+| See what the journeys left in QA's database (changes nothing) | `make qa-clean PROFILE=<profile>` |
 | Everything | `make deploy-qa PROFILE=<profile>` (stacks, migrations + seed, test users, web app) |
 | Check the CDK without AWS | `make infra-test` or `make synth` |
 

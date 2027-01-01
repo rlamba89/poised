@@ -169,6 +169,8 @@ def test_database_and_web_step(template):
         "bash infra/scripts/db.sh ca-qa",
         # QA only (S12): the seed's staff get test sign-ins for the tester and the journeys.
         "bash infra/scripts/qa-users.sh ca-qa setup",
+        # QA only: what the last run of the journeys left goes before this one starts.
+        "bash infra/scripts/qa-clean.sh ca-qa apply",
         "bash infra/scripts/deploy-web.sh ca-qa",
     ]
 
@@ -179,6 +181,7 @@ def test_only_qa_gets_test_users(lambda_code):
     stack = PipelineStack(app, "pipeline", home=HOME, environments=[training], lambda_code=str(lambda_code))
     everything = json.dumps(Template.from_stack(stack).to_json())
     assert "qa-users" not in everything and "test-users" not in everything
+    assert "qa-clean" not in everything  # it deletes, so nowhere but QA
 
 
 def test_database_and_web_step_can_only_do_its_job(template):

@@ -7,7 +7,7 @@ GOOSE := cd $(API) && go tool goose -dir db/migrations postgres "$(DATABASE_URL)
 
 .PHONY: dev evaluate staff-api patient-api test test-integration e2e-setup e2e lint db-up migrate migrate-down seed sqlc platform-admin \
 	build-lambdas infra-test synth aws-setup deploy-stacks deploy-web aws-db deploy-qa destroy-stacks logic-check \
-	deploy-pipeline destroy-pipeline qa-users qa-code qa-password e2e-users aws-platform-admin \
+	deploy-pipeline destroy-pipeline qa-users qa-clean qa-code qa-password e2e-users aws-platform-admin \
 	test-recipients test-recipients-verify test-recipients-status test-recipients-off run-sessions
 
 node_modules: package-lock.json
@@ -184,6 +184,11 @@ deploy-web: node_modules infra/.venv
 #   make qa-password WHO='Cara Clinician'   copies the password to the clipboard (never printed)
 qa-users: infra/.venv
 	$(AWS_ENV) infra/scripts/qa-users.sh $(ENV) setup
+
+# What the journeys left in QA's database, by their names' own stamp (cmd/qa-clean): this only says
+# what would go. The pipeline removes it before each run of the journeys.
+qa-clean: infra/.venv
+	$(AWS_ENV) infra/scripts/qa-clean.sh $(ENV)
 
 qa-code: infra/.venv
 	@test -n "$(WHO)" || (echo "Usage: make qa-code WHO='Cara Clinician' (a name or an email)" && exit 2)

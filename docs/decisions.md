@@ -33,6 +33,15 @@ Related:
 
 Format: **decision**, then the reason, then where it's recorded in more detail.
 
+### 1 Jan 2027: QA's database reads far less, and the journeys' leftovers go (Rahul)
+
+Neon warned that QA had used 84% of its free 5 GB of transfer for the month (at 100% Neon suspends the database until the next billing period). The API had sent out only about 0.6 GB in December. Measured on a laptop, per query: on a database grown by test runs, one query was 59% of every byte read.
+
+- **A published version's questions are read from the database once per running copy of the API** (`publishedCache` in `httpapi/question_keys.go`), not on every save and publish. **Why:** the key checks (S23) read every published Question Set of the trust each time. A published version never changes, so nothing goes out of date; the list of versions is still read every time, per trust. Still no table of keys.
+- **The pipeline removes what the last run of the journeys left before the next** (`cmd/qa-clean`, `infra/scripts/qa-clean.sh`): only rows whose name carries `unique()`'s stamp, and only where nothing a person made uses them. QA only, in one transaction; `make qa-clean` is a preview that changes nothing. **Not removed:** the audit log (append-only on purpose), and so the trusts, staff and document templates it names.
+- **Gotcha: every name a journey makes must come from `support.unique()`,** or the clean-up can't tell it from a person's.
+- **Stay on Neon's free plan** for now: nothing real is on QA.
+
 ### 31 Dec 2026: a slow answer never replaces a newer one (found by QA's journeys after S74)
 
 - **A list or a set of records that is asked for again keeps only the newest request's answer** (`asked`, a counter in a ref, as `RetentionPage` had already): the episode list and its worklist counts, the questionnaires list and an episode's clinical records. **Why:** two worklist tabs pressed quickly on QA left the first tab's patients under the second one; after two quick saves, a clinical record's older reload took the newer entry off the screen.
